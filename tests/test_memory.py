@@ -1,0 +1,284 @@
+"""Deal memory: spoken receipt, payments, balance, claims, record, store."""
+
+import re
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import memory, whispers
+from backend.graph import run_live
+from backend.main import app
+from backend.samples import load_scripts, load_seed_deals
+from backend.store import fingerprint, get_store
+
+TODAY = date(2026, 11, 29)
+
+
+def session(lang="hi-Latn", owner="owner-test-1"):
+    return {"id": "s1", "owner": owner, "lang": lang, "deal": {}, "memory": {}}
+
+
+def say(s, text):
+    return run_live(s, text)["whisper"]
+
+
+def agree_deal(s):
+    say(s, "Ramesh bhai, kitne paise doge?")
+    w = say(s, "Bees hazaar, do rupaye sainkda mahina, das mahine.")
+    assert w["headline"] == "24% saal"
+    return w
+
+
+# --- intents ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,lang,intent", [
+    ("Theek hai, deal pakki.", "hi-Latn", "make_receipt"),
+    ("रसीद बनाओ", "hi", "make_receipt"),
+    ("ডিল পাকা", "bn", "make_receipt"),
+    ("save the deal", "en", "make_receipt"),
+    ("Aaj 2,000 diye.", "hi-Latn", "log_payment"),
+    ("600 de diye", "hi-Latn", "log_payment"),
+    ("आज 2000 दिए", "hi", "log_payment"),
+    ("আজ ২০০০ দিলাম", "bn", "log_payment"),
+    ("I paid 500 today", "en", "log_payment"),
+    ("Kitna baaki hai?", "hi-Latn", "get_balance"),
+    ("कितना बाकी है?", "hi", "get_balance"),
+    ("kato baki", "bn", "get_balance"),
+    ("কত বাকি?", "bn", "get_balance"),
+    ("how much is left?", "en", "get_balance"),
+    ("woh bol raha hai 15,000 baaki", "hi-Latn", "check_claim"),
+    ("Maine to 3 rupaye bola tha.", "hi-Latn", "check_claim"),
+    ("वो 3 रुपये बोल रहा है", "hi", "check_claim"),
+    ("receipt sunao", "hi-Latn", "play_receipt"),
+    ("রসিদ শোনাও", "bn", "play_receipt"),
+    ("mera record dikhao", "hi-Latn", "show_record"),
+])
+def test_detect_intent(text, lang, intent):
+    assert memory.detect_intent(text, lang, {}) == intent
+
+
+@pytest.mark.parametrize("text", [
+    "Bees hazaar le lo, teen rupaye sainkda.",
+    "Haan mahine ka, ek saal ke liye.",   # "haan" with no flow waiting is not a confirmation
+    "de do bhai",
+    "dus hazaar dunga",
+])
+def test_live_phrases_are_not_memory_intents(text):
+    assert memory.detect_intent(text, "hi-Latn", {}) is None
+
+
+# --- the spoken receipt -------------------------------------------------------------
+
+
+def test_receipt_announce_read_back_two_confirmations_and_save(fresh_store):
+    s = session()
+    agree_deal(s)
+    w = say(s, "Theek hai, deal pakki.")
+    assert w["event"] == "receipt_readback"
+    assert w["headline"] == "Toh tay hua: ₹20,000, 2 rupaye sainkda mahina, 10 mahine."
+    assert w["speak"].startswith("Main yeh deal record kar raha hoon.")
+    assert "20 hazaar rupaye" in w["speak"]
+    w = say(s, "Haan.")
+    assert w["event"] == "receipt_confirm"
+    assert w["receipt"]["lender"] is True and w["receipt"]["user"] is False
+    w = say(s, "Haan.")
+    assert w["event"] == "receipt_saved"
+    r = w["receipt"]
+    assert r["version"] == 1 and len(r["fingerprint"]) == 64
+    assert r["whatsapp_url"].startswith("https://wa.me/?text=")
+    assert "Lender: haan. Aap: haan." in r["share_text"]
+    assert "contract" not in r["share_text"].lower()
+    deals = fresh_store.deals("owner-test-1")
+    assert [d["counterparty"] for d in deals] == ["Ramesh"]
+
+
+def test_fingerprint_covers_every_field():
+    base = dict(terms={"principal": 20000}, readback="x", lender_at="a", user_at="b",
+                created_at="c", lang="hi-Latn")
+    fp = fingerprint(**base)
+    for key, value in [("terms", {"principal": 20001}), ("readback", "y"), ("lender_at", "z"),
+                       ("user_at", "z"), ("created_at", "z"), ("lang", "hi")]:
+        assert fingerprint(**{**base, key: value}) != fp
+
+
+def test_nahi_goes_back_to_editing():
+    s = session()
+    agree_deal(s)
+    say(s, "deal pakki")
+    w = say(s, "Nahi.")
+    assert w["event"] == "receipt_editing"
+    assert "flow" not in s["memory"]
+
+
+def test_changed_number_reads_the_terms_again_and_resets_confirmations():
+    s = session()
+    agree_deal(s)
+    say(s, "deal pakki")
+    say(s, "Haan.")  # lender
+    w = say(s, "Nahi, pachchis hazaar.")
+    assert w["event"] == "receipt_readback"
+    assert "₹25,000" in w["headline"]
+    assert w["receipt"]["lender"] is False
+
+
+def test_tapped_confirmations_save_too(fresh_store):
+    s = session()
+    agree_deal(s)
+    say(s, "deal pakki")
+    assert memory.handle("tap_user", "", s, fresh_store)["receipt"]["user"] is True
+    assert memory.handle("tap_lender", "", s, fresh_store)["event"] == "receipt_saved"
+
+
+def test_receipt_needs_complete_terms():
+    s = session()
+    say(s, "Bees hazaar, teen rupaye sainkda")  # period unknown
+    w = say(s, "deal pakki")
+    assert w["type"] == "question" and w["missing"] == "period"
+    w = say(session(), "deal pakki")
+    assert w["event"] == "need_terms"
+
+
+def test_receipt_again_in_same_session_adds_a_version(fresh_store):
+    s = session()
+    agree_deal(s)
+    for text in ("deal pakki", "haan", "haan"):
+        say(s, text)
+    say(s, "teen rupaye sainkda mahina")
+    for text in ("deal pakki", "haan", "haan"):
+        w = say(s, text)
+    assert w["receipt"]["version"] == 2
+    (deal,) = fresh_store.deals("owner-test-1")
+    assert [r["version"] for r in fresh_store.receipts(deal["id"])] == [1, 2]
+
+
+# --- payments, balance, claims -----------------------------------------------------------
+
+
+def saved_deal_session():
+    s = session()
+    agree_deal(s)
+    for text in ("deal pakki", "haan", "haan"):
+        say(s, text)
+    return s
+
+
+def test_payment_then_lender_confirms(fresh_store):
+    s = saved_deal_session()
+    w = say(s, "Aaj 2,000 diye.")
+    assert w["event"] == "payment_logged"
+    assert w["headline"] == "₹2,000 likh liya. Lender se poochho: mila?"
+    w = say(s, "Haan, mila.")
+    assert w["event"] == "payment_confirmed"
+    deal_id = s["memory"]["active_deal_id"]
+    assert [p["confirmed_by_lender"] for p in fresh_store.payments(deal_id)] == [True]
+
+
+def test_payment_without_lender_reply_stays_unconfirmed(fresh_store):
+    s = saved_deal_session()
+    say(s, "600 de diye.")
+    w = say(s, "Kitna baaki hai?")
+    assert w["event"] == "balance"
+    assert w["headline"] == "Aapke hisaab se ₹19,400 baaki hai."
+    deal_id = s["memory"]["active_deal_id"]
+    assert [p["confirmed_by_lender"] for p in fresh_store.payments(deal_id)] == [False]
+
+
+def test_rate_claim_mismatch_plays_back_the_receipt():
+    s = saved_deal_session()
+    w = say(s, "Maine to 3 rupaye bola tha.")
+    assert w["event"] == "mismatch" and w["unit"] == "rate"
+    assert (w["theirs"], w["yours"]) == ("3", "2")
+    assert re.match(r"Woh 3 sainkda bol rahe hain\. Rasid \d+ \w+ \d{4}: 2 sainkda\.", w["headline"])
+    assert "Toh tay hua" in w["speak"]
+
+
+def test_balance_claim_mismatch_and_match():
+    s = saved_deal_session()
+    w = say(s, "woh bol raha hai 25,000 baaki")
+    assert w["event"] == "mismatch" and w["unit"] == "amount"
+    assert (w["theirs"], w["yours"]) == ("₹25,000", "₹20,000")
+    assert say(s, "woh bol raha hai 20,000 baaki")["event"] == "claim_matches"
+
+
+def test_play_receipt():
+    s = saved_deal_session()
+    w = say(s, "receipt sunao")
+    assert w["event"] == "play_receipt"
+    assert w["headline"].startswith("Rasid, ")
+
+
+def test_payment_with_no_deal_asks_to_save_one():
+    w = say(session(owner="nobody-here-1"), "Aaj 2,000 diye.")
+    assert w["event"] == "no_deal"
+
+
+# --- the full demo script ----------------------------------------------------------------
+
+
+def test_spoken_receipt_demo_script():
+    script = next(s for s in load_scripts() if s["id"] == "5-spoken-receipt-hinglish")
+    s = session(script["lang"], owner="demo-script-owner")
+    events = []
+    for turn in script["turns"]:
+        w = run_live(s, turn["text"])["whisper"]
+        events.append(w and (w.get("event") or w["type"]))
+    assert events == [None, "whisper", "receipt_readback", "receipt_confirm", "receipt_saved",
+                      "payment_logged", "payment_confirmed", "payment_logged", "balance", "mismatch"]
+
+
+# --- seed data, views, record, API -----------------------------------------------------------
+
+
+def test_seed_deals_views_and_record(fresh_store):
+    fresh_store.ensure_seeded("seed-owner-1", list(load_seed_deals()), whispers.readback, TODAY)
+    fresh_store.ensure_seeded("seed-owner-1", list(load_seed_deals()), whispers.readback, TODAY)
+    views = [memory.deal_view(fresh_store, d, TODAY) for d in fresh_store.deals("seed-owner-1")]
+    assert len(views) == 3
+    by_name = {v["counterparty"]: v for v in views}
+    mohan = by_name["Mohan"]
+    assert mohan["balance"] == 15000 - 4500
+    assert mohan["on_time"] == {"made": 2, "counted": 3}
+    record = memory.record_summary(views)
+    # Ramesh 3 x 600 (2 confirmed), Sunita 1 x 1,500 (confirmed), Mohan 3 x 1,500 (2 confirmed).
+    # On time: Ramesh 3/3, Sunita 1/1, Mohan 2/3 (third paid a day after it was due).
+    assert record == {"receipts": 3, "payments": 7, "lender_confirmed": 5,
+                      "on_time_rate": round(6 / 7 * 100), "total_repaid": 7800}
+
+
+def test_owners_cannot_see_each_others_deals(fresh_store):
+    fresh_store.ensure_seeded("owner-aaaaaaa1", list(load_seed_deals()), whispers.readback, TODAY)
+    assert fresh_store.deals("owner-bbbbbbb2") == []
+    deal_id = fresh_store.deals("owner-aaaaaaa1")[0]["id"]
+    assert fresh_store.deal("owner-bbbbbbb2", deal_id) is None
+
+
+def test_deals_api_and_reset():
+    client = TestClient(app)
+    assert client.get("/api/deals").status_code == 400
+    data = client.get("/api/deals?client_id=apiowner123").json()
+    assert len(data["deals"]) == 3 and data["record"]["receipts"] == 3
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn", "client_id": "apiowner123"})
+        ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 1, "text": "Aaj 500 diye"})
+        assert ws.receive_json()["whisper"]["event"] == "payment_logged"
+    assert client.get("/api/deals?client_id=apiowner123").json()["record"]["payments"] == 8
+    assert client.post("/api/demo/reset?client_id=apiowner123").json() == {"ok": True}
+    assert client.get("/api/deals?client_id=apiowner123").json()["record"]["payments"] == 7
+
+
+def test_receipt_button_and_taps_over_websocket():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn", "client_id": "tapowner123"})
+        ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, do rupaye sainkda mahina"})
+        ws.receive_json()
+        ws.send_json({"type": "receipt"})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
+        ws.send_json({"type": "confirm", "who": "lender"})
+        assert ws.receive_json()["whisper"]["receipt"]["lender"] is True
+        ws.send_json({"type": "confirm", "who": "user"})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_saved"

@@ -1,6 +1,7 @@
 """The live path: a LangGraph StateGraph of plain Python nodes. No LLM, no network.
 
-normalize -> extract_terms -> merge_into_deal_state -> confidence_gate
+normalize -> detect_intent --(deal memory: receipt, payment, balance, claim)--> deal_memory -> END
+                           --(live)--> extract_terms -> merge_into_deal_state -> confidence_gate
    confidence_gate --(sure)--------> compute -> compose_whisper -> END
    confidence_gate --(unsure)------> compose_question -> END
    confidence_gate --(nothing new)-> END
@@ -14,7 +15,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import calculator, whispers
+from . import calculator, memory, whispers
 from .parser.text import normalize
 from .parser.terms import parse_terms
 
@@ -25,6 +26,9 @@ _FLAG_KEYS = {"rate": "rate_value", "principal": "principal",
 
 class LiveState(TypedDict, total=False):
     session_id: str
+    owner: str                 # anonymous browser id: whose deals
+    memory: dict               # receipt flow, pending payment, active deal
+    intent: str | None         # a deal-memory intent, or None for the live path
     lang: str
     mode: str                  # "live" | "ask" | "memory"
     transcript: str
@@ -138,6 +142,24 @@ def _normalize(state: LiveState) -> dict:
     return {"normalized": normalize(state["transcript"])}
 
 
+def _detect_intent(state: LiveState) -> dict:
+    return {"intent": memory.detect_intent(state["transcript"], state["lang"], state["memory"])}
+
+
+def _memory(state: LiveState) -> dict:
+    from .store import get_store
+
+    session = {"owner": state["owner"], "lang": state["lang"],
+               "deal": dict(state.get("deal") or {}), "memory": dict(state["memory"])}
+    card = memory.handle(state["intent"], state["transcript"], session, get_store())
+    return {"whisper": card, "deal": session["deal"], "memory": session["memory"],
+            "confidence": "memory"}
+
+
+def _route_intent(state: LiveState) -> str:
+    return "memory" if state.get("intent") else "live"
+
+
 def _extract_terms(state: LiveState) -> dict:
     terms = parse_terms(state["transcript"], state["lang"])
     if terms is None:  # Tier 2/3 language: LLM extraction comes with an AI key (step 8)
@@ -187,6 +209,8 @@ def build_live_graph():
     g = StateGraph(LiveState)
     for name, fn in [
         ("normalize", _normalize),
+        ("detect_intent", _detect_intent),
+        ("deal_memory", _memory),
         ("extract_terms", _extract_terms),
         ("merge_into_deal_state", _merge),
         ("confidence_gate", _gate),
@@ -196,7 +220,10 @@ def build_live_graph():
     ]:
         g.add_node(name, _timed(name, fn))
     g.add_edge(START, "normalize")
-    g.add_edge("normalize", "extract_terms")
+    g.add_edge("normalize", "detect_intent")
+    g.add_conditional_edges("detect_intent", _route_intent,
+                            {"memory": "deal_memory", "live": "extract_terms"})
+    g.add_edge("deal_memory", END)
     g.add_edge("extract_terms", "merge_into_deal_state")
     g.add_edge("merge_into_deal_state", "confidence_gate")
     g.add_conditional_edges(
@@ -217,17 +244,26 @@ LIVE_GRAPH = build_live_graph()
 def run_live(session: dict, text: str) -> dict:
     """Run one final utterance through the live graph and update the session's deal."""
     start = time.perf_counter()
+    session.setdefault("memory", {})
+    session.setdefault("owner", session["id"])
     state = LIVE_GRAPH.invoke({
         "session_id": session["id"],
+        "owner": session["owner"],
+        "memory": session["memory"],
         "lang": session["lang"],
         "mode": "live",
         "transcript": text,
+        "intent": None,
         "deal": session.get("deal", {}),
         "whisper": None,
         "result": None,
         "timings": {},
     })
     session["deal"] = state.get("deal", session.get("deal", {}))
+    if state.get("intent"):
+        session["memory"] = state.get("memory", session["memory"])
+    else:
+        session["memory"].pop("pending_payment", None)  # the lender's reply didn't come
     terms = state.get("terms", {})
     return {
         "type": "result",

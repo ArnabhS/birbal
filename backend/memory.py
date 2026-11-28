@@ -1,0 +1,394 @@
+"""Deal memory: the spoken receipt, payments, balance, claims and the record.
+
+Intents are matched by rules first (no LLM): phrases in Hinglish, Hindi, English
+and Bengali. Every number spoken comes from calculator.py or from the receipt.
+
+Session memory (per WebSocket connection):
+    flow             receipt being confirmed: terms, read-back, the two confirmations
+    pending_payment  a payment waiting for the lender's "haan"
+    active_deal_id   the deal that payments, balance and claims refer to
+    receipt_deal_id  a deal saved in this session; making a receipt again adds a version
+"""
+
+from __future__ import annotations
+
+import urllib.parse
+from datetime import date, datetime, timezone
+
+from . import calculator, whispers
+from .parser import lexicon
+from .parser.numbers import find_numbers, join_phrases
+from .parser.terms import parse_terms
+from .parser.text import normalize, tokenize
+from .store import Store, now_iso, receipt_terms
+
+PHRASES: dict[str, list[str]] = {
+    "make_receipt": [
+        "deal pakki", "deal pakka", "pakki hai", "pakki", "save karo", "save kar do",
+        "receipt banao", "rasid banao", "raseed banao", "deal done", "save the deal",
+        "make receipt", "make a receipt", "डील पक्की", "पक्की", "सेव करो", "रसीद बनाओ",
+        "ডিল পাকা", "পাকা", "সেভ করো", "রসিদ বানাও",
+    ],
+    "play_receipt": [
+        "receipt sunao", "rasid sunao", "raseed sunao", "receipt padho", "rasid padho",
+        "play receipt", "play the receipt", "read the receipt", "रसीद सुनाओ", "रसीद पढ़ो",
+        "রসিদ শোনাও", "রসিদ পড়ো",
+    ],
+    "show_record": [
+        "mera record", "record dikhao", "my record", "show my record", "मेरा रिकॉर्ड",
+        "रिकॉर्ड दिखाओ", "আমার রেকর্ড", "রেকর্ড দেখাও",
+    ],
+    "get_balance": [
+        "kitna baaki", "kitna baki", "baaki kitna", "baki kitna", "kitna bacha", "kitne baaki",
+        "how much left", "how much is left", "how much do i owe", "balance", "कितना बाकी",
+        "बाकी कितना", "कितना बचा", "কত বাকি", "kato baki", "koto baki",
+    ],
+    "claim": [
+        "bol raha", "bol rahe", "bol rahi", "bola tha", "boli thi", "keh raha", "keh rahe",
+        "kah raha", "kehta", "kehte", "says", "said", "is saying", "बोल रहा", "बोल रहे",
+        "बोला था", "कह रहा", "कह रहे", "বলছে", "বলছেন", "বলেছিল", "বলেছিলেন",
+    ],
+    "paid": [
+        "diye", "de diye", "diya", "de diya", "chukaye", "chukaya", "jama kiye", "jama kiya",
+        "bhar diye", "paid", "gave", "दिए", "दे दिए", "दिया", "चुकाए", "जमा", "দিলাম",
+        "দিয়েছি", "জমা দিলাম", "dilam", "diyechi",
+    ],
+    "confirm": [
+        "haan", "han", "haa", "haanji", "theek hai", "thik hai", "theek", "sahi hai", "mila",
+        "mil gaya", "mil gaye", "yes", "yeah", "ok", "okay", "correct", "received", "हाँ",
+        "हां", "ठीक है", "सही है", "मिला", "मिल गया", "হ্যাঁ", "হ্যা", "ঠিক আছে", "পেয়েছি",
+        "পেলাম", "hya", "thik ache",
+    ],
+    "reject": [
+        "nahi", "nahin", "galat", "galat hai", "no", "wrong", "not received", "नहीं", "नही",
+        "गलत", "না", "ভুল", "nai",
+    ],
+}
+
+_PHRASE_TOKENS = {
+    intent: [tuple(tokenize(normalize(p))) for p in phrases] for intent, phrases in PHRASES.items()
+}
+
+
+def _has(tokens: list[str], intent: str) -> bool:
+    for phrase in _PHRASE_TOKENS[intent]:
+        n = len(phrase)
+        if any(tuple(tokens[i : i + n]) == phrase for i in range(len(tokens) - n + 1)):
+            return True
+    return False
+
+
+def amounts(text: str, lang: str) -> list[float]:
+    lex = lexicon.for_lang(lang) or lexicon.for_lang("en")
+    tokens = join_phrases(tokenize(normalize(text)), lex)
+    return [s.value for s in find_numbers(tokens, lex)]
+
+
+def detect_intent(text: str, lang: str, memory: dict) -> str | None:
+    """A deal-memory intent, or None for the live path."""
+    tokens = tokenize(normalize(text))
+    if memory.get("flow"):
+        return "receipt_confirming"
+    if _has(tokens, "make_receipt"):
+        return "make_receipt"
+    if _has(tokens, "play_receipt"):
+        return "play_receipt"
+    if _has(tokens, "show_record"):
+        return "show_record"
+    has_number = bool(amounts(text, lang))
+    if _has(tokens, "claim") and has_number:
+        return "check_claim"
+    if _has(tokens, "paid") and has_number:
+        return "log_payment"
+    if _has(tokens, "get_balance"):
+        return "get_balance"
+    if memory.get("pending_payment") and (_has(tokens, "confirm") or _has(tokens, "reject")):
+        return "payment_reply"
+    return None
+
+
+# --- views -----------------------------------------------------------------------------
+
+
+def _parse_iso(ts: str) -> datetime:
+    return datetime.fromisoformat(ts)
+
+
+def balance_terms(terms: dict, start: date) -> dict:
+    principal = calculator.principal_of(terms) or 0.0
+    count = calculator.instalment_count_of(terms)
+    if "instalment" in terms and count:
+        return {"principal": principal, "instalment": terms["instalment"], "instalment_count": count}
+    if "total_repayable" in terms:
+        return {"principal": principal, "total_repayable": terms["total_repayable"]}
+    if "rate_value" in terms and terms.get("rate_period") in calculator.PERIODS_PER_YEAR:
+        return {"principal": principal, "start_date": start,
+                "annual_rate": calculator.annual_rate(terms["rate_value"], terms["rate_period"])}
+    return {"principal": principal}
+
+
+def schedule_period(terms: dict) -> str | None:
+    if "instalment" in terms:
+        return terms.get("instalment_period") if terms.get("instalment_period") != "unknown" else None
+    if "rate_value" in terms:
+        return "month"  # interest is due monthly
+    return None
+
+
+def receipt_view(receipt: dict, lang: str | None = None) -> dict:
+    lang = whispers.template_lang(lang or receipt["lang"])
+    created = _parse_iso(receipt["created_at"]).date()
+    date_text = whispers.format_date(created, lang)
+    lines = whispers.MEMORY_TEMPLATES[lang]
+    short = receipt["fingerprint"][:8]
+    share = (
+        f"{lines['share_title']}, {date_text}\n{receipt['readback_text']}\n"
+        f"{lines['share_confirmed']}\nFingerprint: {short}"
+    )
+    return {
+        "id": receipt["id"],
+        "deal_id": receipt["deal_id"],
+        "version": receipt["version"],
+        "terms": receipt["terms"],
+        "readback": receipt["readback_text"],
+        "lang": receipt["lang"],
+        "lender_confirmed_at": receipt["lender_confirmed_at"],
+        "user_confirmed_at": receipt["user_confirmed_at"],
+        "created_at": receipt["created_at"],
+        "date_text": date_text,
+        "fingerprint": receipt["fingerprint"],
+        "fingerprint_short": short,
+        "share_text": share,
+        "whatsapp_url": "https://wa.me/?text=" + urllib.parse.quote(share),
+    }
+
+
+def deal_view(store: Store, deal: dict, today: date) -> dict:
+    receipt = store.latest_receipt(deal["id"])
+    payments = store.payments(deal["id"])
+    start = _parse_iso(deal["created_at"]).date()
+    terms = receipt["terms"] if receipt else {}
+    bal = calculator.balance(balance_terms(terms, start), payments, today) if terms else None
+    made, counted = calculator.on_time(payments, start, schedule_period(terms))
+    return {
+        "id": deal["id"],
+        "counterparty": deal["counterparty"],
+        "lang": deal["lang"],
+        "status": deal["status"],
+        "created_at": deal["created_at"],
+        "date_text": whispers.format_date(start, deal["lang"]),
+        "receipt": receipt_view(receipt) if receipt else None,
+        "versions": len(store.receipts(deal["id"])),
+        "payments": [
+            {**p, "paid_on": p["paid_on"].isoformat(),
+             "date_text": whispers.format_date(p["paid_on"], deal["lang"])}
+            for p in payments
+        ],
+        "paid": sum(p["amount"] for p in payments),
+        "balance": round(bal["total"], 2) if bal else None,
+        "on_time": {"made": made, "counted": counted},
+    }
+
+
+def record_summary(views: list[dict]) -> dict:
+    """'Your repayment record' across all deals (never called a credit score)."""
+    payments = [p for v in views for p in v["payments"]]
+    made = sum(v["on_time"]["made"] for v in views)
+    counted = sum(v["on_time"]["counted"] for v in views)
+    return {
+        "receipts": sum(1 for v in views if v["receipt"]),
+        "payments": len(payments),
+        "lender_confirmed": sum(1 for p in payments if p["confirmed_by_lender"]),
+        "on_time_rate": round(made / counted * 100) if counted else None,
+        "total_repaid": sum(p["amount"] for p in payments),
+    }
+
+
+# --- handlers -----------------------------------------------------------------------------
+
+
+def _card(event: str, lang: str, display: str, spoken: str, **extra) -> dict:
+    return {"type": "memory", "event": event, "lang": whispers.template_lang(lang),
+            "headline": display, "lines": [], "say": None, "speak": spoken, "bars": None, **extra}
+
+
+def _line_card(event: str, key: str, lang: str, money: dict | None = None, **extra) -> dict:
+    display, spoken = whispers.memory_line(key, lang, money)
+    return _card(event, lang, display, spoken, **extra)
+
+
+def _active_deal(store: Store, session: dict) -> dict | None:
+    deal_id = session["memory"].get("active_deal_id")
+    if deal_id:
+        found = store.deal(session["owner"], deal_id)
+        if found:
+            return found
+    return store.latest_deal(session["owner"])
+
+
+def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None) -> dict | None:
+    """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
+    Returns a whisper-like card (type "memory" or "question"), or None."""
+    today = today or today_utc()
+    session.setdefault("memory", {})
+    mem = session["memory"]
+    lang = session["lang"]
+    if intent != "payment_reply":
+        mem.pop("pending_payment", None)
+
+    if intent == "make_receipt":
+        return _start_receipt(session)
+    if intent == "receipt_confirming":
+        return _confirming(text, session, store)
+    if intent == "tap_lender":
+        return _stamp(session, store, "lender")
+    if intent == "tap_user":
+        return _stamp(session, store, "user")
+    if intent == "show_record":
+        return _line_card("show_record", "show_record", lang)
+
+    deal = _active_deal(store, session)
+    if deal is None:
+        return _line_card("no_deal", "no_deal", lang)
+
+    if intent == "log_payment":
+        amount = max(amounts(text, lang))
+        pid = store.add_payment(deal["id"], amount, today, confirmed_by_lender=False)
+        mem["pending_payment"] = {"id": pid, "amount": amount, "deal_id": deal["id"]}
+        return _line_card("payment_logged", "payment_ask", lang, {"amount": amount},
+                          deal=deal_view(store, deal, today))
+    if intent == "payment_reply":
+        pending = mem.pop("pending_payment")
+        tokens = tokenize(normalize(text))
+        if _has(tokens, "reject"):
+            return _line_card("payment_unconfirmed", "payment_unconfirmed", lang,
+                              deal=deal_view(store, deal, today))
+        store.confirm_payment(pending["id"])
+        return _line_card("payment_confirmed", "payment_confirmed", lang,
+                          {"amount": pending["amount"]}, deal=deal_view(store, deal, today))
+
+    view = deal_view(store, deal, today)
+    receipt = store.latest_receipt(deal["id"])
+    if intent == "get_balance":
+        card = _line_card("balance", "balance", lang, {"balance": view["balance"] or 0}, deal=view)
+        card["figure"] = whispers.format_inr(view["balance"] or 0)
+        return card
+    if intent == "play_receipt":
+        return _play_receipt(receipt, lang, view)
+    if intent == "check_claim":
+        return _check_claim(text, lang, view, receipt)
+    return None
+
+
+def _start_receipt(session: dict) -> dict:
+    from .graph import compute_result, missing_terms  # local: graph imports this module
+
+    lang, deal = session["lang"], session.get("deal") or {}
+    missing = missing_terms(deal)
+    if missing:
+        return whispers.compose_question(missing[0], deal, lang)
+    if compute_result(deal) is None:
+        return _line_card("need_terms", "need_terms", lang)
+    terms = receipt_terms(deal)
+    display = whispers.readback(terms, lang)
+    spoken_readback = whispers.readback(terms, lang, spoken=True)
+    templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
+    session["memory"]["flow"] = {
+        "terms": terms, "readback": display, "counterparty": deal.get("counterparty", ""),
+        "lender_at": None, "user_at": None,
+    }
+    return _card(
+        "receipt_readback", lang, display,
+        f"{templates['announce']} {spoken_readback} {templates['ask_both']}",
+        receipt={"terms": terms, "readback": display, "lender": False, "user": False},
+        lines=[templates["announce"], templates["ask_both"]],
+    )
+
+
+def _confirming(text: str, session: dict, store: Store) -> dict | None:
+    from .graph import merge_terms
+
+    lang, mem = session["lang"], session["memory"]
+    tokens = tokenize(normalize(text))
+    terms = parse_terms(text, lang) or {}
+    merged, changed = merge_terms(session.get("deal") or {}, terms)
+    if [k for k in changed if k not in ("counterparty", "deduction_mentioned")]:
+        # A changed number: back to the terms, then read them again.
+        session["deal"] = merged
+        mem.pop("flow", None)
+        return _start_receipt(session)
+    if _has(tokens, "reject"):
+        mem.pop("flow", None)
+        return _line_card("receipt_editing", "editing", lang)
+    if _has(tokens, "confirm"):
+        who = "lender" if not mem["flow"]["lender_at"] else "user"
+        return _stamp(session, store, who)
+    return None
+
+
+def _stamp(session: dict, store: Store, who: str) -> dict | None:
+    mem, lang = session["memory"], session["lang"]
+    flow = mem.get("flow")
+    if not flow:
+        return None
+    flow[f"{who}_at"] = flow.get(f"{who}_at") or now_iso()
+    if not (flow["lender_at"] and flow["user_at"]):
+        return _card("receipt_confirm", lang, flow["readback"], "",
+                     receipt={"terms": flow["terms"], "readback": flow["readback"],
+                              "lender": bool(flow["lender_at"]), "user": bool(flow["user_at"])})
+    # Both said yes: save. A second receipt for a deal saved this session is a new version.
+    deal_id = mem.get("receipt_deal_id")
+    if not deal_id or not store.deal(session["owner"], deal_id):
+        deal_id = store.create_deal(session["owner"], flow["counterparty"], lang)
+    receipt = store.add_receipt(deal_id, flow["terms"], flow["readback"], lang,
+                                flow["lender_at"], flow["user_at"])
+    mem.pop("flow", None)
+    mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
+    display, spoken = whispers.memory_line("saved", lang)
+    return _card("receipt_saved", lang, display, spoken, receipt=receipt_view(receipt, lang))
+
+
+def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:
+    if receipt is None:
+        return _line_card("no_deal", "no_deal", lang)
+    rv = receipt_view(receipt, lang)
+    spoken_rb = whispers.readback(receipt["terms"], lang, spoken=True)
+    display, _ = whispers.memory_line("play_receipt", lang, date=rv["date_text"],
+                                      readback=receipt["readback_text"])
+    _, spoken = whispers.memory_line("play_receipt", lang, date=rv["date_text"], readback=spoken_rb)
+    return _card("play_receipt", lang, display, spoken, receipt=rv, deal=view)
+
+
+def _check_claim(text: str, lang: str, view: dict, receipt: dict | None) -> dict:
+    claimed_terms = parse_terms(text, lang) or {}
+    receipt_rate = receipt["terms"].get("rate_value") if receipt else None
+    small = [a for a in amounts(text, lang) if a <= 10]
+    if "rate_value" not in claimed_terms and receipt_rate is not None and small:
+        # "3 rupaye bola tha": about a deal with a rate, a figure this small is the rate.
+        claimed_terms = {"rate_value": small[0]}
+    if "rate_value" in claimed_terms and receipt_rate is not None:
+        agreed = receipt["terms"]["rate_value"]
+        claimed = claimed_terms["rate_value"]
+        rv = receipt_view(receipt, lang)
+        if claimed == agreed:
+            return _line_card("claim_matches", "claim_matches", lang, receipt=rv)
+        display, spoken = whispers.memory_line(
+            "mismatch_rate", lang, claimed=whispers.fmt_num(claimed),
+            agreed=whispers.fmt_num(agreed), date=rv["date_text"])
+        spoken_rb = whispers.readback(receipt["terms"], lang, spoken=True)
+        return _card("mismatch", lang, display, f"{spoken} {spoken_rb}", receipt=rv,
+                     theirs=whispers.fmt_num(claimed), yours=whispers.fmt_num(agreed),
+                     unit="rate", deal=view)
+    claimed_amount = max(amounts(text, lang))
+    balance = view["balance"] or 0
+    if calculator.round_rupees(claimed_amount) == calculator.round_rupees(balance):
+        return _line_card("claim_matches", "claim_matches", lang, deal=view)
+    card = _line_card("mismatch", "mismatch", lang, {"claimed": claimed_amount, "balance": balance},
+                      deal=view)
+    card.update(theirs=whispers.format_inr(claimed_amount), yours=whispers.format_inr(balance),
+                unit="amount")
+    return card
+
+
+def today_utc() -> date:
+    return datetime.now(timezone.utc).date()

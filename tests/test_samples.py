@@ -28,7 +28,10 @@ def test_at_least_four_scripts_load():
     assert set(EXPECTED) <= set(ids)
 
 
-@pytest.mark.parametrize("script", load_scripts(), ids=lambda s: s["id"])
+LIVE_SCRIPTS = [s for s in load_scripts() if s["id"] in EXPECTED]
+
+
+@pytest.mark.parametrize("script", LIVE_SCRIPTS, ids=lambda s: s["id"])
 def test_script_reaches_its_whisper(script):
     expected = EXPECTED[script["id"]]
     whispers = [w for w in play(script) if w]
@@ -41,8 +44,8 @@ def test_script_reaches_its_whisper(script):
     assert final["headline"] == expected["headline"]
 
 
-def test_user_questions_never_trigger_a_whisper():
-    for script in load_scripts():
+def test_user_questions_never_trigger_a_whisper_during_negotiation():
+    for script in LIVE_SCRIPTS:
         session = {"id": "t", "lang": script["lang"], "deal": {}}
         for turn in script["turns"]:
             out = run_live(session, turn["text"])

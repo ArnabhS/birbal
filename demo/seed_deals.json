@@ -1,0 +1,39 @@
+{
+  "_note": "Fictional deals and first names for the demo. Dates are days before today, so the demo always looks current.",
+  "deals": [
+    {
+      "counterparty": "Ramesh",
+      "lang": "hi-Latn",
+      "days_ago": 92,
+      "terms": {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred",
+                "rate_period": "month", "duration_months": 12},
+      "payments": [
+        {"amount": 600, "days_ago": 63, "confirmed_by_lender": true},
+        {"amount": 600, "days_ago": 33, "confirmed_by_lender": true},
+        {"amount": 600, "days_ago": 17, "confirmed_by_lender": false}
+      ]
+    },
+    {
+      "counterparty": "Sunita",
+      "lang": "hi",
+      "days_ago": 59,
+      "terms": {"price_per_gram": 5000, "grams": 20, "principal": 100000, "rate_value": 1.5,
+                "rate_basis": "percent", "rate_period": "month", "duration_months": 12},
+      "payments": [
+        {"amount": 1500, "days_ago": 29, "confirmed_by_lender": true}
+      ]
+    },
+    {
+      "counterparty": "Mohan",
+      "lang": "hi",
+      "days_ago": 27,
+      "terms": {"principal": 10000, "instalment": 1500, "instalment_period": "week",
+                "instalment_count": 10},
+      "payments": [
+        {"amount": 1500, "days_ago": 20, "confirmed_by_lender": true},
+        {"amount": 1500, "days_ago": 13, "confirmed_by_lender": true},
+        {"amount": 1500, "days_ago": 5, "confirmed_by_lender": false}
+      ]
+    }
+  ]
+}

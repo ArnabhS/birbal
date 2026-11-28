@@ -6,7 +6,7 @@ rounded to whole rupees only when spoken or shown (`round_rupees`).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 # Kisan Credit Card short-term crop loans: 7% a year to the farmer under the
@@ -282,3 +282,34 @@ def balance(deal: dict, payments: list[dict], as_of: date) -> dict:
         "paid": paid,
         "total": outstanding + accrued,
     }
+
+
+# --- repayment schedule ------------------------------------------------------------
+
+
+def due_dates(start: date, period: str, count: int) -> list[date]:
+    """Due date of each of the first `count` payments after `start`."""
+    if period == "month":
+        return [add_months(start, k) for k in range(1, count + 1)]
+    if period == "year":
+        return [add_months(start, 12 * k) for k in range(1, count + 1)]
+    days = {"week": 7, "day": 1}.get(period)
+    if days is None:
+        return []
+    return [start + timedelta(days=days * k) for k in range(1, count + 1)]
+
+
+def on_time(payments: list[dict], start: date, period: str | None) -> tuple[int, int]:
+    """(payments made by their due date, payments that had a due date).
+
+    The k-th payment is on time if made on or before the k-th due date.
+    Deals with no schedule (a single total to repay) don't count.
+    """
+    if not period:
+        return 0, 0
+    ordered = sorted(payments, key=lambda p: p["paid_on"])
+    dues = due_dates(start, period, len(ordered))
+    if len(dues) < len(ordered):
+        return 0, 0
+    made = sum(1 for p, due in zip(ordered, dues) if p["paid_on"] <= due)
+    return made, len(ordered)

@@ -39,3 +39,13 @@ def load_scripts() -> tuple[dict, ...]:
         if _valid(script):
             scripts.append(script)
     return tuple(scripts)
+
+
+@lru_cache(maxsize=1)
+def load_seed_deals() -> tuple[dict, ...]:
+    """Fictional demo deals (first names only), loaded for each new visitor."""
+    try:
+        data = json.loads((DEMO_DIR / "seed_deals.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    return tuple(data.get("deals", []))

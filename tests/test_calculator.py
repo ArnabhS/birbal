@@ -221,3 +221,13 @@ def test_bad_inputs_raise_or_return_none_instead_of_hanging():
     assert calc.deal_cost({"principal": 10000, "deduction_percent": 100, "rate_value": 3,
                            "rate_period": "month"}) is None
     assert calc.implausible({"principal": 10000, "deduction": 12000}) == ["deduction"]
+
+
+def test_due_dates_and_on_time():
+    start = date(2026, 1, 10)
+    assert calc.due_dates(start, "month", 2) == [date(2026, 2, 10), date(2026, 3, 10)]
+    assert calc.due_dates(start, "week", 2) == [date(2026, 1, 17), date(2026, 1, 24)]
+    payments = [{"amount": 1500, "paid_on": date(2026, 1, 17)},
+                {"amount": 1500, "paid_on": date(2026, 1, 26)}]  # second is 2 days late
+    assert calc.on_time(payments, start, "week") == (1, 2)
+    assert calc.on_time(payments, start, None) == (0, 0)

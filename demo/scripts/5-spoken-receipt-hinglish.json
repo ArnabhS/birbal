@@ -1,0 +1,47 @@
+{
+  "id": "5-spoken-receipt-hinglish",
+  "lang": "hi-Latn",
+  "title": "Spoken receipt and repayments",
+  "turns": [
+    {
+      "speaker": "user",
+      "text": "Ramesh bhai, kitne paise doge?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Bees hazaar, do rupaye sainkda mahina, das mahine."
+    },
+    {
+      "speaker": "user",
+      "text": "Theek hai, deal pakki."
+    },
+    {
+      "speaker": "lender",
+      "text": "Haan."
+    },
+    {
+      "speaker": "user",
+      "text": "Haan."
+    },
+    {
+      "speaker": "user",
+      "text": "Aaj 2,000 diye."
+    },
+    {
+      "speaker": "lender",
+      "text": "Haan, mila."
+    },
+    {
+      "speaker": "user",
+      "text": "600 de diye."
+    },
+    {
+      "speaker": "user",
+      "text": "Kitna baaki hai?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Maine to 3 rupaye bola tha."
+    }
+  ]
+}

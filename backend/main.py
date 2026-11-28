@@ -17,15 +17,26 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import memory, whispers
 from .adapters import stt_wispr
-from .graph import interim_highlights, run_live
-from .samples import load_scripts
+from .graph import interim_highlights, public_deal, run_live
+from .samples import load_scripts, load_seed_deals
+from .store import get_store
 
 log = logging.getLogger("birbal")
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 MAX_UTTERANCE_CHARS = 500
 _LANG_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{4})?$")
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def owner_for(client_id: str) -> str | None:
+    return client_id if _CLIENT_ID.match(client_id or "") else None
+
+
+def ensure_demo_deals(owner: str) -> None:
+    get_store().ensure_seeded(owner, list(load_seed_deals()), whispers.readback, memory.today_utc())
 
 app = FastAPI(title="Birbal", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -69,6 +80,28 @@ def config() -> dict:
     return feature_config()
 
 
+@app.get("/api/deals")
+def deals(client_id: str = "") -> JSONResponse:
+    """My deals and my repayment record, for one anonymous browser."""
+    owner = owner_for(client_id)
+    if owner is None:
+        return JSONResponse({"error": "client_id required"}, status_code=400)
+    ensure_demo_deals(owner)
+    store, today = get_store(), memory.today_utc()
+    views = [memory.deal_view(store, d, today) for d in store.deals(owner)]
+    return JSONResponse({"deals": views, "record": memory.record_summary(views)})
+
+
+@app.post("/api/demo/reset")
+def reset_demo(client_id: str = "") -> JSONResponse:
+    """Restore this browser's demo deals. Touches nobody else's."""
+    owner = owner_for(client_id)
+    if owner is None:
+        return JSONResponse({"error": "client_id required"}, status_code=400)
+    get_store().reset(owner, list(load_seed_deals()), whispers.readback, memory.today_utc())
+    return JSONResponse({"ok": True})
+
+
 @app.get("/api/samples")
 def samples() -> list[dict]:
     return list(load_scripts())
@@ -99,9 +132,12 @@ def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
 def handle_message(session: dict, msg: dict) -> dict | None:
     """One client message -> one reply (or None). Kept free of I/O for testing.
 
-    Messages in:  {"type": "hello"|"lang", "lang": "hi-Latn"}
+    Messages in:  {"type": "hello"|"lang", "lang": "hi-Latn", "client_id": "..."}
                   {"type": "interim", "text": "..."}      partial speech, highlights only
                   {"type": "utterance", "text": "...", "id": 7}   final phrase
+                  {"type": "receipt"}                      "Make receipt" button
+                  {"type": "confirm", "who": "lender"|"user"}   a tapped confirmation
+                  {"type": "focus", "deal_id": 3}          payments/balance refer to this deal
                   {"type": "reset"}                        start a new deal
     """
     kind = msg.get("type")
@@ -109,10 +145,31 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         lang = str(msg.get("lang", ""))
         if _LANG_CODE.match(lang):
             session["lang"] = lang
+        owner = owner_for(str(msg.get("client_id", "")))
+        if owner and kind == "hello":
+            session["owner"] = owner
+            ensure_demo_deals(owner)
         return {"type": "ready", "lang": session["lang"], "session_id": session["id"]}
     if kind == "reset":
         session["deal"] = {}
+        session["memory"] = {}
         return {"type": "reset"}
+    if kind in ("receipt", "confirm"):
+        intent = "make_receipt" if kind == "receipt" else (
+            "tap_lender" if msg.get("who") == "lender" else "tap_user")
+        session.setdefault("memory", {})
+        card = memory.handle(intent, "", session, get_store())
+        return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
+                "deal": public_deal(session.get("deal", {})), "confidence": "memory",
+                "whisper": card, "timings": {}, "server_ms": 0}
+    if kind == "focus":
+        try:
+            deal_id = int(msg.get("deal_id"))
+        except (TypeError, ValueError):
+            return None
+        if get_store().deal(session["owner"], deal_id):
+            session.setdefault("memory", {})["active_deal_id"] = deal_id
+        return {"type": "focused", "deal_id": session["memory"].get("active_deal_id")}
     text = str(msg.get("text", ""))[:MAX_UTTERANCE_CHARS].strip()
     if kind == "interim":
         return {"type": "highlight", "highlights": interim_highlights(text, session["lang"])} \
@@ -127,7 +184,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
 @app.websocket("/ws")
 async def live_socket(websocket: WebSocket) -> None:
     await websocket.accept()
-    session = {"id": uuid.uuid4().hex, "lang": "hi-Latn", "deal": {}}
+    sid = uuid.uuid4().hex
+    session = {"id": sid, "owner": sid, "lang": "hi-Latn", "deal": {}, "memory": {}}
     try:
         while True:
             raw = await websocket.receive_text()

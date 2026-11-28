@@ -306,3 +306,156 @@ def compose_question(missing: str, deal: dict, lang: str) -> dict:
         "speak": spoken,
         "bars": None,
     }
+
+
+# --- deal memory: receipts, payments, balance, claims -------------------------------
+
+MONTHS = {
+    "hi-Latn": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "en": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "hi": ["जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर",
+           "अक्टूबर", "नवंबर", "दिसंबर"],
+    "bn": ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট",
+           "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"],
+}
+
+# Words used when reading terms back: (per hundred, percent, per month, per year,
+# per week, per day, months, instalments)
+_TERM_WORDS = {
+    "hi-Latn": ("rupaye sainkda", "percent", "mahina", "saal", "har hafte", "roz", "mahine", "kist"),
+    "hi": ("रुपये सैकड़ा", "प्रतिशत", "महीना", "सालाना", "हर हफ्ते", "रोज़", "महीने", "किस्त"),
+    "en": ("per hundred", "percent", "a month", "a year", "every week", "a day", "months", "payments"),
+    "bn": ("টাকা শতকরা", "শতাংশ", "মাসে", "বছরে", "প্রতি সপ্তাহে", "রোজ", "মাস", "কিস্তি"),
+}
+
+MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
+    "hi-Latn": {
+        "announce": "Main yeh deal record kar raha hoon.",
+        "readback": "Toh tay hua: {terms}.",
+        "ask_both": "Pehle lender, phir aap: haan boliye.",
+        "saved": "Rasid save ho gayi.",
+        "editing": "Theek hai, sahi terms boliye.",
+        "need_terms": "Pehle deal ki baat boliye.",
+        "payment_ask": "{amount} likh liya. Lender se poochho: mila?",
+        "payment_confirmed": "Lender ne mana. {amount} pakka.",
+        "no_deal": "Pehle ek deal save kariye.",
+        "balance": "Aapke hisaab se {balance} baaki hai.",
+        "mismatch": "Woh {claimed} bol rahe hain. Aapke hisaab se {balance}.",
+        "mismatch_rate": "Woh {claimed} sainkda bol rahe hain. Rasid {date}: {agreed} sainkda.",
+        "claim_matches": "Rasid mein bhi yahi hai.",
+        "play_receipt": "Rasid, {date}. {readback}",
+        "show_record": "Aapka record dikha raha hoon.",
+        "payment_unconfirmed": "Theek hai, sirf aapki taraf se likha.",
+        "share_title": "Birbal rasid",
+        "share_confirmed": "Lender: haan. Aap: haan.",
+    },
+    "hi": {
+        "announce": "मैं यह डील रिकॉर्ड कर रहा हूँ।",
+        "readback": "तो तय हुआ: {terms}।",
+        "ask_both": "पहले लेनदार, फिर आप: हाँ बोलिए।",
+        "saved": "रसीद सेव हो गई।",
+        "editing": "ठीक है, सही शर्तें बोलिए।",
+        "need_terms": "पहले डील की बात बोलिए।",
+        "payment_ask": "{amount} लिख लिया। लेनदार से पूछो: मिला?",
+        "payment_confirmed": "लेनदार ने माना। {amount} पक्का।",
+        "no_deal": "पहले एक डील सेव कीजिए।",
+        "balance": "आपके हिसाब से {balance} बाकी है।",
+        "mismatch": "वो {claimed} बोल रहे हैं। आपके हिसाब से {balance}।",
+        "mismatch_rate": "वो {claimed} सैकड़ा बोल रहे हैं। रसीद {date}: {agreed} सैकड़ा।",
+        "claim_matches": "रसीद में भी यही है।",
+        "play_receipt": "रसीद, {date}। {readback}",
+        "show_record": "आपका रिकॉर्ड दिखा रहा हूँ।",
+        "payment_unconfirmed": "ठीक है, सिर्फ़ आपकी तरफ़ से लिखा।",
+        "share_title": "Birbal रसीद",
+        "share_confirmed": "लेनदार: हाँ। आप: हाँ।",
+    },
+    "en": {
+        "announce": "I'm recording this deal.",
+        "readback": "So it's agreed: {terms}.",
+        "ask_both": "Lender first, then you: say yes.",
+        "saved": "Receipt saved.",
+        "editing": "OK, say the right terms.",
+        "need_terms": "Say the deal terms first.",
+        "payment_ask": "Noted {amount}. Ask the lender: received?",
+        "payment_confirmed": "Lender confirmed {amount}.",
+        "no_deal": "Save a deal first.",
+        "balance": "By your record, {balance} is left.",
+        "mismatch": "They say {claimed}. Your record says {balance}.",
+        "mismatch_rate": "They say {claimed} per hundred. Receipt of {date}: {agreed}.",
+        "claim_matches": "The receipt says the same.",
+        "play_receipt": "Receipt of {date}. {readback}",
+        "show_record": "Showing your record.",
+        "payment_unconfirmed": "OK, noted as logged by you only.",
+        "share_title": "Birbal receipt",
+        "share_confirmed": "Lender: yes. You: yes.",
+    },
+    "bn": {
+        "announce": "আমি এই ডিলটা রেকর্ড করছি।",
+        "readback": "তাহলে ঠিক হলো: {terms}।",
+        "ask_both": "আগে মহাজন, তারপর আপনি: হ্যাঁ বলুন।",
+        "saved": "রসিদ সেভ হয়েছে।",
+        "editing": "ঠিক আছে, সঠিক শর্ত বলুন।",
+        "need_terms": "আগে ডিলের শর্ত বলুন।",
+        "payment_ask": "{amount} লিখে নিলাম। মহাজনকে জিজ্ঞেস করুন: পেয়েছেন?",
+        "payment_confirmed": "মহাজন মানলেন। {amount} পাকা।",
+        "no_deal": "আগে একটা ডিল সেভ করুন।",
+        "balance": "আপনার হিসাবে {balance} বাকি।",
+        "mismatch": "উনি {claimed} বলছেন। আপনার হিসাবে {balance}।",
+        "mismatch_rate": "উনি শতকরা {claimed} বলছেন। রসিদ {date}: শতকরা {agreed}।",
+        "claim_matches": "রসিদেও তাই আছে।",
+        "play_receipt": "রসিদ, {date}। {readback}",
+        "show_record": "আপনার রেকর্ড দেখাচ্ছি।",
+        "payment_unconfirmed": "ঠিক আছে, শুধু আপনার তরফে লেখা হলো।",
+        "share_title": "Birbal রসিদ",
+        "share_confirmed": "মহাজন: হ্যাঁ। আপনি: হ্যাঁ।",
+    },
+}
+
+
+def format_date(d, lang: str) -> str:
+    lang = template_lang(lang)
+    return f"{d.day} {MONTHS[lang][d.month - 1]} {d.year}"
+
+
+def _terms_phrase(terms: dict, lang: str, spoken: bool) -> str:
+    lang = template_lang(lang)
+    ph, pct, per_month, per_year, per_week, per_day, months_w, kist_w = _TERM_WORDS[lang]
+    money = (lambda v: spoken_amount(v, lang)) if spoken else format_inr
+    per = {"month": per_month, "year": per_year, "week": per_week, "day": per_day}
+    parts = []
+    if "principal" in terms:
+        parts.append(money(terms["principal"]))
+    if "rate_value" in terms:
+        basis = ph if terms.get("rate_basis") == "per_hundred" else pct
+        rate = f"{fmt_num(terms['rate_value'])} {basis}"
+        if terms.get("rate_period") in per:
+            rate += f" {per[terms['rate_period']]}"
+        parts.append(rate)
+    if "instalment" in terms:
+        inst = money(terms["instalment"])
+        if terms.get("instalment_period") in per:
+            inst += f" {per[terms['instalment_period']]}"
+        parts.append(inst)
+        if "instalment_count" in terms:
+            parts.append(f"{terms['instalment_count']} {kist_w}")
+    elif "duration_months" in terms:
+        parts.append(f"{fmt_months(terms['duration_months'])} {months_w}")
+    if "total_repayable" in terms:
+        parts.append(money(terms["total_repayable"]))
+    return ", ".join(parts)
+
+
+def readback(terms: dict, lang: str, spoken: bool = False) -> str:
+    """'Toh tay hua: ₹20,000, 3 rupaye sainkda mahina, 12 mahine.'"""
+    lang = template_lang(lang)
+    return MEMORY_TEMPLATES[lang]["readback"].format(terms=_terms_phrase(terms, lang, spoken))
+
+
+def memory_line(key: str, lang: str, money: dict | None = None, **other: str) -> tuple[str, str]:
+    """(display, spoken) for one deal-memory template."""
+    lang = template_lang(lang)
+    money = money or {}
+    tpl = MEMORY_TEMPLATES[lang][key]
+    display = tpl.format(**{k: format_inr(v) for k, v in money.items()}, **other)
+    spoken = tpl.format(**{k: spoken_amount(v, lang) for k, v in money.items()}, **other)
+    return display, spoken
