@@ -145,11 +145,13 @@ Privacy: the receipt stores text, never audio. Storing the confirmation audio wi
 ### Data model (`store.py`, SQLite)
 
 ```
-deals(id, counterparty, created_at, status)            -- status: open | closed
+deals(id, owner, counterparty, lang, created_at, status)   -- status: open | closed
 receipts(id, deal_id, version, terms_json, readback_text, lang,
          lender_confirmed_at, user_confirmed_at, fingerprint, created_at)
 payments(id, deal_id, amount, paid_on, confirmed_by_lender BOOLEAN, created_at)
 ```
+
+`owner` is a random id the server issues to each browser in an HttpOnly, SameSite=Strict cookie, so visitors to the shared live link only see their own deals. Each new owner gets their own copy of the seed deals; "Reset demo data" restores only theirs.
 
 ### Repayment record (the credit-history vision, prototype version)
 
@@ -178,7 +180,8 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   │   └── lexicon/         # hi.py, hinglish.py, en.py, bn.py
 │   ├── calculator.py        # all maths, pure functions
 │   ├── whispers.py          # templates per language
-│   ├── store.py             # SQLite: deals, payments
+│   ├── store.py             # SQLite: deals, receipts, payments
+│   ├── memory.py            # deal memory: intents, receipt flow, balance, claims, record
 │   ├── adapters/
 │   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (primary STT when key set)
 │   │   └── llm.py           # Groq primary, OpenRouter fallback, None if no keys

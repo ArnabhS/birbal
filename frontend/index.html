@@ -53,6 +53,9 @@
 
         <div id="transcript" class="transcript" aria-live="polite"></div>
         <div id="whisper-slot"></div>
+        <button id="make-receipt" class="btn btn-primary btn-wide" type="button" hidden>
+          <span data-i18n="makeReceipt"></span>
+        </button>
 
         <div class="deal-actions">
           <button id="new-deal" class="btn btn-quiet" type="button" data-i18n="newDeal"></button>
@@ -62,10 +65,9 @@
 
       <section id="screen-deals" class="screen" aria-labelledby="tab-deals" hidden>
         <h2 class="deals-title" data-i18n="myDeals"></h2>
-        <div class="empty">
-          <p data-i18n="noDeals"></p>
-          <p class="hint" data-i18n="noDealsHint"></p>
-        </div>
+        <div id="deals-slot"></div>
+        <div id="record"></div>
+        <div id="deal-list" class="deal-list"></div>
       </section>
     </main>
 
@@ -85,6 +87,7 @@
           <button class="btn btn-primary" type="submit" data-i18n="send"></button>
         </div>
       </form>
+      <button id="reset-demo" class="btn btn-quiet btn-wide" type="button" data-i18n="resetDemo"></button>
     </aside>
 
     <nav class="tabs" role="tablist">

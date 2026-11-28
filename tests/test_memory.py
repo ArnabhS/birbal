@@ -239,6 +239,9 @@ def test_seed_deals_views_and_record(fresh_store):
     by_name = {v["counterparty"]: v for v in views}
     mohan = by_name["Mohan"]
     assert mohan["balance"] == 15000 - 4500
+    # Ramesh pays each month's interest on its due date: the principal is untouched.
+    assert by_name["Ramesh"]["balance"] == 20000
+    assert by_name["Sunita"]["balance"] == 100000
     assert mohan["on_time"] == {"made": 2, "counted": 3}
     record = memory.record_summary(views)
     # Ramesh 3 x 600 (2 confirmed), Sunita 1 x 1,500 (confirmed), Mohan 3 x 1,500 (2 confirmed).
@@ -254,25 +257,50 @@ def test_owners_cannot_see_each_others_deals(fresh_store):
     assert fresh_store.deal("owner-bbbbbbb2", deal_id) is None
 
 
+def test_owner_cookie_is_server_issued_httponly_and_strict():
+    client = TestClient(app)
+    res = client.get("/")
+    cookie = res.headers["set-cookie"]
+    assert "birbal_owner=" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
+    assert len(client.cookies["birbal_owner"]) >= 32
+    assert "set-cookie" not in client.get("/api/health").headers  # kept once issued
+
+
+def test_deals_api_without_cookie_is_empty_and_reset_refuses():
+    client = TestClient(app)
+    assert client.get("/api/deals").json()["deals"] == []
+    client.cookies.clear()
+    assert client.post("/api/demo/reset").status_code == 400
+
+
 def test_deals_api_and_reset():
     client = TestClient(app)
-    assert client.get("/api/deals").status_code == 400
-    data = client.get("/api/deals?client_id=apiowner123").json()
+    client.get("/")  # issues the owner cookie
+    data = client.get("/api/deals").json()
     assert len(data["deals"]) == 3 and data["record"]["receipts"] == 3
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"type": "hello", "lang": "hi-Latn", "client_id": "apiowner123"})
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
         ws.receive_json()
         ws.send_json({"type": "utterance", "id": 1, "text": "Aaj 500 diye"})
         assert ws.receive_json()["whisper"]["event"] == "payment_logged"
-    assert client.get("/api/deals?client_id=apiowner123").json()["record"]["payments"] == 8
-    assert client.post("/api/demo/reset?client_id=apiowner123").json() == {"ok": True}
-    assert client.get("/api/deals?client_id=apiowner123").json()["record"]["payments"] == 7
+    assert client.get("/api/deals").json()["record"]["payments"] == 8
+    assert client.post("/api/demo/reset").json() == {"ok": True}
+    assert client.get("/api/deals").json()["record"]["payments"] == 7
+
+
+def test_websocket_rejects_other_origins():
+    from starlette.websockets import WebSocketDisconnect
+
+    client = TestClient(app)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws:
+            ws.receive_json()
 
 
 def test_receipt_button_and_taps_over_websocket():
     client = TestClient(app)
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"type": "hello", "lang": "hi-Latn", "client_id": "tapowner123"})
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
         ws.receive_json()
         ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, do rupaye sainkda mahina"})
         ws.receive_json()

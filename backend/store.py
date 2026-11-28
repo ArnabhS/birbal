@@ -189,16 +189,24 @@ class Store:
             self.conn.execute("DELETE FROM deals WHERE owner = ?", (owner,))
 
     def seed(self, owner: str, seed_deals: list[dict], readback, today: date) -> None:
-        """Load fictional demo deals for an owner. `readback(terms, lang)` -> text."""
+        """Load fictional demo deals for an owner. `readback(terms, lang)` -> text.
+
+        Payment dates are given relative to the deal: `after_months` (on that monthly
+        due date) and/or `after_days`, so seeded payments line up with their schedule."""
+        from .calculator import add_months
+
+        ist = timezone(timedelta(hours=5, minutes=30))
         for d in seed_deals:
             start = today - timedelta(days=d["days_ago"])
-            created = datetime(start.year, start.month, start.day, 11, 0, tzinfo=timezone.utc).isoformat()
+            created = datetime(start.year, start.month, start.day, 11, 0, tzinfo=ist).isoformat()
             deal_id = self.create_deal(owner, d["counterparty"], d["lang"], created)
             self.add_receipt(deal_id, d["terms"], readback(d["terms"], d["lang"]), d["lang"],
                              created, created, created)
             for p in d.get("payments", []):
-                self.add_payment(deal_id, p["amount"], today - timedelta(days=p["days_ago"]),
-                                 p.get("confirmed_by_lender", False))
+                paid_on = add_months(start, p.get("after_months", 0)) + timedelta(
+                    days=p.get("after_days", 0))
+                if paid_on <= today:
+                    self.add_payment(deal_id, p["amount"], paid_on, p.get("confirmed_by_lender", False))
 
     def ensure_seeded(self, owner: str, seed_deals: list[dict], readback, today: date) -> None:
         if not self.deals(owner):

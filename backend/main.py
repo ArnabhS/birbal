@@ -10,7 +10,9 @@ import json
 import logging
 import os
 import re
+import secrets
 import uuid
+from urllib.parse import urlparse
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -31,12 +33,15 @@ _LANG_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{4})?$")
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
-def owner_for(client_id: str) -> str | None:
-    return client_id if _CLIENT_ID.match(client_id or "") else None
+OWNER_COOKIE = "birbal_owner"
+
+
+def owner_for(value: str) -> str | None:
+    return value if _CLIENT_ID.match(value or "") else None
 
 
 def ensure_demo_deals(owner: str) -> None:
-    get_store().ensure_seeded(owner, list(load_seed_deals()), whispers.readback, memory.today_utc())
+    get_store().ensure_seeded(owner, list(load_seed_deals()), whispers.readback, memory.today_ist())
 
 app = FastAPI(title="Birbal", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -70,6 +75,19 @@ def feature_config() -> dict:
     }
 
 
+@app.middleware("http")
+async def owner_cookie(request: Request, call_next):
+    """Each browser gets a server-issued random owner id in an HttpOnly cookie, so
+    deals stay private to that browser on a shared live link. Never in a URL."""
+    response = await call_next(request)
+    if not owner_for(request.cookies.get(OWNER_COOKIE, "")):
+        response.set_cookie(
+            OWNER_COOKIE, secrets.token_urlsafe(24), max_age=365 * 24 * 3600,
+            httponly=True, samesite="strict", secure=request.url.scheme == "https",
+        )
+    return response
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -81,24 +99,25 @@ def config() -> dict:
 
 
 @app.get("/api/deals")
-def deals(client_id: str = "") -> JSONResponse:
+def deals(request: Request) -> JSONResponse:
     """My deals and my repayment record, for one anonymous browser."""
-    owner = owner_for(client_id)
+    owner = owner_for(request.cookies.get(OWNER_COOKIE, ""))
     if owner is None:
-        return JSONResponse({"error": "client_id required"}, status_code=400)
+        return JSONResponse({"deals": [], "record": memory.record_summary([])})
     ensure_demo_deals(owner)
-    store, today = get_store(), memory.today_utc()
+    store, today = get_store(), memory.today_ist()
     views = [memory.deal_view(store, d, today) for d in store.deals(owner)]
     return JSONResponse({"deals": views, "record": memory.record_summary(views)})
 
 
 @app.post("/api/demo/reset")
-def reset_demo(client_id: str = "") -> JSONResponse:
-    """Restore this browser's demo deals. Touches nobody else's."""
-    owner = owner_for(client_id)
+def reset_demo(request: Request) -> JSONResponse:
+    """Restore this browser's demo deals. Touches nobody else's. The SameSite=Strict
+    cookie means another site can't trigger this."""
+    owner = owner_for(request.cookies.get(OWNER_COOKIE, ""))
     if owner is None:
-        return JSONResponse({"error": "client_id required"}, status_code=400)
-    get_store().reset(owner, list(load_seed_deals()), whispers.readback, memory.today_utc())
+        return JSONResponse({"error": "no owner cookie"}, status_code=400)
+    get_store().reset(owner, list(load_seed_deals()), whispers.readback, memory.today_ist())
     return JSONResponse({"ok": True})
 
 
@@ -132,7 +151,7 @@ def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
 def handle_message(session: dict, msg: dict) -> dict | None:
     """One client message -> one reply (or None). Kept free of I/O for testing.
 
-    Messages in:  {"type": "hello"|"lang", "lang": "hi-Latn", "client_id": "..."}
+    Messages in:  {"type": "hello"|"lang", "lang": "hi-Latn"}
                   {"type": "interim", "text": "..."}      partial speech, highlights only
                   {"type": "utterance", "text": "...", "id": 7}   final phrase
                   {"type": "receipt"}                      "Make receipt" button
@@ -145,10 +164,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         lang = str(msg.get("lang", ""))
         if _LANG_CODE.match(lang):
             session["lang"] = lang
-        owner = owner_for(str(msg.get("client_id", "")))
-        if owner and kind == "hello":
-            session["owner"] = owner
-            ensure_demo_deals(owner)
+        if kind == "hello" and session.get("has_owner_cookie"):
+            ensure_demo_deals(session["owner"])
         return {"type": "ready", "lang": session["lang"], "session_id": session["id"]}
     if kind == "reset":
         session["deal"] = {}
@@ -158,6 +175,21 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         intent = "make_receipt" if kind == "receipt" else (
             "tap_lender" if msg.get("who") == "lender" else "tap_user")
         session.setdefault("memory", {})
+        card = memory.handle(intent, "", session, get_store())
+        return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
+                "deal": public_deal(session.get("deal", {})), "confidence": "memory",
+                "whisper": card, "timings": {}, "server_ms": 0}
+    if kind == "ask":  # My deals buttons: "Kitna baaki?" / "Play receipt" for one deal
+        intent = msg.get("intent")
+        if intent not in ("get_balance", "play_receipt"):
+            return None
+        try:
+            deal_id = int(msg.get("deal_id"))
+        except (TypeError, ValueError):
+            return None
+        session.setdefault("memory", {})
+        if get_store().deal(session["owner"], deal_id):
+            session["memory"]["active_deal_id"] = deal_id
         card = memory.handle(intent, "", session, get_store())
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
@@ -183,9 +215,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
 
 @app.websocket("/ws")
 async def live_socket(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if origin and urlparse(origin).netloc != websocket.headers.get("host"):
+        await websocket.close(code=1008)  # another site's page can't drive this socket
+        return
     await websocket.accept()
     sid = uuid.uuid4().hex
-    session = {"id": sid, "owner": sid, "lang": "hi-Latn", "deal": {}, "memory": {}}
+    owner = owner_for(websocket.cookies.get(OWNER_COOKIE, ""))
+    session = {"id": sid, "owner": owner or sid, "has_owner_cookie": bool(owner),
+               "lang": "hi-Latn", "deal": {}, "memory": {}}
     try:
         while True:
             raw = await websocket.receive_text()

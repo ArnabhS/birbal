@@ -5,7 +5,7 @@ import {
   BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
 } from "./speech.js";
 import { WisprSTT, tokenFetcher } from "./wispr.js";
-import { el, transcriptLine, whisperCard } from "./ui.js";
+import { dealPage, el, memoryCard, recordPanel, transcriptLine, whisperCard } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,10 +24,12 @@ const state = {
   wisprFailed: false,
   getToken: null,
   samples: [],
+  screen: "live",
   demo: null, // { run, voices } while a sample conversation is playing
 };
 
-// An anonymous id per browser, so Wispr tokens map to one consistent client.
+// An anonymous id per browser, used only so Wispr tokens map to one consistent
+// client. (Deals are tied to a separate server-issued HttpOnly cookie.)
 function clientId() {
   let id = localStorageGet("birbal.client");
   if (!id) {
@@ -181,14 +183,28 @@ async function onResult(msg) {
     return;
   }
 
-  const card = whisperCard(msg.whisper, state.lang);
-  $("whisper-slot").replaceChildren(card);
+  const w = msg.whisper;
+  const card = w.type === "memory"
+    ? memoryCard(w, state.lang, {
+      onTap: (who) => sendControl({ type: "confirm", who }),
+      onPlay: () => sendControl({ type: "ask", intent: "play_receipt", deal_id: w.receipt.deal_id }),
+    })
+    : whisperCard(w, state.lang);
+  const slot = state.screen === "deals" ? $("deals-slot") : $("whisper-slot");
+  slot.replaceChildren(card);
+  // A computed whisper means the terms are complete: offer the spoken receipt.
+  $("make-receipt").hidden = !(w.type === "whisper" || w.event === "receipt_editing");
+  if (["receipt_readback", "receipt_confirm"].includes(w.event)) $("make-receipt").hidden = true;
+  if (["receipt_saved", "payment_logged", "payment_confirmed", "payment_unconfirmed"].includes(w.event)) {
+    loadDeals();
+  }
+  if (w.event === "show_record") showScreen("deals");
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   card.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
 
   const shownAt = performance.now();
   let startedAt = null;
-  if (!state.muted && canSpeak()) {
+  if (!state.muted && canSpeak() && msg.whisper.speak) {
     if (state.stt) state.stt.paused = true; // don't transcribe our own whisper
     const locale = languageInfo(msg.whisper.lang).locale;
     const spoken = speakAndWait(msg.whisper.speak, locale, { voice: state.demo?.voices.whisper });
@@ -204,6 +220,39 @@ async function onResult(msg) {
     showLatency(shownAt - endedAt);
   }
   done();
+}
+
+/** A button press for the server (receipt, taps, deal questions); resolves when shown. */
+function sendControl(msg) {
+  const id = state.nextId++;
+  const done = new Promise((resolve) => state.pending.set(id, { done: resolve }));
+  send({ ...msg, id });
+  return done;
+}
+
+// --- My deals ----------------------------------------------------------------------------
+
+async function loadDeals() {
+  try {
+    const res = await fetch("/api/deals");
+    if (!res.ok) return;
+    const data = await res.json();
+    $("record").replaceChildren(recordPanel(data.record, state.lang));
+    $("deal-list").replaceChildren(...data.deals.map((deal) => dealPage(deal, state.lang, {
+      onAskBalance: (d) => sendControl({ type: "ask", intent: "get_balance", deal_id: d.id }),
+      onPlay: (d) => sendControl({ type: "ask", intent: "play_receipt", deal_id: d.id }),
+    })));
+  } catch {
+    /* offline: keep what is shown */
+  }
+}
+
+async function resetDemoData() {
+  stopDemo();
+  await fetch("/api/demo/reset", { method: "POST" });
+  newDeal();
+  $("deals-slot").replaceChildren();
+  loadDeals();
 }
 
 function showLatency(ms) {
@@ -328,6 +377,8 @@ function demoButton() {
 // --- screens, panel, controls ---------------------------------------------------------
 
 function showScreen(name) {
+  state.screen = name;
+  if (name === "deals") loadDeals();
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.setAttribute("aria-selected", String(tab.dataset.screen === name));
   });
@@ -344,6 +395,7 @@ function newDeal() {
   send({ type: "reset" });
   $("transcript").replaceChildren();
   $("whisper-slot").replaceChildren();
+  $("make-receipt").hidden = true;
   $("latency").textContent = "—";
 }
 
@@ -387,6 +439,8 @@ function init() {
   });
   $("new-deal").addEventListener("click", () => { stopDemo(); newDeal(); });
   $("stop-demo").addEventListener("click", stopDemo);
+  $("make-receipt").addEventListener("click", () => sendControl({ type: "receipt" }));
+  $("reset-demo").addEventListener("click", resetDemoData);
   $("open-demo").addEventListener("click", openDemo);
   $("close-demo").addEventListener("click", () => { $("demo").hidden = true; });
   document.querySelectorAll(".tab").forEach((tab) => {

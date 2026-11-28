@@ -13,7 +13,7 @@ Session memory (per WebSocket connection):
 from __future__ import annotations
 
 import urllib.parse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from . import calculator, whispers
 from .parser import lexicon
@@ -110,8 +110,12 @@ def detect_intent(text: str, lang: str, memory: dict) -> str | None:
 # --- views -----------------------------------------------------------------------------
 
 
+# Users are in India: dates are shown and "today" is decided in IST (no DST).
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+
+
 def _parse_iso(ts: str) -> datetime:
-    return datetime.fromisoformat(ts)
+    return datetime.fromisoformat(ts).astimezone(IST)
 
 
 def balance_terms(terms: dict, start: date) -> dict:
@@ -229,7 +233,7 @@ def _active_deal(store: Store, session: dict) -> dict | None:
 def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None) -> dict | None:
     """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
     Returns a whisper-like card (type "memory" or "question"), or None."""
-    today = today or today_utc()
+    today = today or today_ist()
     session.setdefault("memory", {})
     mem = session["memory"]
     lang = session["lang"]
@@ -390,5 +394,5 @@ def _check_claim(text: str, lang: str, view: dict, receipt: dict | None) -> dict
     return card
 
 
-def today_utc() -> date:
-    return datetime.now(timezone.utc).date()
+def today_ist() -> date:
+    return datetime.now(IST).date()

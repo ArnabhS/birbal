@@ -89,3 +89,149 @@ export function whisperCard(w, uiLang) {
   }
   return card;
 }
+
+// --- deal memory cards -----------------------------------------------------------------
+
+const INR = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
+
+function stamp(label, done, tapLabel, onTap) {
+  if (done) return el("span", { class: "stamp stamped", role: "img", "aria-label": label }, label);
+  const slot = el("span", { class: "stamp-slot" });
+  if (onTap) {
+    const b = el("button", { class: "btn btn-quiet btn-small", type: "button" }, tapLabel);
+    b.addEventListener("click", onTap);
+    slot.append(b);
+  }
+  return slot;
+}
+
+/**
+ * A receipt as a stamped passbook entry. `r` is either a draft being confirmed
+ * ({terms, readback, lender, user}) or a saved receipt from the server.
+ */
+export function receiptCard(r, uiLang, { saved = false, onTap, onPlay } = {}) {
+  const card = el("section", { class: `receipt ${saved ? "receipt-saved" : ""}`, "aria-live": "polite" });
+  card.append(el("div", { class: "receipt-head" },
+    el("span", { class: "receipt-title" }, t(uiLang, "receipt")),
+    saved ? el("span", { class: "receipt-date num" }, r.date_text) : null));
+  card.append(el("p", { class: "receipt-terms" }, r.readback));
+  const lenderDone = saved || r.lender;
+  const userDone = saved || r.user;
+  card.append(el("div", { class: "stamps" },
+    stamp(t(uiLang, "lenderYes"), lenderDone, t(uiLang, "tapLender"), onTap && (() => onTap("lender"))),
+    stamp(t(uiLang, "youYes"), userDone, t(uiLang, "tapYou"), onTap && (() => onTap("user")))));
+  if (saved) {
+    card.append(el("p", { class: "fingerprint" },
+      `${t(uiLang, "fingerprint")}: `, el("code", {}, r.fingerprint_short),
+      r.version > 1 ? ` · ${t(uiLang, "version")} ${r.version}` : ""));
+    const actions = el("div", { class: "receipt-actions" });
+    actions.append(el("a", {
+      class: "btn btn-primary", href: r.whatsapp_url, target: "_blank", rel: "noopener",
+    }, t(uiLang, "sendToLender")));
+    if (onPlay) {
+      const play = el("button", { class: "btn btn-quiet", type: "button" }, t(uiLang, "playReceipt"));
+      play.addEventListener("click", onPlay);
+      actions.append(play);
+    }
+    card.append(actions);
+  }
+  return card;
+}
+
+/** Cards for deal-memory replies: balance, mismatch, payment, receipt events. */
+export function memoryCard(w, uiLang, handlers = {}) {
+  if (w.event === "receipt_readback" || w.event === "receipt_confirm") {
+    const card = receiptCard(w.receipt, uiLang, { onTap: handlers.onTap });
+    if (w.lines?.length) card.prepend(el("p", { class: "receipt-note" }, w.lines[0]));
+    return card;
+  }
+  if (w.event === "receipt_saved" || w.event === "play_receipt") {
+    const card = receiptCard(w.receipt, uiLang, { saved: true, onPlay: handlers.onPlay });
+    if (w.event === "receipt_saved") card.prepend(el("p", { class: "receipt-note" }, w.headline));
+    return card;
+  }
+  if (w.event === "mismatch") {
+    const unit = (v) => (w.unit === "rate" ? `${v}/100` : v);
+    return el("section", { class: "whisper whisper-mismatch", "aria-live": "assertive" },
+      el("div", { class: "versus" },
+        el("div", { class: "side side-theirs" },
+          el("span", { class: "side-label" }, t(uiLang, "theirs")),
+          el("span", { class: "side-figure num" }, unit(w.theirs))),
+        el("div", { class: "side side-yours" },
+          el("span", { class: "side-label" }, t(uiLang, "yours")),
+          el("span", { class: "side-figure num" }, unit(w.yours)))),
+      el("p", { class: "mismatch-text" }, w.headline));
+  }
+  if (w.event === "balance") {
+    return el("section", { class: "whisper whisper-balance", "aria-live": "assertive" },
+      el("p", { class: "balance-figure num" }, w.figure),
+      el("p", {}, w.headline));
+  }
+  const asking = w.event === "payment_logged";
+  return el("section", { class: `whisper ${asking ? "whisper-ask" : ""}`, "aria-live": "assertive" },
+    el("p", { class: asking ? "ask-text" : "memory-text" }, w.headline));
+}
+
+// --- My deals: the passbook ---------------------------------------------------------------
+
+function statCell(label, value) {
+  return el("div", { class: "stat" },
+    el("span", { class: "stat-value num" }, value),
+    el("span", { class: "stat-label" }, label));
+}
+
+export function recordPanel(record, uiLang) {
+  const onTime = record.on_time_rate === null ? "—" : `${record.on_time_rate}%`;
+  return el("section", { class: "record", "aria-labelledby": "record-title" },
+    el("h3", { id: "record-title", class: "record-title" }, t(uiLang, "record")),
+    el("div", { class: "stats" },
+      statCell(t(uiLang, "receipts"), String(record.receipts)),
+      statCell(t(uiLang, "paymentsMade"), String(record.payments)),
+      statCell(t(uiLang, "lenderConfirmed"), `${record.lender_confirmed}/${record.payments}`),
+      statCell(t(uiLang, "onTime"), onTime),
+      statCell(t(uiLang, "totalRepaid"), INR(record.total_repaid))),
+    el("p", { class: "hint record-note" }, t(uiLang, "recordNote")));
+}
+
+export function dealPage(deal, uiLang, { onAskBalance, onPlay } = {}) {
+  const page = el("article", { class: "passbook" });
+  page.append(el("header", { class: "passbook-head" },
+    el("h3", { class: "passbook-name" }, deal.counterparty || "—"),
+    el("span", { class: "passbook-date num" }, deal.date_text)));
+  if (deal.receipt) page.append(el("p", { class: "passbook-terms" }, deal.receipt.readback));
+  if (deal.balance !== null) {
+    page.append(el("p", { class: "passbook-balance" },
+      el("span", {}, `${t(uiLang, "left")}: `),
+      el("strong", { class: "num" }, INR(deal.balance))));
+  }
+  const rows = deal.payments.slice().reverse();
+  if (!rows.length) {
+    page.append(el("p", { class: "hint" }, t(uiLang, "noPayments")));
+  } else {
+    let running = deal.paid;
+    page.append(el("table", { class: "ledger" },
+      el("tbody", {}, rows.map((p) => {
+        const row = el("tr", {},
+          el("td", { class: "num" }, p.date_text),
+          el("td", {}, t(uiLang, "paid")),
+          el("td", { class: "num amount" }, INR(p.amount)),
+          el("td", { class: "num running" }, INR(running)),
+          el("td", {}, p.confirmed_by_lender
+            ? el("span", { class: "mini-stamp" }, t(uiLang, "lenderStamp"))
+            : el("span", { class: "by-you" }, t(uiLang, "byYou"))));
+        running -= p.amount;
+        return row;
+      }))));
+  }
+  const actions = el("div", { class: "passbook-actions" });
+  const ask = el("button", { class: "btn btn-primary", type: "button" }, t(uiLang, "askBalance"));
+  ask.addEventListener("click", () => onAskBalance?.(deal));
+  actions.append(ask);
+  if (deal.receipt) {
+    const play = el("button", { class: "btn btn-quiet", type: "button" }, t(uiLang, "playReceipt"));
+    play.addEventListener("click", () => onPlay?.(deal));
+    actions.append(play);
+  }
+  page.append(actions);
+  return page;
+}
