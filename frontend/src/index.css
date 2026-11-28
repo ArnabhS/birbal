@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Self-hosted fonts (SIL Open Font License: /fonts/OFL.txt). Bengali faces load
+   only when Bengali text is on screen. */
+@font-face {
+  font-family: "Baloo 2"; src: url("/fonts/Baloo2.woff2") format("woff2");
+  font-weight: 400 800; font-display: swap;
+}
+@font-face {
+  font-family: "Baloo Da 2"; src: url("/fonts/BalooDa2.woff2") format("woff2");
+  font-weight: 400 800; font-display: swap; unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
+}
+@font-face {
+  font-family: "Hind"; src: url("/fonts/Hind-Regular.woff2") format("woff2");
+  font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "Hind"; src: url("/fonts/Hind-SemiBold.woff2") format("woff2");
+  font-weight: 600; font-display: swap;
+}
+@font-face {
+  font-family: "Hind Siliguri"; src: url("/fonts/HindSiliguri-Regular.woff2") format("woff2");
+  font-weight: 400; font-display: swap; unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
+}
+@font-face {
+  font-family: "Hind Siliguri"; src: url("/fonts/HindSiliguri-SemiBold.woff2") format("woff2");
+  font-weight: 600; font-display: swap; unicode-range: U+0980-09FF, U+200C-200D, U+25CC;
+}
+
+@layer base {
+  body { @apply bg-paper font-body text-base text-ink antialiased; }
+  h1, h2, h3 { @apply font-display font-bold; }
+  :focus-visible { outline: 3px solid theme("colors.haldi"); outline-offset: 2px; }
+}
+
+@layer components {
+  /* A passbook page: text sits on ruled lines. */
+  .ruled {
+    background-image: repeating-linear-gradient(transparent 0 27px, theme("colors.rule") 27px 28px);
+    line-height: 28px;
+  }
+  /* Money words underline in haldi as they are heard. */
+  .money {
+    text-decoration: underline;
+    text-decoration-color: theme("colors.haldi");
+    text-decoration-thickness: 3px;
+    text-underline-offset: 4px;
+  }
+  .btn { @apply inline-flex min-h-tap items-center justify-center rounded px-4 font-body font-semibold; }
+  .btn-primary { @apply btn border-2 border-ink bg-ink text-paper; }
+  .btn-quiet { @apply btn border-[1.5px] border-ink-soft bg-transparent text-ink; }
+  .stamp {
+    @apply inline-block rotate-[-4deg] rounded-[4px] border-[3px] border-double border-bank px-3 py-1.5 font-display font-bold text-bank;
+  }
+}

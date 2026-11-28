@@ -33,8 +33,8 @@ Compose reads a `.env` file automatically for `${...}` substitution when one exi
 
 Dockerfile rules:
 
-- `python:3.12-slim` (multi-architecture, so it runs on Intel and Apple Silicon machines). No GPU, no model downloads at build or start.
-- Pin every dependency in `requirements.txt` so a new release can't break the judges' build.
+- Two stages: `node:20.18.1-slim` runs `npm ci` and `npm run build` for the frontend, then `python:3.12-slim` (multi-architecture, so it runs on Intel and Apple Silicon machines) runs the app and serves `frontend/dist`. No GPU, no model downloads at build or start.
+- Pin every dependency so a new release can't break the judges' build: `requirements.txt` (full lock; top-level in `requirements.in`) and `frontend/package-lock.json` (exact versions in `package.json`).
 - Create `/data` in the image, and have the code also default `DB_PATH` when unset.
 - Fonts, demo scripts and seed data are committed to the repo and copied in. Nothing is downloaded at runtime except optional provider calls.
 - `CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "3000"]`.
@@ -186,15 +186,19 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (primary STT when key set)
 │   │   └── llm.py           # Groq primary, OpenRouter fallback, None if no keys
 │   └── samples.py           # loads demo/scripts and demo/seed_deals.json
-├── frontend/
-│   ├── index.html           # app shell: Live coach, My deals, Try a demo
-│   ├── app.js               # routing between screens, WebSocket, state
-│   ├── speech.js            # Web Speech fallback, speechSynthesis
-│   ├── wispr.js             # Wispr Flow client: mic capture, silence detection, sessions
-│   ├── ui.js                # whisper card, transcript highlighting, passbook rows
-│   ├── i18n.js              # UI strings per language
-│   ├── styles.css           # design tokens + components
-│   └── fonts/               # self-hosted Baloo 2, Baloo Da 2, Hind, Hind Siliguri (OFL)
+├── frontend/                # React 18 + Tailwind 3, built by Vite
+│   ├── package.json         # exact versions; package-lock.json pins the rest
+│   ├── vite.config.js       # dev server on :5173 proxies /api and /ws to :3000
+│   ├── tailwind.config.js   # design tokens: colours, type scale, motion
+│   ├── index.html
+│   ├── public/fonts/        # self-hosted Baloo 2, Baloo Da 2, Hind, Hind Siliguri (OFL)
+│   └── src/
+│       ├── App.jsx          # state, screens, WebSocket, listening, sample playback
+│       ├── index.css        # Tailwind layers, @font-face, a few base rules
+│       ├── components/      # Chrome (header, status, ear, tabs), Cards (whisper,
+│       │                    # receipt, balance, mismatch), Deals, DemoPanel
+│       └── lib/             # i18n, speech (Web Speech, speechSynthesis), wispr
+│                            # (Wispr Flow client), text helpers
 ├── demo/
 │   ├── scripts/             # sample conversations as JSON
 │   ├── seed_deals.json      # fictional deals + payments for My deals
@@ -206,7 +210,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
     └── test_graph.py
 ```
 
-Keep it to these files unless there is a clear reason. No frontend build step: plain HTML, CSS and JS.
+Keep it to these files unless there is a clear reason. The frontend is React + Tailwind built with Vite inside the Dockerfile, so `docker compose up` still builds everything with one command. For UI work, run `docker compose up` for the backend and `npm run dev` in `frontend/` (hot reload on :5173). Don't add frontend dependencies without a clear reason.
 
 ## Environment variables (`.env.example`)
 
@@ -251,7 +255,7 @@ Check contrast for every text pairing (WCAG AA). Text on `--haldi` is `--ink`, n
 
 - Display and numbers: **Baloo 2** (Devanagari + Latin) and **Baloo Da 2** (Bengali). Big, warm, readable figures.
 - Body and UI: **Hind** (Devanagari + Latin) and **Hind Siliguri** (Bengali).
-- Self-host the font files in `frontend/fonts/` (all OFL), so the UI never depends on a CDN.
+- Self-host the font files in `frontend/public/fonts/` (all OFL), so the UI never depends on a CDN.
 - Scale: 14 / 16 / 20 / 28 / 44 / 72 px. Tabular figures for money. Sentence case everywhere; no all-caps labels.
 - Indian digit grouping in the UI: ₹1,20,000, not ₹120,000.
 
@@ -417,7 +421,7 @@ Plus a deal-memory script: spoken receipt with both confirmations, two payments 
 
 - Python 3.12, type hints, small pure functions. No global state except the compiled graph and DB connection.
 - Imports of optional providers (Wispr, LLM SDKs) happen inside the adapter, guarded, so a missing key or package never breaks startup.
-- Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, pytest, httpx (for the FastAPI test client). Installing them must not require any key.
+- Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, pytest, httpx (for the FastAPI test client). Frontend: react, react-dom, and as build tools vite, @vitejs/plugin-react, tailwindcss, postcss, autoprefixer. Installing them must not require any key.
 - No secrets, no audio, and no personal data in logs. Counterparty is a first name only.
 - Write the README for judges: one command, what to click, what they should hear.
 

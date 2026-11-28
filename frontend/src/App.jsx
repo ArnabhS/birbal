@@ -1,0 +1,385 @@
+// App state, screens, the WebSocket, listening and sample playback.
+
+import { useEffect, useRef, useState } from "react";
+
+import { ReplyCard, Transcript } from "./components/Cards.jsx";
+import { EarButton, Header, Notice, StatusBar, Tabs } from "./components/Chrome.jsx";
+import { DealsScreen } from "./components/Deals.jsx";
+import { DemoPanel } from "./components/DemoPanel.jsx";
+import { languageInfo, t } from "./lib/i18n.js";
+import {
+  BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
+} from "./lib/speech.js";
+import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
+import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MEMORY_REFRESH = ["receipt_saved", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
+
+export default function App() {
+  const [lang, setLang] = useState(() => storageGet("birbal.lang") || "hi-Latn");
+  const [config, setConfig] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [muted, setMuted] = useState(() => storageGet("birbal.muted") === "1");
+  const [wisprFailed, setWisprFailed] = useState(false);
+  const [lines, setLines] = useState([]);
+  const [interim, setInterim] = useState(null);
+  const [reply, setReply] = useState(null); // { whisper, screen }
+  const [receiptButton, setReceiptButton] = useState(false);
+  const [latency, setLatency] = useState(null);
+  const [screen, setScreen] = useState("live");
+  const [notice, setNotice] = useState(null); // { message, action, kind }
+  // On a laptop the demo panel sits beside the app, so open it: judges find it at once.
+  const [demoOpen, setDemoOpen] = useState(() => window.matchMedia("(min-width: 900px)").matches);
+  const [samples, setSamples] = useState([]);
+  const [playing, setPlaying] = useState(false);
+  const [deals, setDeals] = useState(null);
+
+  // Mutable things async code needs to see as they are now, not as they were.
+  const io = useRef({
+    ws: null, ready: false, queue: [], nextId: 1, lineId: 1, pending: new Map(),
+    stt: null, demoRun: null, demoVoices: null, getToken: null,
+  });
+  const now = useRef({});
+  now.current = { lang, muted, screen, config, wisprFailed };
+
+  // --- notices ------------------------------------------------------------------------
+
+  // Notices have a kind so one cause can't clear another's message.
+  const showNotice = (message, action = null, kind = "general") => setNotice({ message, action, kind });
+  const hideNotice = (kind) => setNotice((n) => (kind === undefined || n?.kind === kind ? null : n));
+
+  // --- WebSocket ------------------------------------------------------------------------
+
+  const send = (msg) => {
+    const { ws, ready, queue } = io.current;
+    if (ready && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    else queue.push(msg);
+  };
+
+  /** Send a final phrase; resolves once its result is shown (and the whisper spoken). */
+  const submitUtterance = (text, endedAt = performance.now(), speaker = null) => {
+    const id = io.current.nextId++;
+    const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, speaker, done: resolve }));
+    setInterim(null);
+    send({ type: "utterance", id, text });
+    return done;
+  };
+
+  /** A button press for the server (receipt, taps, deal questions). */
+  const sendControl = (msg) => {
+    const id = io.current.nextId++;
+    const done = new Promise((resolve) => io.current.pending.set(id, { done: resolve }));
+    send({ ...msg, id });
+    return done;
+  };
+
+  const onResult = async (msg) => {
+    const pending = io.current.pending.get(msg.id) || {};
+    io.current.pending.delete(msg.id);
+    const { endedAt, speaker, done = () => {} } = pending;
+    if (msg.transcript) {
+      const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";
+      setLines((ls) => [...ls, {
+        id: io.current.lineId++, text: msg.transcript, highlights: msg.highlights, speakerLabel,
+      }]);
+    }
+    const w = msg.whisper;
+    if (!w) {
+      done();
+      return;
+    }
+    setReply({ whisper: w, screen: now.current.screen });
+    // A computed whisper means the terms are complete: offer the spoken receipt.
+    setReceiptButton(w.type === "whisper" || w.event === "receipt_editing");
+    if (MEMORY_REFRESH.includes(w.event)) loadDeals();
+    if (w.event === "show_record") goScreen("deals");
+
+    const shownAt = performance.now();
+    if (!now.current.muted && canSpeak() && w.speak) {
+      const { stt } = io.current;
+      if (stt) stt.paused = true; // don't transcribe our own whisper
+      const spoken = speakAndWait(w.speak, languageInfo(w.lang).locale, { voice: io.current.demoVoices?.whisper });
+      spoken.then(() => { if (io.current.stt) io.current.stt.paused = false; });
+      // Latency is measured to when the whisper starts, not ends.
+      const startedAt = await Promise.race([spoken.then((s) => s.startedAt), sleep(3000).then(() => null)]);
+      if (endedAt !== undefined) setLatency((startedAt ?? shownAt) - endedAt);
+      await spoken;
+    } else if (endedAt !== undefined) {
+      setLatency(shownAt - endedAt);
+    }
+    done();
+  };
+
+  const onMessage = useRef(null);
+  onMessage.current = (msg) => {
+    if (msg.type === "ready") {
+      io.current.ready = true;
+      hideNotice("offline");
+      io.current.queue.splice(0).forEach((m) => io.current.ws.send(JSON.stringify(m)));
+    } else if (msg.type === "highlight") {
+      setInterim((i) => (i ? { ...i, highlights: msg.highlights } : i));
+    } else if (msg.type === "result") {
+      onResult(msg);
+    }
+  };
+
+  useEffect(() => {
+    let closed = false;
+    let retry;
+    const connect = () => {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      io.current.ws = ws;
+      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", lang: now.current.lang }));
+      ws.onmessage = (event) => onMessage.current(JSON.parse(event.data));
+      ws.onclose = () => {
+        io.current.ready = false;
+        if (closed) return;
+        showNotice(t("en", "offline"), null, "offline");
+        retry = setTimeout(connect, 1500);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      io.current.ws?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/samples").then((r) => r.json()).then(setSamples).catch(() => {});
+    fetch("/api/config").then((r) => r.json()).then(setConfig).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  // --- listening -------------------------------------------------------------------------
+
+  const onInterim = (text) => {
+    setInterim({ text, highlights: [] });
+    send({ type: "interim", text });
+  };
+
+  const demoAction = () => ({ label: t(now.current.lang, "tryDemo"), onClick: () => setDemoOpen(true) });
+
+  const startListening = () => {
+    const info = languageInfo(now.current.lang);
+    const handlers = {
+      onInterim,
+      onFinal: (text, endedAt) => submitUtterance(text, endedAt),
+      onState: (s) => setListening(s === "listening"),
+      onError: (kind) => {
+        setListening(false);
+        if (kind === "wispr-failed") {
+          // Wispr Flow unreachable or token refused: carry on with browser speech.
+          now.current.wisprFailed = true;
+          setWisprFailed(true);
+          startListening();
+          return;
+        }
+        showNotice(t(now.current.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
+      },
+    };
+    let stt;
+    if (now.current.config?.speech.wispr && !now.current.wisprFailed) {
+      io.current.getToken ??= tokenFetcher(wisprClientId());
+      stt = new WisprSTT({ languages: info.wispr, getToken: io.current.getToken, ...handlers });
+    } else if (browserSpeechSupported()) {
+      stt = new BrowserSTT({ locale: info.locale, ...handlers });
+    } else {
+      showNotice(t(now.current.lang, "noSpeech"), demoAction());
+      return;
+    }
+    hideNotice();
+    io.current.stt = stt;
+    stt.start();
+  };
+
+  const stopListening = () => {
+    if (!io.current.stt) return;
+    io.current.stt.stop();
+    io.current.stt = null;
+    setListening(false);
+    stopSpeaking();
+  };
+
+  // --- deals, demo data, screens ------------------------------------------------------------------
+
+  const loadDeals = () => {
+    fetch("/api/deals").then((r) => (r.ok ? r.json() : null)).then((d) => d && setDeals(d)).catch(() => {});
+  };
+
+  const goScreen = (name) => {
+    now.current.screen = name;
+    setScreen(name);
+    if (name === "deals") loadDeals();
+  };
+
+  const newDeal = () => {
+    send({ type: "reset" });
+    setLines([]);
+    setInterim(null);
+    setReply(null);
+    setReceiptButton(false);
+    setLatency(null);
+  };
+
+  const resetDemoData = async () => {
+    stopDemo();
+    await fetch("/api/demo/reset", { method: "POST" });
+    newDeal();
+    loadDeals();
+  };
+
+  const changeLanguage = (code) => {
+    now.current.lang = code;
+    setLang(code);
+    storageSet("birbal.lang", code);
+    send({ type: "lang", lang: code });
+    io.current.stt?.setLanguage(languageInfo(code));
+    if (languageInfo(code).tier > 1 && !now.current.config?.llm.provider) {
+      showNotice(t(code, "needsKey"), {
+        label: t(code, "switchLanguage"),
+        onClick: () => changeLanguage("hi-Latn"),
+      }, "language");
+    } else {
+      hideNotice("language");
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !now.current.muted;
+    now.current.muted = next;
+    setMuted(next);
+    storageSet("birbal.muted", next ? "1" : "0");
+    if (next) stopSpeaking();
+  };
+
+  // --- sample conversations --------------------------------------------------------------------------
+
+  function stopDemo() {
+    if (!io.current.demoRun) return;
+    io.current.demoRun = null;
+    io.current.demoVoices = null;
+    setPlaying(false);
+    stopSpeaking();
+  }
+
+  const playSample = async (sample) => {
+    stopListening();
+    stopDemo();
+    if (sample.lang !== now.current.lang) changeLanguage(sample.lang);
+    newDeal();
+    goScreen("live");
+    if (window.matchMedia("(max-width: 899px)").matches) setDemoOpen(false);
+
+    const run = {};
+    const locale = languageInfo(sample.lang).locale;
+    const lender = pickVoice(locale);
+    io.current.demoRun = run;
+    io.current.demoVoices = { lender, whisper: pickVoice(locale, { avoid: lender }) };
+    setPlaying(true);
+
+    for (const turn of sample.turns) {
+      if (io.current.demoRun !== run) return;
+      if (!now.current.muted && canSpeak()) {
+        // Lender and user share a voice at different pitches; whispers use another.
+        await speakAndWait(turn.text, locale, {
+          voice: io.current.demoVoices.lender,
+          pitch: turn.speaker === "lender" ? 0.85 : 1.25,
+        });
+      } else {
+        await sleep(readingDelay(turn.text));
+      }
+      if (io.current.demoRun !== run) return;
+      await submitUtterance(turn.text, performance.now(), turn.speaker);
+      await sleep(350);
+    }
+    if (io.current.demoRun === run) {
+      io.current.demoRun = null;
+      io.current.demoVoices = null;
+      setPlaying(false);
+    }
+  };
+
+  // --- render -----------------------------------------------------------------------------------------
+
+  const allLines = interim ? [...lines, { id: "interim", interim: true, ...interim }] : lines;
+  const replyCard = (where) => reply && reply.screen === where && (
+    <ReplyCard
+      whisper={reply.whisper}
+      lang={lang}
+      onTap={(who) => sendControl({ type: "confirm", who })}
+      onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
+    />
+  );
+
+  return (
+    <>
+      <div className="mx-auto flex min-h-dvh max-w-column flex-col bg-paper lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:border lg:border-rule">
+        <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute} canSpeak={canSpeak()} />
+        <StatusBar config={config} wisprFailed={wisprFailed} latency={latency} />
+
+        <main className="flex-1 px-4 pb-6">
+          {screen === "live" ? (
+            <section aria-label={t(lang, "liveCoach")}>
+              <EarButton
+                lang={lang}
+                listening={listening}
+                compact={allLines.length > 0}
+                onClick={() => {
+                  stopDemo();
+                  if (listening) stopListening();
+                  else startListening();
+                }}
+              />
+              <Notice notice={notice} />
+              <Transcript lines={allLines} />
+              {replyCard("live")}
+              {receiptButton && (
+                <button type="button" className="btn-primary mt-3 w-full" onClick={() => sendControl({ type: "receipt" })}>
+                  {t(lang, "makeReceipt")}
+                </button>
+              )}
+              <div className="mt-5 flex justify-center gap-2">
+                <button type="button" className="btn-quiet" onClick={() => { stopDemo(); newDeal(); }}>
+                  {t(lang, "newDeal")}
+                </button>
+                <button type="button" className="btn-quiet" onClick={() => setDemoOpen(true)}>
+                  {t(lang, "tryDemo")}
+                </button>
+              </div>
+            </section>
+          ) : (
+            <DealsScreen
+              data={deals}
+              lang={lang}
+              reply={replyCard("deals")}
+              onAskBalance={(d) => sendControl({ type: "ask", intent: "get_balance", deal_id: d.id })}
+              onPlay={(d) => sendControl({ type: "ask", intent: "play_receipt", deal_id: d.id })}
+            />
+          )}
+        </main>
+
+        <Tabs lang={lang} screen={screen} onScreen={goScreen} />
+      </div>
+
+      {demoOpen && (
+        <DemoPanel
+          lang={lang}
+          samples={samples}
+          playing={playing}
+          onPlay={playSample}
+          onStop={stopDemo}
+          onType={(text) => submitUtterance(text)}
+          onReset={resetDemoData}
+          onClose={() => setDemoOpen(false)}
+        />
+      )}
+    </>
+  );
+}

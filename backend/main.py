@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import memory, whispers
@@ -27,7 +27,8 @@ from .store import get_store
 
 log = logging.getLogger("birbal")
 
-FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+# The React app, built by the Dockerfile's Node stage (or `npm run build` in frontend/).
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 MAX_UTTERANCE_CHARS = 500
 _LANG_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{4})?$")
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -242,4 +243,11 @@ async def live_socket(websocket: WebSocket) -> None:
 
 
 # Mounted last so API routes win; html=True serves index.html at "/".
-app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
+else:  # source checkout without a build: say how to get one rather than a 404
+
+    @app.get("/", response_class=HTMLResponse)
+    def frontend_not_built() -> str:
+        return ("<!doctype html><title>Birbal</title><p>The frontend is not built. "
+                "Run <code>docker compose up --build</code>, or <code>npm run build</code> in frontend/.</p>")

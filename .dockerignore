@@ -7,3 +7,5 @@
 .pytest_cache
 .venv
 *.db
+frontend/node_modules
+frontend/dist

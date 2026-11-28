@@ -6,107 +6,11 @@
   <meta name="theme-color" content="#1E2A5A">
   <meta name="description" content="Birbal whispers the real cost of a spoken loan deal while it happens.">
   <title>Birbal – voice coach for loan deals</title>
-  <link rel="stylesheet" href="styles.css">
-  <script type="module" src="app.js"></script>
+  <link rel="preload" href="/fonts/Baloo2.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/Hind-Regular.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <h1>Birbal</h1>
-        <p class="tagline" data-i18n="tagline"></p>
-      </div>
-      <button id="mute" class="icon-button" type="button" aria-pressed="false">
-        <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
-          <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-        <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
-          <path d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <label class="lang-picker">
-        <span class="visually-hidden">Language</span>
-        <select id="lang"></select>
-      </label>
-    </header>
-
-    <div class="statusbar">
-      <span id="speech-chip" class="chip"></span>
-      <span id="ai-chip" class="chip"></span>
-      <span class="latency" title="Time from the end of a phrase to the start of the whisper">
-        <span id="latency" class="num">—</span>
-        <span class="latency-label" data-i18n="latency"></span>
-      </span>
-    </div>
-
-    <main>
-      <section id="screen-live" class="screen" aria-labelledby="tab-live">
-        <div id="listen" class="listen">
-          <button id="ear" class="ear" type="button" aria-pressed="false">
-            <svg class="ear-icon" viewBox="0 0 48 48" aria-hidden="true">
-              <path d="M24 6c-8 0-14 6-14 14 0 5 2 7 4 9 2 2 3 4 3 7 0 4 3 6 6 6s5-2 6-4"
-                    fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-              <path d="M18 20c0-3.5 2.7-6 6-6s6 2.5 6 6c0 3-2 4-3.5 5.5"
-                    fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-            </svg>
-            <span class="ear-label">
-              <span id="ear-text"></span>
-              <small id="ear-en"></small>
-            </span>
-          </button>
-          <p id="listen-hint" class="hint"></p>
-          <div id="notice" class="notice" role="status" hidden></div>
-        </div>
-
-        <div id="transcript" class="transcript" aria-live="polite"></div>
-        <div id="whisper-slot"></div>
-        <button id="make-receipt" class="btn btn-primary btn-wide" type="button" hidden>
-          <span data-i18n="makeReceipt"></span>
-        </button>
-
-        <div class="deal-actions">
-          <button id="new-deal" class="btn btn-quiet" type="button" data-i18n="newDeal"></button>
-          <button id="open-demo" class="btn btn-quiet" type="button" data-i18n="tryDemo"></button>
-        </div>
-      </section>
-
-      <section id="screen-deals" class="screen" aria-labelledby="tab-deals" hidden>
-        <h2 class="deals-title" data-i18n="myDeals"></h2>
-        <div id="deals-slot"></div>
-        <div id="record"></div>
-        <div id="deal-list" class="deal-list"></div>
-      </section>
-    </main>
-
-    <aside id="demo" class="demo-panel" aria-labelledby="demo-title" hidden>
-      <div class="demo-head">
-        <h2 id="demo-title" data-i18n="tryDemo"></h2>
-        <button id="close-demo" class="btn btn-quiet" type="button" data-i18n="close"></button>
-      </div>
-      <h3 class="demo-sub" data-i18n="playDeal"></h3>
-      <p class="hint demo-hint" data-i18n="playDealHint"></p>
-      <ul id="samples" class="samples"></ul>
-      <button id="stop-demo" class="btn btn-quiet" type="button" data-i18n="stopDemo" hidden></button>
-      <form id="type-form" class="type-form">
-        <label for="type-input" data-i18n="typeLine"></label>
-        <div class="type-row">
-          <input id="type-input" type="text" autocomplete="off" maxlength="500">
-          <button class="btn btn-primary" type="submit" data-i18n="send"></button>
-        </div>
-      </form>
-      <button id="reset-demo" class="btn btn-quiet btn-wide" type="button" data-i18n="resetDemo"></button>
-    </aside>
-
-    <nav class="tabs" role="tablist">
-      <button id="tab-live" class="tab" role="tab" aria-selected="true" data-screen="live">
-        <span data-i18n="liveCoach"></span>
-      </button>
-      <button id="tab-deals" class="tab" role="tab" aria-selected="false" data-screen="deals">
-        <span data-i18n="myDeals"></span>
-      </button>
-    </nav>
-  </div>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>
