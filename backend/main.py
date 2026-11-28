@@ -78,8 +78,10 @@ def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
         return JSONResponse({"enabled": False, "error": "key not set"}, status_code=503)
     if not stt_wispr.valid_client_id(client_id):
         client_id = uuid.uuid4().hex
+    # Behind a proxy, request.client is the proxy unless uvicorn is started with
+    # --proxy-headers and --forwarded-allow-ips set to that proxy only (see README).
     ip = request.client.host if request.client else "unknown"
-    if not _token_limiter.allow(ip):
+    if not _token_limiter.allow(stt_wispr.client_key(ip)):
         return JSONResponse({"enabled": True, "error": "rate limited"}, status_code=429)
     try:
         token = stt_wispr.issue_client_token(f"birbal-{client_id}")

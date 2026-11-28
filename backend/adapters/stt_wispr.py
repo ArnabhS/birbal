@@ -76,22 +76,44 @@ def issue_client_token(client_id: str, *, opener=urllib.request.urlopen) -> dict
     }
 
 
-class RateLimiter:
-    """At most `limit` calls per `window` seconds per key (client IP). In memory,
-    so a public live link can't be used to mint unlimited Wispr tokens."""
+def client_key(ip: str) -> str:
+    """Rate-limit key for an address: IPv6 grouped by /64, since one host often
+    controls a whole /64."""
+    if ":" in ip:
+        return ":".join(ip.split(":")[:4]) + "::/64"
+    return ip
 
-    def __init__(self, limit: int = 10, window: float = 60.0, clock=time.monotonic):
+
+class RateLimiter:
+    """At most `limit` calls per `window` seconds per key (client address), and at
+    most `global_limit` in total, so a public live link can't be used to mint
+    unlimited Wispr tokens. In memory and bounded: when the table is full it
+    drops only expired entries, and refuses new keys rather than resetting."""
+
+    def __init__(self, limit: int = 10, window: float = 60.0, global_limit: int = 60,
+                 max_keys: int = 10_000, clock=time.monotonic):
         self.limit, self.window, self.clock = limit, window, clock
+        self.global_limit, self.max_keys = global_limit, max_keys
         self.calls: dict[str, list[float]] = {}
+        self.all_calls: list[float] = []
+
+    def _prune(self, now: float) -> None:
+        self.calls = {k: v for k, v in self.calls.items() if v and now - v[-1] < self.window}
 
     def allow(self, key: str) -> bool:
         now = self.clock()
+        self.all_calls = [t for t in self.all_calls if now - t < self.window]
+        if len(self.all_calls) >= self.global_limit:
+            return False
+        if key not in self.calls and len(self.calls) >= self.max_keys:
+            self._prune(now)
+            if len(self.calls) >= self.max_keys:
+                return False  # fail closed for new keys
         recent = [t for t in self.calls.get(key, []) if now - t < self.window]
-        if len(self.calls) > 10_000:  # keep memory bounded
-            self.calls.clear()
         if len(recent) >= self.limit:
             self.calls[key] = recent
             return False
         recent.append(now)
         self.calls[key] = recent
+        self.all_calls.append(now)
         return True

@@ -126,3 +126,27 @@ def test_endpoint_rate_limits(monkeypatch):
     client = TestClient(main.app)
     assert client.post("/api/wispr-token").status_code == 200
     assert client.post("/api/wispr-token").status_code == 429
+
+
+def test_rate_limiter_global_cap():
+    now = [0.0]
+    rl = stt_wispr.RateLimiter(limit=10, global_limit=3, clock=lambda: now[0])
+    assert all(rl.allow(f"ip{i}") for i in range(3))
+    assert not rl.allow("ip-new")
+    now[0] = 61
+    assert rl.allow("ip-new")
+
+
+def test_rate_limiter_full_table_fails_closed_instead_of_resetting():
+    now = [0.0]
+    rl = stt_wispr.RateLimiter(limit=1, global_limit=1000, max_keys=2, clock=lambda: now[0])
+    assert rl.allow("a") and rl.allow("b")
+    assert not rl.allow("c")      # table full of live entries: refuse new keys
+    assert not rl.allow("a")      # existing limits were not wiped
+    now[0] = 61
+    assert rl.allow("c")          # expired entries pruned, room again
+
+
+def test_ipv6_grouped_by_64():
+    assert stt_wispr.client_key("2001:db8:1:2:aaaa::1") == stt_wispr.client_key("2001:db8:1:2:bbbb::9")
+    assert stt_wispr.client_key("10.0.0.1") == "10.0.0.1"

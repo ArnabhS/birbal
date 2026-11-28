@@ -127,7 +127,7 @@ def parse_terms(text: str, lang: str) -> Terms | None:
     terms: Terms = {}
     spans_out: dict[str, str] = {}
 
-    for rule in (_deduction, _rate, _gram, _total, _instalment_or_duration):
+    for rule in (_deduction, _rate, _gram, _instalment_or_duration, _total):
         for span in u.spans:
             if span.start not in u.used_spans:
                 rule(u, span, terms, spans_out)
