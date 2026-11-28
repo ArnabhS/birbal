@@ -2,6 +2,7 @@
 
 import { LANGUAGES, en, languageInfo, t } from "./i18n.js";
 import { BrowserSTT, browserSpeechSupported, canSpeak, speak, stopSpeaking } from "./speech.js";
+import { WisprSTT, tokenFetcher } from "./wispr.js";
 import { el, transcriptLine, whisperCard } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,24 @@ const state = {
   pending: new Map(), // utterance id -> time the phrase ended
   stt: null,
   interimLine: null,
+  wisprFailed: false,
+  getToken: null,
 };
+
+// An anonymous id per browser, so Wispr tokens map to one consistent client.
+function clientId() {
+  let id = localStorageGet("birbal.client");
+  if (!id) {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    id = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    localStorageSet("birbal.client", id);
+  }
+  return id;
+}
+
+function useWispr() {
+  return Boolean(state.config?.speech.wispr) && !state.wisprFailed;
+}
 
 function localStorageGet(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -52,6 +70,8 @@ function renderChips() {
   const speech = $("speech-chip");
   if (!cfg) {
     speech.textContent = t(state.lang, "connecting");
+  } else if (cfg.speech.wispr && state.wisprFailed) {
+    speech.textContent = t("en", "wisprFailed");
   } else if (cfg.speech.wispr) {
     speech.textContent = t("en", "speechWispr");
   } else {
@@ -171,13 +191,8 @@ async function onResult(msg) {
 // --- listening -------------------------------------------------------------------
 
 function startListening() {
-  if (!browserSpeechSupported()) {
-    showNotice(t(state.lang, "noSpeech"), demoButton());
-    return;
-  }
-  hideNotice();
-  state.stt = new BrowserSTT({
-    locale: languageInfo(state.lang).locale,
+  const info = languageInfo(state.lang);
+  const handlers = {
     onInterim,
     onFinal: (text, endedAt) => submitUtterance(text, endedAt),
     onState: (s) => {
@@ -187,9 +202,27 @@ function startListening() {
     onError: (kind) => {
       state.listening = false;
       renderEar();
+      if (kind === "wispr-failed") {
+        // Wispr Flow unreachable or token refused: carry on with browser speech.
+        state.wisprFailed = true;
+        renderChips();
+        startListening();
+        return;
+      }
       showNotice(t(state.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoButton());
     },
-  });
+  };
+  if (useWispr()) {
+    hideNotice();
+    state.getToken ??= tokenFetcher(clientId());
+    state.stt = new WisprSTT({ languages: info.wispr, getToken: state.getToken, ...handlers });
+  } else if (browserSpeechSupported()) {
+    hideNotice();
+    state.stt = new BrowserSTT({ locale: info.locale, ...handlers });
+  } else {
+    showNotice(t(state.lang, "noSpeech"), demoButton());
+    return;
+  }
   state.stt.start();
 }
 
@@ -233,7 +266,7 @@ function setLanguage(code) {
   state.lang = code;
   localStorageSet("birbal.lang", code);
   send({ type: "lang", lang: code });
-  state.stt?.setLocale(languageInfo(code).locale);
+  state.stt?.setLanguage(languageInfo(code));
   applyStrings();
   const info = languageInfo(code);
   if (info.tier > 1 && !state.config?.llm.provider) {

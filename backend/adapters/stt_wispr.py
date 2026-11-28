@@ -1,0 +1,97 @@
+"""Wispr Flow client-token issuer (primary speech-to-text when WISPR_API_KEY is set).
+
+The org API key never reaches the browser. The browser asks /api/wispr-token for a
+short-lived client JWT and streams mic audio straight to Wispr Flow with it.
+
+Docs: https://api-docs.wisprflow.ai/generate_access_token
+      https://api-docs.wisprflow.ai/client_side_auth_basics
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+
+log = logging.getLogger("birbal.wispr")
+
+TOKEN_URL = "https://platform-api.wisprflow.ai/api/v1/dash/generate_access_token"
+CLIENT_WS_URL = "wss://platform-api.wisprflow.ai/api/v1/dash/client_ws"
+TOKEN_SECONDS = 600            # short-lived: a stolen token is useless after 10 minutes
+REQUEST_TIMEOUT_SECONDS = 5
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+class WisprKeyNotSet(Exception):
+    pass
+
+
+class WisprUnavailable(Exception):
+    pass
+
+
+def api_key() -> str:
+    return os.environ.get("WISPR_API_KEY", "").strip()
+
+
+def valid_client_id(client_id: str) -> bool:
+    return bool(_CLIENT_ID.match(client_id or ""))
+
+
+def issue_client_token(client_id: str, *, opener=urllib.request.urlopen) -> dict:
+    """Mint a client JWT for one anonymous browser. Raises WisprKeyNotSet or WisprUnavailable."""
+    key = api_key()
+    if not key:
+        raise WisprKeyNotSet()
+    body = json.dumps({"client_id": client_id, "duration_secs": TOKEN_SECONDS}).encode()
+    auth = key if key.lower().startswith("bearer ") else f"Bearer {key}"
+    req = urllib.request.Request(
+        TOKEN_URL,
+        data=body,
+        method="POST",
+        headers={"Authorization": auth, "Content-Type": "application/json"},
+    )
+    try:
+        with opener(req, timeout=REQUEST_TIMEOUT_SECONDS) as res:
+            data = json.loads(res.read().decode())
+    except urllib.error.HTTPError as err:
+        # Log the status only: never the key, never the response body.
+        log.warning("wispr token request failed: HTTP %s", err.code)
+        raise WisprUnavailable(f"HTTP {err.code}") from None
+    except (urllib.error.URLError, TimeoutError, ValueError) as err:
+        log.warning("wispr token request failed: %s", type(err).__name__)
+        raise WisprUnavailable(type(err).__name__) from None
+
+    token = data.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise WisprUnavailable("no token in response")
+    return {
+        "token": token,
+        "expires_in": int(data.get("expires_in", TOKEN_SECONDS)),
+        "ws_url": CLIENT_WS_URL,
+    }
+
+
+class RateLimiter:
+    """At most `limit` calls per `window` seconds per key (client IP). In memory,
+    so a public live link can't be used to mint unlimited Wispr tokens."""
+
+    def __init__(self, limit: int = 10, window: float = 60.0, clock=time.monotonic):
+        self.limit, self.window, self.clock = limit, window, clock
+        self.calls: dict[str, list[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = self.clock()
+        recent = [t for t in self.calls.get(key, []) if now - t < self.window]
+        if len(self.calls) > 10_000:  # keep memory bounded
+            self.calls.clear()
+        if len(recent) >= self.limit:
+            self.calls[key] = recent
+            return False
+        recent.append(now)
+        self.calls[key] = recent
+        return True

@@ -1,6 +1,7 @@
 // Speech in and out.
-// In: Web Speech API (browser speech). Wispr Flow is added in step 5 behind the
-// same interface: start(), stop(), onInterim(text), onFinal(text, endedAt).
+// In: Wispr Flow (primary, when the server has a key) or the Web Speech API
+// (fallback, no key). Both share one interface: start(), stop(), setLanguage(info),
+// `paused`, and callbacks onInterim(text), onFinal(text, endedAt), onState, onError.
 // Out: speechSynthesis, with a voice chosen per language and a text fallback.
 
 export function browserSpeechSupported() {
@@ -23,8 +24,8 @@ export class BrowserSTT {
     return "browser";
   }
 
-  setLocale(locale) {
-    this.locale = locale;
+  setLanguage(info) {
+    this.locale = info.locale;
     if (this.active) {
       this.stop();
       this.start();

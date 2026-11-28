@@ -13,9 +13,11 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .adapters import stt_wispr
 from .graph import interim_highlights, run_live
 
 log = logging.getLogger("birbal")
@@ -64,6 +66,26 @@ def health() -> dict:
 @app.get("/api/config")
 def config() -> dict:
     return feature_config()
+
+
+_token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
+
+
+@app.post("/api/wispr-token")
+def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
+    """A short-lived Wispr Flow client token. The org key never leaves the server."""
+    if not stt_wispr.api_key():
+        return JSONResponse({"enabled": False, "error": "key not set"}, status_code=503)
+    if not stt_wispr.valid_client_id(client_id):
+        client_id = uuid.uuid4().hex
+    ip = request.client.host if request.client else "unknown"
+    if not _token_limiter.allow(ip):
+        return JSONResponse({"enabled": True, "error": "rate limited"}, status_code=429)
+    try:
+        token = stt_wispr.issue_client_token(f"birbal-{client_id}")
+    except stt_wispr.WisprUnavailable:
+        return JSONResponse({"enabled": True, "error": "wispr unavailable"}, status_code=502)
+    return JSONResponse({"enabled": True, **token}, headers={"Cache-Control": "no-store"})
 
 
 def handle_message(session: dict, msg: dict) -> dict | None:

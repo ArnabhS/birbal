@@ -1,19 +1,22 @@
 // UI strings per Tier 1 language. Main actions carry a small English line too,
 // because judges read English. Tier 2/3 languages fall back to English UI.
 
+// `locale` is for browser speech and voices; `wispr` is the ISO 639-1 list sent
+// to Wispr Flow (always explicit: it can't tell Hinglish or Bengali apart by ear).
+// Wispr's docs don't list a Hinglish code; we restrict it to Hindi + English.
 export const LANGUAGES = [
-  { code: "hi-Latn", label: "Hinglish", locale: "hi-IN", tier: 1 },
-  { code: "hi", label: "हिन्दी", locale: "hi-IN", tier: 1 },
-  { code: "en", label: "English", locale: "en-IN", tier: 1 },
-  { code: "bn", label: "বাংলা", locale: "bn-IN", tier: 1 },
-  { code: "ta", label: "தமிழ்", locale: "ta-IN", tier: 2 },
-  { code: "te", label: "తెలుగు", locale: "te-IN", tier: 2 },
-  { code: "mr", label: "मराठी", locale: "mr-IN", tier: 2 },
-  { code: "gu", label: "ગુજરાતી", locale: "gu-IN", tier: 2 },
-  { code: "kn", label: "ಕನ್ನಡ", locale: "kn-IN", tier: 2 },
-  { code: "ml", label: "മലയാളം", locale: "ml-IN", tier: 2 },
-  { code: "pa", label: "ਪੰਜਾਬੀ", locale: "pa-IN", tier: 2 },
-  { code: "ur", label: "اردو", locale: "ur-IN", tier: 2 },
+  { code: "hi-Latn", label: "Hinglish", locale: "hi-IN", wispr: ["hi", "en"], tier: 1 },
+  { code: "hi", label: "हिन्दी", locale: "hi-IN", wispr: ["hi"], tier: 1 },
+  { code: "en", label: "English", locale: "en-IN", wispr: ["en"], tier: 1 },
+  { code: "bn", label: "বাংলা", locale: "bn-IN", wispr: ["bn"], tier: 1 },
+  { code: "ta", label: "தமிழ்", locale: "ta-IN", wispr: ["ta"], tier: 2 },
+  { code: "te", label: "తెలుగు", locale: "te-IN", wispr: ["te"], tier: 2 },
+  { code: "mr", label: "मराठी", locale: "mr-IN", wispr: ["mr"], tier: 2 },
+  { code: "gu", label: "ગુજરાતી", locale: "gu-IN", wispr: ["gu"], tier: 2 },
+  { code: "kn", label: "ಕನ್ನಡ", locale: "kn-IN", wispr: ["kn"], tier: 2 },
+  { code: "ml", label: "മലയാളം", locale: "ml-IN", wispr: ["ml"], tier: 2 },
+  { code: "pa", label: "ਪੰਜਾਬੀ", locale: "pa-IN", wispr: ["pa"], tier: 2 },
+  { code: "ur", label: "اردو", locale: "ur-IN", wispr: ["ur"], tier: 2 },
 ];
 
 const EN = {
@@ -25,6 +28,7 @@ const EN = {
   speechBrowser: "Speech: browser",
   speechWispr: "Speech: Wispr Flow",
   wisprNotSet: "Wispr Flow key not set: using browser speech",
+  wisprFailed: "Wispr Flow unavailable: using browser speech",
   aiNotSet: "AI key not set: offline rules",
   aiOn: "AI: on",
   liveCoach: "Live coach",

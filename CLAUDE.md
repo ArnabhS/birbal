@@ -186,7 +186,8 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 ├── frontend/
 │   ├── index.html           # app shell: Live coach, My deals, Try a demo
 │   ├── app.js               # routing between screens, WebSocket, state
-│   ├── speech.js            # Wispr Flow client, Web Speech fallback, speechSynthesis
+│   ├── speech.js            # Web Speech fallback, speechSynthesis
+│   ├── wispr.js             # Wispr Flow client: mic capture, silence detection, sessions
 │   ├── ui.js                # whisper card, transcript highlighting, passbook rows
 │   ├── i18n.js              # UI strings per language
 │   ├── styles.css           # design tokens + components
