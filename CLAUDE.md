@@ -1,0 +1,431 @@
+# CLAUDE.md: Birbal prototype
+
+Birbal is a voice coach for spoken loan deals in India. While the deal is happening, it whispers the real cost, suggests what to say back, and asks a question when it is unsure. Afterwards it keeps a spoken record of the deal and its repayments. Built for the Scaler x Wispr Flow voice AI hackathon, Round 2. Submission deadline: 30 Nov 2026, 11:59 pm IST.
+
+The product spec is in the team's PRD doc. This file is for building the prototype.
+
+## Hard rules from the hackathon (a build that breaks any of these is rejected)
+
+1. `docker compose up` from a fresh clone starts the whole app. No manual steps.
+2. The app is served on **port 3000** (`ports: - "3000:3000"`). Opening it shows our main screen, not a default server page.
+3. **The app starts and the main screen works with no API keys and no `.env` file.** Every keyed feature shows a "key not set" label instead of failing.
+4. Ship a `.env.example` listing **every** environment variable the code reads, with placeholder values only. Never commit real keys.
+5. The repo is public, and stays public until Round 3 ends if we are shortlisted (at least until Round 2 results otherwise). All code is written during the hackathon, 300+ lines of our own (we will be well over).
+6. Users give input by voice. Typing exists only as a fallback for judges without a mic.
+7. Live link (optional bonus): a public URL with **no login**, serving the **same build as the repo**, over `https` (the browser blocks the mic on plain `http`), and reachable throughout evaluation.
+
+Round 3 continues this same idea, so build clean foundations rather than demo-only hacks.
+
+Before every push, run the clean-machine check (`scripts/clean_check.sh`, below).
+
+### Docker and startup: how each organiser check is met
+
+| Organiser check | How we meet it |
+|---|---|
+| Repo is public | Public from the first push. No private submodules, no assets fetched from private URLs. |
+| `docker-compose.yml` starts the app with one command | One service, built from our `Dockerfile`. `docker compose up` builds the image on first run; no other command. |
+| A port in `docker-compose.yml` shows our app | `ports: - "3000:3000"`; uvicorn binds `0.0.0.0:3000`; `/` serves our main screen, never a framework default page. |
+| Starts and shows the main screen with no secret keys | Every key is read with a default of empty. Code paths that need a key check first and return "key not set". No key is read at import time. |
+| `.env.example` with placeholders; starts with no `.env` | The compose file must **not** use a plain `env_file: .env` (Compose fails when the file is missing). Pass variables through `environment:` with empty defaults, as in `docker-compose.yml`. |
+| About 300+ lines of our own code, not a template | Written from scratch: no starter template repos, no generated scaffolds committed wholesale. Commit small and often during the hackathon so the history shows the work. |
+
+Compose reads a `.env` file automatically for `${...}` substitution when one exists, and ignores it when it doesn't, so `docker-compose.yml` works both ways.
+
+Dockerfile rules:
+
+- `python:3.12-slim` (multi-architecture, so it runs on Intel and Apple Silicon machines). No GPU, no model downloads at build or start.
+- Pin every dependency in `requirements.txt` so a new release can't break the judges' build.
+- Create `/data` in the image, and have the code also default `DB_PATH` when unset.
+- Fonts, demo scripts and seed data are committed to the repo and copied in. Nothing is downloaded at runtime except optional provider calls.
+- `CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "3000"]`.
+- The app is ready within about 10 seconds of the container starting.
+
+`scripts/clean_check.sh` (run before every push and before submitting):
+
+1. Clone the public repo URL into a temporary folder (not your working copy), with no `.env`.
+2. `docker compose up --build -d`, then wait for the healthcheck.
+3. `curl -s localhost:3000` returns our page (check for the app title), and `/api/config` shows every key as not set.
+4. Run `pytest` inside the container.
+5. Open http://localhost:3000 in Chrome, click "play sample conversation", hear a whisper; open My deals and see the seed deals.
+6. Repeat steps 2–5 with a `.env` holding real keys, to check Wispr Flow and Groq.
+7. `docker compose down -v`.
+
+### Submission checklist (submit is final once verified)
+
+- [ ] Repo public; clean-machine check passes with and without `WISPR_API_KEY`
+- [ ] YouTube video, public or unlisted, 3:00 or shorter (Vimeo and Google Drive links are rejected)
+- [ ] Deck as PDF, 30 pages or fewer, 10 MB or less; key points written as text, because only text is read
+- [ ] Live link checked from a phone on mobile data, no login
+- [ ] One team member submits. Links are checked within about a minute of Submit; a failure returns it to draft with an email, so submit early enough to fix and resubmit. An unsubmitted draft is auto-submitted at the deadline.
+
+## Product rules the code must enforce
+
+- **Maths is fixed code only.** An AI model may extract terms from text. It never computes or states a number. All numbers spoken to the user come from `calculator.py`.
+- **Ask when unsure.** If a required term is missing, ambiguous (per month or per year?) or implausible, the output is a question for the user to ask the lender, never a guess.
+- **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan".
+- **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
+- **Listening is user-started.** No listening until the user presses start.
+- **Latency target:** under 2 seconds from end of phrase to start of whisper. The live path makes no network calls by default.
+
+## Architecture
+
+One container: a Python FastAPI app that serves the static frontend and a WebSocket API.
+
+```
+Browser (Chrome)
+  - Speech to text, chosen at startup from /api/config:
+      1. Wispr Flow (primary): streams mic audio over Wispr's WebSocket API using a
+         short-lived client token from our backend; used whenever WISPR_API_KEY is set
+      2. Web Speech API (fallback): no key, so `docker compose up` works for judges
+    Both pass the language chosen in the picker. The UI shows which engine is live.
+  - speechSynthesis: speaks whispers
+  - "play sample conversation" buttons and a text box feed the same pipeline
+  - latency counter
+        |  WebSocket /ws  (JSON: transcript chunks in, whispers out)
+FastAPI backend
+  - LangGraph StateGraph, live path = deterministic nodes
+  - ReAct agent for free-form questions, only when an LLM key is set
+  - SQLite deal store
+  - /api/wispr-token: issues a Wispr Flow client token when WISPR_API_KEY is set
+    (the key never reaches the browser); returns "key not set" otherwise
+  - Optional LLM: Groq Cloud primary, OpenRouter fallback
+```
+
+Wispr Flow is the primary speech engine, not an afterthought: it is the hackathon sponsor, it covers 100+ languages including Hinglish, and its streaming WebSocket API suits the 2-second target. It sits behind a fallback only because the rules require the app to run with no keys. Set `WISPR_API_KEY` for the demo video and the live link so both run on Wispr Flow.
+
+### Why not a single ReAct loop for everything
+
+A ReAct loop needs an LLM call per reasoning step. That breaks three things: the 2-second target, the no-keys rule, and the "maths is fixed code" rule. The product is *reactive* (it responds to speech events), which suits an event-driven graph, not a reason-act loop. So:
+
+- **Live path:** a LangGraph `StateGraph` of plain Python nodes. LangGraph itself needs no key.
+- **Ask path:** a LangGraph ReAct agent (`create_react_agent`) whose tools wrap the calculator and the deal store. Used for open questions like "agar chhe mahine mein lautaun?" and for Tier 2 and 3 languages. Built only if `GROQ_API_KEY` or `OPENROUTER_API_KEY` is set. Without a key, common questions go through rule-based intent matching.
+
+### Live graph
+
+```
+normalize -> extract_terms -> merge_into_deal_state -> confidence_gate
+   confidence_gate --(sure)--> compute -> compose_whisper -> END
+   confidence_gate --(unsure)--> compose_question -> END
+   confidence_gate --(nothing new)--> END
+```
+
+- `normalize`: lowercase, convert Devanagari and Bengali digits to ASCII, strip filler, keep the language code.
+- `extract_terms`: rule parser for Tier 1 languages; for Tier 2 and 3, LLM extraction to the same `Terms` schema if a key is set, otherwise return `unsupported_language`.
+- `merge_into_deal_state`: a deal is heard over several utterances; merge new terms into the running state for this session.
+- `confidence_gate`: decide sure, unsure (which term to ask about) or nothing new.
+- `compute`: call the calculator.
+- `compose_whisper` / `compose_question`: fill a template in the user's language. Keep whispers to 15 words or fewer.
+
+Graph state (TypedDict): `session_id, lang, mode ("live" | "ask" | "memory"), transcript, terms, missing, confidence, result, whisper, timings`.
+
+### The spoken receipt (headline feature)
+
+Every agreed deal gets a receipt that both people hear and confirm.
+
+1. Trigger: the user says "deal pakki" / "save karo", or presses "Make receipt".
+2. Birbal announces the record aloud first: "Main yeh deal record kar raha hoon." Then it reads the terms back: "Toh tay hua: 20,000, 2 rupaye sainkda mahina, 10 mahine."
+3. It listens for two confirmations, the lender's and the user's ("haan", "theek hai", "hā̃" in Bengali). The prototype marks each one with a button tap if speaker separation isn't reliable; label it honestly in the UI ("Lender confirmed", "You confirmed").
+4. Any "nahi" or a changed number goes back to editing the terms, then reads them again.
+5. On two confirmations, save a `receipt`: terms, the read-back text, both confirmations, timestamp, language, and a SHA-256 fingerprint of all of those. Any later edit creates a new receipt version; the old one is kept.
+6. "Send to lender": a `https://wa.me/?text=...` link with the receipt text in the deal's language. No WhatsApp API or key needed.
+7. Playback: "Receipt sunao" reads the receipt aloud with its date.
+
+Privacy: the receipt stores text, never audio. Storing the confirmation audio with consent is a Round 3 option, not this build. Never call the receipt a legal contract in the UI.
+
+### Deal memory intents (rule-based first)
+
+- `make_receipt`: "deal pakki", "save karo", "receipt banao"
+- `confirm` / `reject`: "haan", "theek hai" / "nahi", "galat hai"
+- `log_payment`: "aaj 2,000 diye", "600 de diye". If the lender is present, ask "Lender se poochho: mila?" and mark the payment `confirmed_by_lender` on their "haan".
+- `get_balance`: "kitna baaki hai", "kato baki" (Bengali)
+- `check_claim`: "woh bol raha hai 15,000 baaki" or "woh 3 rupaye bol raha hai" → compare with the receipt and the balance, then whisper both figures and the receipt date
+- `play_receipt`: "receipt sunao"
+- `show_record`: "mera record dikhao" → the repayment record view
+
+### Data model (`store.py`, SQLite)
+
+```
+deals(id, counterparty, created_at, status)            -- status: open | closed
+receipts(id, deal_id, version, terms_json, readback_text, lang,
+         lender_confirmed_at, user_confirmed_at, fingerprint, created_at)
+payments(id, deal_id, amount, paid_on, confirmed_by_lender BOOLEAN, created_at)
+```
+
+### Repayment record (the credit-history vision, prototype version)
+
+A "My record" view summarising, across all deals: number of receipts, payments made, how many were confirmed by the lender, on-time rate against the agreed schedule, and total repaid. Show plainly which payments were confirmed by the lender and which were logged by the user alone. The prototype only displays this on the device; there is no sharing with banks. In the UI call it "your repayment record", never a "credit score".
+
+## Directory layout
+
+```
+.
+├── CLAUDE.md
+├── README.md                # how to run, demo steps, screenshots
+├── docker-compose.yml       # one service, port 3000
+├── Dockerfile               # python:3.12-slim, uvicorn on 0.0.0.0:3000
+├── requirements.txt         # pinned versions
+├── .env.example
+├── .gitignore               # includes .env
+├── scripts/
+│   └── clean_check.sh       # fresh-clone startup check
+├── backend/
+│   ├── main.py              # FastAPI app, static files, /ws, /api/health, /api/config
+│   ├── graph.py             # LangGraph live graph
+│   ├── agent.py             # ReAct agent + tools (only built if a key is set)
+│   ├── parser/
+│   │   ├── numbers.py       # number words to values, per language
+│   │   ├── terms.py         # money phrase patterns, returns Terms
+│   │   └── lexicon/         # hi.py, hinglish.py, en.py, bn.py
+│   ├── calculator.py        # all maths, pure functions
+│   ├── whispers.py          # templates per language
+│   ├── store.py             # SQLite: deals, payments
+│   ├── adapters/
+│   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (primary STT when key set)
+│   │   └── llm.py           # Groq primary, OpenRouter fallback, None if no keys
+│   └── samples.py           # loads demo/scripts and demo/seed_deals.json
+├── frontend/
+│   ├── index.html           # app shell: Live coach, My deals, Try a demo
+│   ├── app.js               # routing between screens, WebSocket, state
+│   ├── speech.js            # Wispr Flow client, Web Speech fallback, speechSynthesis
+│   ├── ui.js                # whisper card, transcript highlighting, passbook rows
+│   ├── i18n.js              # UI strings per language
+│   ├── styles.css           # design tokens + components
+│   └── fonts/               # self-hosted Baloo 2, Baloo Da 2, Hind, Hind Siliguri (OFL)
+├── demo/
+│   ├── scripts/             # sample conversations as JSON
+│   ├── seed_deals.json      # fictional deals + payments for My deals
+│   └── recordings/          # consented role-play audio, test fixtures only
+└── tests/
+    ├── test_numbers.py
+    ├── test_terms.py        # 50+ phrases per Tier 1 language
+    ├── test_calculator.py
+    └── test_graph.py
+```
+
+Keep it to these files unless there is a clear reason. No frontend build step: plain HTML, CSS and JS.
+
+## Environment variables (`.env.example`)
+
+All optional. The app runs fully without any of them. `.env.example` is the source of truth; keep it in sync with every `os.environ` read in the code.
+
+`/api/config` returns which features are on (and which LLM provider is active), so the UI can show "key not set" labels. Never return key values.
+
+### LLM providers (`adapters/llm.py`)
+
+- **Primary: Groq Cloud**, chosen for low latency. Use `langchain-groq` (`ChatGroq`).
+- **Fallback: OpenRouter**, through its OpenAI-compatible API: `langchain-openai` `ChatOpenAI` with `base_url="https://openrouter.ai/api/v1"`.
+- `get_chat_model()` returns:
+  - Groq with `.with_fallbacks([openrouter])` when both keys are set,
+  - whichever one is set when only one is,
+  - `None` when neither is, and the ask path and Tier 2/3 extraction show "AI key not set".
+- Fall back on timeout (`LLM_TIMEOUT_SECONDS`), rate limit (429) or server error from Groq. Log which provider answered, never the prompt contents with personal details.
+- Both models must support tool calling, because the ReAct ask path uses tools. Model names stay in env vars; don't hard-code them.
+- The LLM only extracts terms or chooses tools. It never computes or states a number (see product rules).
+
+## UI and design
+
+Presentation matters: the judges see the product through the demo video and the live link. The screen is a companion to the voice, so it must read at a glance from arm's length and look good on camera.
+
+### Direction: the bank passbook, not a fintech dashboard
+
+The users' world of money on paper is the bank passbook and the moneylender's red cloth ledger: stamped entries, running balances, ink and haldi-yellow thread. The design borrows that vernacular. Avoid the generic fintech look (gradient cards, soft shadows on everything, neon charts) and the common AI-generated looks (cream background with a terracotta accent, near-black with an acid accent, all-caps eyebrow labels, monospace data labels).
+
+**Colour tokens**
+
+| Token | Hex | Use |
+|---|---|---|
+| `--ink` | `#1E2A5A` | Passbook-cover indigo. Text, header, primary button |
+| `--paper` | `#E9EFEA` | Pale passbook green-grey. App background |
+| `--haldi` | `#E3A21A` | Whisper highlight, detected money words, the "ask" card |
+| `--sindoor` | `#C8372D` | High real cost, the lender's figure in a mismatch |
+| `--bank` | `#2F7D4F` | Cheaper option, user's own balance, saved |
+| `--ledger` | `#8E1B1B` | Red-ledger accent, used sparingly: My deals header rule |
+
+Check contrast for every text pairing (WCAG AA). Text on `--haldi` is `--ink`, never white.
+
+**Type**
+
+- Display and numbers: **Baloo 2** (Devanagari + Latin) and **Baloo Da 2** (Bengali). Big, warm, readable figures.
+- Body and UI: **Hind** (Devanagari + Latin) and **Hind Siliguri** (Bengali).
+- Self-host the font files in `frontend/fonts/` (all OFL), so the UI never depends on a CDN.
+- Scale: 14 / 16 / 20 / 28 / 44 / 72 px. Tabular figures for money. Sentence case everywhere; no all-caps labels.
+- Indian digit grouping in the UI: ₹1,20,000, not ₹120,000.
+
+**The one memorable element: the whisper card.** When a whisper fires, the lender's phrase is shown as heard ("teen rupaye sainkda mahina") and resolves into the real figure in Baloo at 72 px ("36% saal"). Under it, two horizontal bars: their rate in `--sindoor`, the bank rate (7%) in `--bank`. Then the suggested line to say back. Everything else on the screen stays quiet.
+
+### Screens
+
+Mobile-first, one 420 px column. On a laptop the column is centred, and "Try a demo" opens as a side panel, so the whole demo fits one video frame.
+
+```
+Live coach (main screen)              My deals                     Try a demo (panel)
++------------------------------+      +-----------------------+    +----------------------+
+| Birbal            [Hinglish v]|     | My deals              |    | Play a deal          |
+| Speech: Wispr Flow | 840 ms   |     | Ramesh  ₹20,000       |    | > Moneylender (Hing) |
+|                              |      |  3/100 mahina         |    | > Contractor (Hindi) |
+|        ( big ear button )    |      |  Baaki: ₹11,400       |    | > Gold loan          |
+|        Sun raha hoon...      |      |  -------------------  |    | > Moneylender (Bangla)|
+|                              |      |  12 Nov  paid  600    |    | Type a line instead  |
+| "...20 hazaar, teen rupaye   |      |  29 Oct  paid  600    |    | [_______________]    |
+|  sainkda..."  (money words   |      |                       |    | Reset demo data      |
+|  underlined in haldi)        |      | ( mic: Kitna baaki?)  |    +----------------------+
+| +--------------------------+ |      +-----------------------+
+| | 36% saal                 | |
+| | Their rate  ======== 36% | |
+| | Bank        ==        7% | |
+| | Bolo: 2 rupaye sainkda   | |
+| +--------------------------+ |
+| [Live coach]   [My deals]    |
++------------------------------+
+```
+
+### States to design (every one, not just the happy path)
+
+- **Idle:** ear button, one line: "Deal shuru ho to dabaiye" (press when the deal starts).
+- **Listening:** button pulses gently; this is the only ambient animation. Respect `prefers-reduced-motion`.
+- **Heard money words:** words underline in `--haldi` as they arrive.
+- **Whisper:** the whisper card appears with one short reveal.
+- **Ask when unsure:** the card turns `--haldi` with the question in large type: "Poochho: mahine ka ya saal ka?" No number is shown.
+- **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
+- **Receipt:** styled like a stamped passbook entry: terms in large type, two confirmation marks ("Lender: haan", "Aap: haan") that stamp in as each confirmation arrives, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
+- **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
+- **Key not set:** a small, calm chip ("Wispr Flow key not set: using browser speech"). Never an error screen.
+- **No mic or mic blocked:** explain how to allow the mic, and point to "Try a demo".
+- **Language without offline support:** "Is bhasha ke liye AI key chahiye" (this language needs an AI key), plus a switch-language button.
+
+### UI copy
+
+- UI strings live in `i18n.js` for every Tier 1 language. The interface shows the chosen language first, with small English underneath on the main actions, because judges read English.
+- Plain verbs, sentence case, one job per string. A button says what it does: "Sunna shuru karein" / "Start listening", "Save deal", "Reset demo data".
+- No apologies in errors; say what happened and what to do next.
+
+### Quality floor
+
+Responsive from 360 px wide, visible keyboard focus, tap targets 48 px or larger, AA contrast, reduced motion respected, and the whisper also shown as text so the app works muted. Before calling the UI done, take screenshots at 390 px and 1440 px and review them against this section.
+
+## Demo data
+
+- **Sample conversations** (`demo/scripts/*.json`). Format:
+  ```json
+  {"id": "moneylender-hinglish", "lang": "hi-Latn", "title": "Moneylender loan",
+   "turns": [
+     {"speaker": "lender", "text": "Bees hazaar le lo, teen rupaye sainkda."},
+     {"speaker": "user", "text": "Mahine ka?"},
+     {"speaker": "lender", "text": "Haan mahine ka, ek saal ke liye."}
+   ]}
+  ```
+  Playback speaks the lender's lines in one browser voice, sends each line through the same `/ws` pipeline as live speech, and speaks whispers in a second voice. It must work with no mic and no keys.
+- **Seed deals** (`demo/seed_deals.json`): 2–3 fictional deals, each with a confirmed receipt and a few payments (some lender-confirmed), so My deals and My record look lived-in. Loaded on first start when the DB is empty; "Reset demo data" restores them. Fictional first names only, never real people.
+- **Recordings** (`demo/recordings/`): consented role-plays recorded by the team, used only to test speech recognition with real noise. Never user audio.
+- **Parser test phrases:** written by the team, plus real wording from interviews with names removed.
+
+## Languages
+
+The user picks a language once at setup. Wispr Flow detects one language per dictation, requires Hinglish to be selected explicitly, and can't identify Tamil or Bengali from speech alone, so always pass the selected language.
+
+| Tier | Languages | Parser | Whisper templates |
+|---|---|---|---|
+| 1 | Hindi (hi), Hinglish (hi-Latn), English (en), Bengali (bn) | Rules, offline | Yes |
+| 2 | Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu | LLM extraction if key set | Yes if time allows, else Hindi or English |
+| 3 | Other Wispr Flow languages (Assamese, Sanskrit, Sindhi, ...) | LLM extraction if key set | Hindi or English |
+
+Web Speech API locales to use: `hi-IN`, `en-IN`, `bn-IN`, `ta-IN`, `te-IN`, `mr-IN`, `gu-IN`, `kn-IN`, `ml-IN`, `pa-IN`, `ur-IN`. Hinglish uses `hi-IN` recognition plus the Hinglish lexicon. Check `speechSynthesis.getVoices()` at startup and fall back to an available voice; show the whisper as text too.
+
+## Parser spec
+
+Output schema:
+
+```python
+class Terms(TypedDict, total=False):
+    principal: float          # rupees
+    rate_value: float         # as spoken, e.g. 3
+    rate_basis: str           # "per_hundred" | "percent"
+    rate_period: str          # "month" | "year" | "unknown"
+    instalment: float
+    instalment_period: str    # "day" | "week" | "month"
+    instalment_count: int
+    duration_months: float
+    deduction: float          # advance cut, processing fee, gold purity cut
+    counterparty: str         # first name only, e.g. "Ramesh"
+    source_spans: dict        # which words produced which term, for the confirm step
+```
+
+Number words to handle (Tier 1):
+
+- Digits with separators: `20,000`, `20000`, `2.5`; Devanagari `२०००` and Bengali `২০০০` digits.
+- Hindi/Hinglish: ek, do, teen, char, paanch ... sau, hazaar/hajar, lakh; fractions: dedh (1.5), dhai (2.5), saade X (X + 0.5), sava X (X + 0.25), paune X (X - 0.25); "bees hazaar" = 20000.
+- Bengali: ek, dui, tin, char, panch ... sho/eksho, hajar, lakh; "taka".
+- English: twenty thousand, three percent, two lakh.
+
+Rate phrases:
+
+- "teen rupaye sainkda", "3 rupaye saikda", "3 ka byaj", "3 rupaye per hundred" → `rate_value=3, rate_basis=per_hundred`. The period defaults to `unknown` unless the phrase says mahina/month/mahine or saal/year/salana. **Unknown period → ask.** Do not assume per month even though it is common.
+- "3 percent", "3 pratishat" → `rate_basis=percent`.
+
+Instalment and deduction phrases: "har hafte 1,500", "1,500 mahina", "das hafte", "advance kaat ke", "15% katega".
+
+## Calculator spec (`calculator.py`, pure functions, fully tested)
+
+- `annual_rate(rate_value, rate_period)`: per month → x12 (simple, not compounded); per year → as is.
+- `simple_interest(principal, annual_rate, months)`.
+- `flat_instalment_cost(principal_received, instalment, count)`: total repaid, extra paid.
+- `effective_annual_rate(principal_received, instalment, count, period)`: solve for the periodic rate by bisection on the annuity equation, annualise as `(1 + r) ** periods_per_year - 1`. No numpy.
+- `bank_comparison(principal, months)`: interest at 7% a year (Kisan Credit Card rate, 2025–26). Keep the reference rate in one constant with a comment linking the RBI source.
+- `balance(deal, payments, as_of)`: simple interest accrues monthly on outstanding principal; each payment clears accrued interest first, then principal. Document this assumption in the code and README.
+- Plausibility checks used by the confidence gate: rate per hundred per month above 10, principal above 10 lakh, or instalment count above 520 → confirm before computing.
+
+Round money to whole rupees when speaking. Speak big numbers the Indian way ("1 lakh 20 hazaar").
+
+## Whisper templates (`whispers.py`)
+
+Templates per language, keyed by intent. Example Hinglish set:
+
+- `cost`: "Yeh saal ka {annual}% hai. {months} mahine mein {interest} byaaj."
+- `compare`: "Bank kisan loan pe lagbhag {bank_interest}."
+- `counter`: "Bolo {lower} rupaye sainkda." / "Poochho: jaldi lautaya to kitna?"
+- `ask_period`: "Poochho: mahine ka ya saal ka?"
+- `ask_amount`: "Poochho: kul kitna dena hai?"
+- `balance`: "Aapke hisaab se {balance} baaki hai."
+- `mismatch`: "Woh {claimed} bol rahe hain. Aapke hisaab se {balance}."
+
+The counter-offer line is a suggestion to ask for, never advice to accept or reject.
+
+## Sample conversations (`demo/scripts/`)
+
+At least four scripted conversations in the JSON format from "Demo data", playable from the UI:
+
+1. Moneylender loan, Hinglish: 20,000 at "teen rupaye sainkda", period unstated → ask → "mahine ka" → whisper.
+2. Contractor advance, Hindi: 10,000 advance, 1,500 a week for 10 weeks.
+3. Gold loan, Hinglish: "per gram 5,000, dedh percent mahina".
+4. Moneylender loan, Bengali.
+
+Plus a deal-memory script: spoken receipt with both confirmations, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
+
+## Testing
+
+- `pytest` must pass inside the container: `docker compose run --rm app pytest -q`.
+- `test_terms.py`: at least 50 phrases per Tier 1 language, including fractions, mixed scripts and missing periods.
+- `test_calculator.py`: hand-checked values, e.g. 20,000 at 3 per hundred per month for 12 months = 7,200 interest, 36% a year.
+- `test_graph.py`: unknown period produces `ask_period`, never a number.
+- Log timings per node to the WebSocket response so the UI latency counter is real.
+
+## Coding conventions
+
+- Python 3.12, type hints, small pure functions. No global state except the compiled graph and DB connection.
+- Imports of optional providers (Wispr, LLM SDKs) happen inside the adapter, guarded, so a missing key or package never breaks startup.
+- Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, pytest, httpx (for the FastAPI test client). Installing them must not require any key.
+- No secrets, no audio, and no personal data in logs. Counterparty is a first name only.
+- Write the README for judges: one command, what to click, what they should hear.
+
+## Build order
+
+1. Docker setup, FastAPI serving a static page on port 3000, `/api/health`, `/api/config`. Run the clean-machine check.
+2. `numbers.py` and `terms.py` with tests (Hinglish first, then Hindi, English, Bengali).
+3. `calculator.py` with tests.
+4. Live graph and `/ws`; frontend start button, transcript, whisper text, speechSynthesis, latency counter. Use Web Speech API first so the pipeline works end to end.
+5. Wispr Flow speech-to-text: `/api/wispr-token` and the browser WebSocket client, switched on when the key is set. Do this before deal memory; it is the sponsor's tool and the demo's speech engine.
+6. Sample conversation buttons and text box.
+7. Deal memory: spoken receipt (announce, read back, two confirmations, fingerprint, WhatsApp link), payments with lender confirmation, balance, mismatch against the receipt, "My record" view. The receipt is the second demo highlight after the whisper card; give it the same design care.
+8. Optional: LLM ReAct ask path on Groq, with OpenRouter fallback. Test by setting a bad Groq key and confirming OpenRouter answers.
+9. UI pass against "UI and design": tokens, fonts, whisper card, every state, screenshots at 390 px and 1440 px. Budget real time for this; presentation is scored through the video.
+10. README, deploy the live link over https, final clean-machine check (with and without `WISPR_API_KEY`).
