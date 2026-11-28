@@ -79,7 +79,11 @@ def merge_terms(deal: dict, terms: dict) -> tuple[dict, list[str]]:
     if {"deduction", "deduction_percent"} & set(changed):
         new.pop("deduction_mentioned", None)
     if terms.get("source_spans"):
-        new["source_spans"] = {**deal.get("source_spans", {}), **terms["source_spans"]}
+        spans = {**deal.get("source_spans", {}), **terms["source_spans"]}
+        # "teen rupaye sainkda" then later "mahine ka": show the rate as heard in full.
+        if "rate_period" in changed and "rate_value" not in terms and "rate" in spans:
+            spans["rate"] = f'{spans["rate"]} {terms["source_spans"].get("rate_period", "")}'.strip()
+        new["source_spans"] = spans
     return new, changed
 
 

@@ -198,3 +198,10 @@ def test_websocket_rejects_bad_language_codes():
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "hello", "lang": "<script>"})
         assert ws.receive_json()["lang"] == "hi-Latn"
+
+
+def test_heard_phrase_includes_period_said_later():
+    s = session()
+    say(s, "Bees hazaar le lo, teen rupaye sainkda.")
+    w = say(s, "Haan mahine ka, ek saal ke liye.")["whisper"]
+    assert w["heard"] == "teen rupaye sainkda mahine"

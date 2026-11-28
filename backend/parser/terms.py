@@ -133,7 +133,7 @@ def parse_terms(text: str, lang: str) -> Terms | None:
                 rule(u, span, terms, spans_out)
 
     _principal(u, terms, spans_out)
-    _free_period(u, terms, is_question="?" in text)
+    _free_period(u, terms, spans_out, is_question="?" in text)
 
     if any(u.tag(i) == lx.DEDUCT and i not in u.used_tokens for i in range(len(tokens))):
         if "deduction" not in terms and "deduction_percent" not in terms:
@@ -300,17 +300,18 @@ def _principal(u: _Utterance, terms: Terms, out: dict) -> None:
     u.claim(best)
 
 
-def _free_period(u: _Utterance, terms: Terms, is_question: bool) -> None:
+def _free_period(u: _Utterance, terms: Terms, out: dict, is_question: bool) -> None:
     """A lone "mahine ka" answers the period question for a rate heard earlier."""
     if is_question:
         return
     free = {
-        u.free_period(i)
+        i: u.free_period(i)
         for i in range(len(u.tokens))
         if i not in u.used_tokens and u.free_period(i) in ("month", "year")
     }
-    if len(free) != 1:  # none, or "mahine ka ya saal ka?"
+    if len(set(free.values())) != 1:  # none, or "mahine ka ya saal ka?"
         return
-    period = free.pop()
+    idx, period = next(iter(free.items()))
     if terms.get("rate_period", "unknown") == "unknown":
         terms["rate_period"] = period
+        out["rate_period"] = u.tokens[idx]
