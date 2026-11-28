@@ -8,8 +8,8 @@ const DIGITS = { "०": 0, "१": 1, "२": 2, "३": 3, "४": 4, "५": 5, "�
 // Mirror of backend/parser/text.py normalize(), per word.
 export function normWord(word) {
   let w = word.normalize("NFC").replace(/[०-९০-৯]/g, (d) => DIGITS[d]).toLowerCase();
-  w = w.normalize("NFD").replace(/[̀-ͯ]/g, "").normalize("NFC");
-  w = w.replace(/़|়/g, "").replace(/ँ/g, "ं");
+  w = w.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+  w = w.replace(/\u093c|\u09bc/g, "").replace(/\u0901/g, "\u0902");
   w = w.replace(/(\d),(?=\d)/g, "$1");
   // Keep combining marks (\p{M}): Devanagari and Bengali vowel signs end many words.
   return w.replace(/^[^\p{L}\p{M}\p{N}₹%]+|[^\p{L}\p{M}\p{N}₹%]+$/gu, "");
