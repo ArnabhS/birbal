@@ -209,3 +209,15 @@ def test_add_months_clamps_day():
 def test_round_rupees_half_up():
     assert calc.round_rupees(2.5) == 3
     assert calc.round_rupees(7199.5) == 7200
+
+
+def test_bad_inputs_raise_or_return_none_instead_of_hanging():
+    with pytest.raises(ValueError):
+        calc.periodic_rate(0, 1500, 10)
+    with pytest.raises(ValueError):
+        calc.periodic_rate(-5000, 1500, 10)
+    assert calc.deal_cost({"principal": 10000, "deduction": 10000, "instalment": 1500,
+                           "instalment_period": "week", "instalment_count": 10}) is None
+    assert calc.deal_cost({"principal": 10000, "deduction_percent": 100, "rate_value": 3,
+                           "rate_period": "month"}) is None
+    assert calc.implausible({"principal": 10000, "deduction": 12000}) == ["deduction"]

@@ -53,6 +53,8 @@ def flat_instalment_cost(principal_received: float, instalment: float, count: in
 def periodic_rate(principal_received: float, instalment: float, count: int) -> float:
     """Rate r per instalment period solving the annuity equation
     principal = instalment * (1 - (1 + r) ** -count) / r, by bisection."""
+    if principal_received <= 0 or instalment <= 0 or count <= 0:
+        raise ValueError("principal received, instalment and count must be positive")
     if instalment * count <= principal_received:
         return 0.0
 
@@ -60,8 +62,12 @@ def periodic_rate(principal_received: float, instalment: float, count: int) -> f
         return instalment * (1 - (1 + r) ** -count) / r
 
     lo, hi = 1e-12, 1.0
-    while present_value(hi) > principal_received:  # widen until bracketed
+    for _ in range(64):  # widen until bracketed; capped so bad input can't spin
+        if present_value(hi) <= principal_received:
+            break
         hi *= 2
+    else:
+        raise ValueError("rate out of range")
     for _ in range(200):
         mid = (lo + hi) / 2
         if present_value(mid) > principal_received:
@@ -99,6 +105,11 @@ def implausible(terms: dict) -> list[str]:
         flags.append("principal")
     if terms.get("instalment_count", 0) > MAX_INSTALMENT_COUNT:
         flags.append("instalment_count")
+    principal = principal_of(terms)
+    if principal and (
+        terms.get("deduction", 0) >= principal or terms.get("deduction_percent", 0) >= 100
+    ):
+        flags.append("deduction")
     return flags
 
 
@@ -136,9 +147,11 @@ def deal_cost(terms: dict) -> dict | None:
     when no duration was said, and `months_assumed` says so.
     """
     principal = principal_of(terms)
-    if principal is None:
+    if principal is None or principal <= 0:
         return None
     received = received_of(terms, principal)
+    if received <= 0:  # a cut as big as the loan: nothing sensible to compute
+        return None
 
     period = terms.get("instalment_period")
     count = instalment_count_of(terms)
