@@ -64,6 +64,8 @@ function applyStrings() {
 }
 
 function renderEar() {
+  // Once a deal is going, the ear shrinks to a bar so the whisper fits the screen.
+  $("listen").classList.toggle("compact", $("transcript").childElementCount > 0);
   const key = state.listening ? "stop" : "start";
   $("ear-text").textContent = t(state.lang, key);
   $("ear-en").textContent = en(state.lang, key);
@@ -83,8 +85,11 @@ function renderChips() {
   } else {
     speech.textContent = t("en", "wisprNotSet");
   }
+  speech.classList.toggle("chip-live", Boolean(cfg?.speech.wispr && !state.wisprFailed));
   $("ai-chip").textContent = cfg?.llm.provider ? t("en", "aiOn") : t("en", "aiNotSet");
-  $("mute").textContent = state.muted ? t("en", "unmute") : t("en", "mute");
+  const muteLabel = state.muted ? t(state.lang, "unmute") : t(state.lang, "mute");
+  $("mute").setAttribute("aria-label", muteLabel);
+  $("mute").title = muteLabel;
   $("mute").setAttribute("aria-pressed", String(state.muted));
   $("mute").hidden = !canSpeak();
 }
@@ -155,6 +160,7 @@ function onInterim(text) {
   state.interimLine.update([]);
   send({ type: "interim", text });
   box.scrollTop = box.scrollHeight;
+  renderEar();
 }
 
 /** Send a final phrase; resolves once its result is shown (and whisper spoken). */
@@ -176,8 +182,9 @@ async function onResult(msg) {
 
   const box = $("transcript");
   const speakerLabel = speaker ? t(state.lang, speaker === "lender" ? "lender" : "you") : "";
-  box.append(transcriptLine(msg.transcript, msg.highlights, { speakerLabel }));
+  if (msg.transcript) box.append(transcriptLine(msg.transcript, msg.highlights, { speakerLabel }));
   box.scrollTop = box.scrollHeight;
+  renderEar();
   if (!msg.whisper) {
     done();
     return;
@@ -397,6 +404,7 @@ function newDeal() {
   $("whisper-slot").replaceChildren();
   $("make-receipt").hidden = true;
   $("latency").textContent = "—";
+  renderEar();
 }
 
 function setLanguage(code) {
@@ -456,6 +464,8 @@ function init() {
   });
 
   applyStrings();
+  // On a laptop the demo panel sits beside the app, so open it: judges find it at once.
+  if (window.matchMedia("(min-width: 900px)").matches) $("demo").hidden = false;
   fetch("/api/samples")
     .then((r) => r.json())
     .then((samples) => { state.samples = samples; renderSamples(); })

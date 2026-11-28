@@ -20,7 +20,7 @@ export const LANGUAGES = [
 ];
 
 const EN = {
-  tagline: "Your voice coach for loan deals",
+  tagline: "A whisper of the real cost, mid-deal",
   start: "Start listening",
   stop: "Stop listening",
   idleHint: "Press when the deal starts",
@@ -91,7 +91,7 @@ const EN = {
 
 const STRINGS = {
   "hi-Latn": {
-    tagline: "Loan deal ke liye aapka kaan mein salahkaar",
+    tagline: "Deal ke waqt, kaan mein salah",
     start: "Sunna shuru karein",
     stop: "Sunna band karein",
     idleHint: "Deal shuru ho to dabaiye",
@@ -110,6 +110,8 @@ const STRINGS = {
     noDeals: "Abhi koi deal save nahi hai.",
     needsKey: "Is bhasha ke liye AI key chahiye. Hinglish, Hindi, English ya Bangla chuniye.",
     switchLanguage: "Bhasha badlein",
+    mute: "Awaaz band karein",
+    unmute: "Awaaz chalu karein",
     receipt: "Rasid",
     lenderYes: "Lender: haan",
     youYes: "Aap: haan",
@@ -141,7 +143,7 @@ const STRINGS = {
     you: "Aap",
   },
   hi: {
-    tagline: "लोन डील के लिए आपका कान में सलाहकार",
+    tagline: "डील के वक़्त, कान में सलाह",
     start: "सुनना शुरू करें",
     stop: "सुनना बंद करें",
     idleHint: "डील शुरू हो तो दबाइए",
@@ -160,6 +162,8 @@ const STRINGS = {
     noDeals: "अभी कोई डील सेव नहीं है।",
     needsKey: "इस भाषा के लिए AI key चाहिए। हिंदी, Hinglish, English या বাংলা चुनिए।",
     switchLanguage: "भाषा बदलें",
+    mute: "आवाज़ बंद करें",
+    unmute: "आवाज़ चालू करें",
     receipt: "रसीद",
     lenderYes: "लेनदार: हाँ",
     youYes: "आप: हाँ",
@@ -192,7 +196,7 @@ const STRINGS = {
   },
   en: {},
   bn: {
-    tagline: "ঋণের কথাবার্তায় আপনার কানে-কানে পরামর্শদাতা",
+    tagline: "ঋণের কথায়, কানে-কানে পরামর্শ",
     start: "শোনা শুরু করুন",
     stop: "শোনা বন্ধ করুন",
     idleHint: "কথা শুরু হলে চাপুন",
@@ -211,6 +215,8 @@ const STRINGS = {
     noDeals: "এখনও কোনো ডিল সেভ হয়নি।",
     needsKey: "এই ভাষার জন্য AI key লাগবে। বাংলা, হিন্দি, Hinglish বা English বেছে নিন।",
     switchLanguage: "ভাষা বদলান",
+    mute: "আওয়াজ বন্ধ করুন",
+    unmute: "আওয়াজ চালু করুন",
     receipt: "রসিদ",
     lenderYes: "মহাজন: হ্যাঁ",
     youYes: "আপনি: হ্যাঁ",

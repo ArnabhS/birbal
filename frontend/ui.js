@@ -122,8 +122,8 @@ export function receiptCard(r, uiLang, { saved = false, onTap, onPlay } = {}) {
     stamp(t(uiLang, "youYes"), userDone, t(uiLang, "tapYou"), onTap && (() => onTap("user")))));
   if (saved) {
     card.append(el("p", { class: "fingerprint" },
-      `${t(uiLang, "fingerprint")}: `, el("code", {}, r.fingerprint_short),
-      r.version > 1 ? ` · ${t(uiLang, "version")} ${r.version}` : ""));
+      `${t(uiLang, "fingerprint")}: `, el("b", {}, r.fingerprint_short),
+      r.version > 1 ? ` (${t(uiLang, "version")} ${r.version})` : ""));
     const actions = el("div", { class: "receipt-actions" });
     actions.append(el("a", {
       class: "btn btn-primary", href: r.whatsapp_url, target: "_blank", rel: "noopener",

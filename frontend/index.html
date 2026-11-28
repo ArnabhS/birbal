@@ -16,6 +16,16 @@
         <h1>Birbal</h1>
         <p class="tagline" data-i18n="tagline"></p>
       </div>
+      <button id="mute" class="icon-button" type="button" aria-pressed="false">
+        <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
+          <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
+          <path d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
       <label class="lang-picker">
         <span class="visually-hidden">Language</span>
         <select id="lang"></select>
@@ -25,7 +35,6 @@
     <div class="statusbar">
       <span id="speech-chip" class="chip"></span>
       <span id="ai-chip" class="chip"></span>
-      <button id="mute" class="chip chip-button" type="button" aria-pressed="false"></button>
       <span class="latency" title="Time from the end of a phrase to the start of the whisper">
         <span id="latency" class="num">—</span>
         <span class="latency-label" data-i18n="latency"></span>
@@ -34,7 +43,7 @@
 
     <main>
       <section id="screen-live" class="screen" aria-labelledby="tab-live">
-        <div class="listen">
+        <div id="listen" class="listen">
           <button id="ear" class="ear" type="button" aria-pressed="false">
             <svg class="ear-icon" viewBox="0 0 48 48" aria-hidden="true">
               <path d="M24 6c-8 0-14 6-14 14 0 5 2 7 4 9 2 2 3 4 3 7 0 4 3 6 6 6s5-2 6-4"
