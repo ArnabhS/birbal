@@ -125,7 +125,7 @@ export function pickVoice(locale, { avoid } = {}) {
  * Speak text. Resolves with the performance.now() time speech started, or null
  * if speech is unavailable (the whisper is always shown as text too).
  */
-export function speak(text, locale, { voice, rate = 1.05, onEnd } = {}) {
+export function speak(text, locale, { voice, rate = 1.05, pitch = 1, onEnd } = {}) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis || !text) {
       resolve(null);
@@ -138,6 +138,7 @@ export function speak(text, locale, { voice, rate = 1.05, onEnd } = {}) {
     const v = voice || pickVoice(locale);
     if (v) u.voice = v;
     u.rate = rate;
+    u.pitch = pitch;
     let started = false;
     u.onstart = () => {
       started = true;
@@ -161,4 +162,28 @@ export function speak(text, locale, { voice, rate = 1.05, onEnd } = {}) {
 
 export function stopSpeaking() {
   window.speechSynthesis?.cancel();
+}
+
+/**
+ * Speak and wait until finished. Resolves { startedAt } (null if nothing was
+ * spoken). Never hangs: browsers without voices resolve after a reading delay.
+ */
+export function speakAndWait(text, locale, opts = {}) {
+  return new Promise((resolve) => {
+    let startedAt = null;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(guard);
+      resolve({ startedAt });
+    };
+    const guard = setTimeout(finish, Math.max(2500, text.length * 110));
+    speak(text, locale, { ...opts, onEnd: finish }).then((t) => { startedAt = t; });
+  });
+}
+
+/** How long to pause on a line when it is shown but not spoken. */
+export function readingDelay(text) {
+  return Math.min(3500, Math.max(900, text.length * 45));
 }

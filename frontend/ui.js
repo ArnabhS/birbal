@@ -11,7 +11,8 @@ export function normWord(word) {
   w = w.normalize("NFD").replace(/[̀-ͯ]/g, "").normalize("NFC");
   w = w.replace(/़|়/g, "").replace(/ँ/g, "ं");
   w = w.replace(/(\d),(?=\d)/g, "$1");
-  return w.replace(/^[^\p{L}\p{N}₹%]+|[^\p{L}\p{N}₹%]+$/gu, "");
+  // Keep combining marks (\p{M}): Devanagari and Bengali vowel signs end many words.
+  return w.replace(/^[^\p{L}\p{M}\p{N}₹%]+|[^\p{L}\p{M}\p{N}₹%]+$/gu, "");
 }
 
 export function el(tag, attrs = {}, ...children) {
@@ -29,9 +30,10 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 /** A line of transcript with money words underlined. Never uses innerHTML. */
-export function transcriptLine(text, highlights, { interim = false } = {}) {
+export function transcriptLine(text, highlights, { interim = false, speakerLabel = "" } = {}) {
   const marks = new Set(highlights || []);
   const line = el("p", { class: interim ? "line interim" : "line" });
+  if (speakerLabel) line.append(el("span", { class: "speaker" }, `${speakerLabel}: `));
   for (const part of text.split(/(\s+)/)) {
     if (!part.trim()) {
       line.append(part);

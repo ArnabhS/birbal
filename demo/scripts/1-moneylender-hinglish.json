@@ -1,0 +1,19 @@
+{
+  "id": "1-moneylender-hinglish",
+  "lang": "hi-Latn",
+  "title": "Moneylender loan",
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "Bees hazaar le lo, teen rupaye sainkda."
+    },
+    {
+      "speaker": "user",
+      "text": "Mahine ka?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Haan mahine ka, ek saal ke liye."
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "id": "4-moneylender-bangla",
+  "lang": "bn",
+  "title": "Moneylender loan (Bangla)",
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "কুড়ি হাজার টাকা দেব, শতকরা তিন টাকা সুদ।"
+    },
+    {
+      "speaker": "user",
+      "text": "মাসে না বছরে?"
+    },
+    {
+      "speaker": "lender",
+      "text": "মাসে। এক বছরের জন্য।"
+    }
+  ]
+}

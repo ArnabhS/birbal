@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .adapters import stt_wispr
 from .graph import interim_highlights, run_live
+from .samples import load_scripts
 
 log = logging.getLogger("birbal")
 
@@ -66,6 +67,11 @@ def health() -> dict:
 @app.get("/api/config")
 def config() -> dict:
     return feature_config()
+
+
+@app.get("/api/samples")
+def samples() -> list[dict]:
+    return list(load_scripts())
 
 
 _token_limiter = stt_wispr.RateLimiter(limit=10, window=60)

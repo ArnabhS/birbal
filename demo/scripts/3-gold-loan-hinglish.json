@@ -1,0 +1,15 @@
+{
+  "id": "3-gold-loan-hinglish",
+  "lang": "hi-Latn",
+  "title": "Gold loan",
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "Sone pe loan milega. Per gram 5,000, dedh percent mahina."
+    },
+    {
+      "speaker": "user",
+      "text": "Mere paas 20 gram hai."
+    }
+  ]
+}

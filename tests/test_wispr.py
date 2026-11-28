@@ -150,3 +150,7 @@ def test_rate_limiter_full_table_fails_closed_instead_of_resetting():
 def test_ipv6_grouped_by_64():
     assert stt_wispr.client_key("2001:db8:1:2:aaaa::1") == stt_wispr.client_key("2001:db8:1:2:bbbb::9")
     assert stt_wispr.client_key("10.0.0.1") == "10.0.0.1"
+    assert stt_wispr.client_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert stt_wispr.client_key("::ffff:10.0.0.1") == "10.0.0.1"
+    assert stt_wispr.client_key("2001:0db8:0001:0002:0000:0000:0000:0001") == "2001:db8:1:2::/64"
+    assert stt_wispr.client_key("testclient") == "testclient"

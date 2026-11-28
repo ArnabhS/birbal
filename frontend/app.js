@@ -1,7 +1,9 @@
 // App state, screens, WebSocket and the live pipeline wiring.
 
 import { LANGUAGES, en, languageInfo, t } from "./i18n.js";
-import { BrowserSTT, browserSpeechSupported, canSpeak, speak, stopSpeaking } from "./speech.js";
+import {
+  BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
+} from "./speech.js";
 import { WisprSTT, tokenFetcher } from "./wispr.js";
 import { el, transcriptLine, whisperCard } from "./ui.js";
 
@@ -16,11 +18,13 @@ const state = {
   wsReady: false,
   queue: [],
   nextId: 1,
-  pending: new Map(), // utterance id -> time the phrase ended
+  pending: new Map(), // utterance id -> { endedAt, speaker, done }
   stt: null,
   interimLine: null,
   wisprFailed: false,
   getToken: null,
+  samples: [],
+  demo: null, // { run, voices } while a sample conversation is playing
 };
 
 // An anonymous id per browser, so Wispr tokens map to one consistent client.
@@ -151,41 +155,121 @@ function onInterim(text) {
   box.scrollTop = box.scrollHeight;
 }
 
-function submitUtterance(text, endedAt = performance.now()) {
+/** Send a final phrase; resolves once its result is shown (and whisper spoken). */
+function submitUtterance(text, endedAt = performance.now(), speaker = null) {
   const id = state.nextId++;
-  state.pending.set(id, endedAt);
+  const done = new Promise((resolve) => state.pending.set(id, { endedAt, speaker, done: resolve }));
   if (state.interimLine) {
     state.interimLine.holder.remove();
     state.interimLine = null;
   }
   send({ type: "utterance", id, text });
+  return done;
 }
 
 async function onResult(msg) {
-  const box = $("transcript");
-  box.append(transcriptLine(msg.transcript, msg.highlights));
-  box.scrollTop = box.scrollHeight;
-
-  const endedAt = state.pending.get(msg.id);
+  const pending = state.pending.get(msg.id) || {};
   state.pending.delete(msg.id);
-  if (!msg.whisper) return;
+  const { endedAt, speaker, done = () => {} } = pending;
+
+  const box = $("transcript");
+  const speakerLabel = speaker ? t(state.lang, speaker === "lender" ? "lender" : "you") : "";
+  box.append(transcriptLine(msg.transcript, msg.highlights, { speakerLabel }));
+  box.scrollTop = box.scrollHeight;
+  if (!msg.whisper) {
+    done();
+    return;
+  }
 
   const card = whisperCard(msg.whisper, state.lang);
   $("whisper-slot").replaceChildren(card);
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   card.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
 
-  let started = null;
+  const shownAt = performance.now();
+  let startedAt = null;
   if (!state.muted && canSpeak()) {
     if (state.stt) state.stt.paused = true; // don't transcribe our own whisper
-    started = await speak(msg.whisper.speak, languageInfo(msg.whisper.lang).locale, {
-      onEnd: () => { if (state.stt) state.stt.paused = false; },
-    });
+    const locale = languageInfo(msg.whisper.lang).locale;
+    const spoken = speakAndWait(msg.whisper.speak, locale, { voice: state.demo?.voices.whisper });
+    // Latency is measured to when the whisper starts, not ends.
+    spoken.then(() => { if (state.stt) state.stt.paused = false; });
+    startedAt = await Promise.race([
+      spoken.then((r) => r.startedAt),
+      new Promise((r) => setTimeout(() => r(null), 3000)),
+    ]);
+    if (endedAt !== undefined) showLatency((startedAt ?? shownAt) - endedAt);
+    await spoken;
+  } else if (endedAt !== undefined) {
+    showLatency(shownAt - endedAt);
   }
-  const shownAt = started ?? performance.now();
-  if (endedAt !== undefined) {
-    $("latency").textContent = `${Math.round(shownAt - endedAt)} ms`;
+  done();
+}
+
+function showLatency(ms) {
+  $("latency").textContent = `${Math.round(ms)} ms`;
+}
+
+// --- sample conversations ----------------------------------------------------------
+
+function renderSamples() {
+  const list = $("samples");
+  const label = (code) => LANGUAGES.find((l) => l.code === code)?.label ?? code;
+  list.replaceChildren(...state.samples.map((sample) => {
+    const b = el("button", { class: "sample", type: "button" },
+      el("span", { class: "sample-title" }, sample.title),
+      el("span", { class: "sample-lang" }, label(sample.lang)));
+    b.addEventListener("click", () => playSample(sample));
+    return el("li", {}, b);
+  }));
+}
+
+function demoVoices(locale) {
+  const lender = pickVoice(locale);
+  return { lender, whisper: pickVoice(locale, { avoid: lender }) };
+}
+
+async function playSample(sample) {
+  stopListening();
+  stopDemo();
+  if (sample.lang !== state.lang) {
+    $("lang").value = sample.lang;
+    setLanguage(sample.lang);
   }
+  newDeal();
+  if (window.matchMedia("(max-width: 899px)").matches) $("demo").hidden = true;
+
+  const run = {};
+  const locale = languageInfo(sample.lang).locale;
+  state.demo = { run, voices: demoVoices(locale) };
+  $("stop-demo").hidden = false;
+
+  for (const turn of sample.turns) {
+    if (state.demo?.run !== run) return;
+    if (!state.muted && canSpeak()) {
+      // Lender and user share a voice at different pitches; whispers use another.
+      await speakAndWait(turn.text, locale, {
+        voice: state.demo.voices.lender,
+        pitch: turn.speaker === "lender" ? 0.85 : 1.25,
+      });
+    } else {
+      await new Promise((r) => setTimeout(r, readingDelay(turn.text)));
+    }
+    if (state.demo?.run !== run) return;
+    await submitUtterance(turn.text, performance.now(), turn.speaker);
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  if (state.demo?.run === run) {
+    state.demo = null;
+    $("stop-demo").hidden = true;
+  }
+}
+
+function stopDemo() {
+  if (!state.demo) return;
+  state.demo = null;
+  stopSpeaking();
+  $("stop-demo").hidden = true;
 }
 
 // --- listening -------------------------------------------------------------------
@@ -227,7 +311,8 @@ function startListening() {
 }
 
 function stopListening() {
-  state.stt?.stop();
+  if (!state.stt) return;
+  state.stt.stop();
   state.stt = null;
   state.listening = false;
   stopSpeaking();
@@ -289,14 +374,19 @@ function init() {
   select.value = state.lang;
   select.addEventListener("change", () => setLanguage(select.value));
 
-  $("ear").addEventListener("click", () => (state.listening ? stopListening() : startListening()));
+  $("ear").addEventListener("click", () => {
+    stopDemo();
+    if (state.listening) stopListening();
+    else startListening();
+  });
   $("mute").addEventListener("click", () => {
     state.muted = !state.muted;
     localStorageSet("birbal.muted", state.muted ? "1" : "0");
     if (state.muted) stopSpeaking();
     renderChips();
   });
-  $("new-deal").addEventListener("click", newDeal);
+  $("new-deal").addEventListener("click", () => { stopDemo(); newDeal(); });
+  $("stop-demo").addEventListener("click", stopDemo);
   $("open-demo").addEventListener("click", openDemo);
   $("close-demo").addEventListener("click", () => { $("demo").hidden = true; });
   document.querySelectorAll(".tab").forEach((tab) => {
@@ -312,6 +402,10 @@ function init() {
   });
 
   applyStrings();
+  fetch("/api/samples")
+    .then((r) => r.json())
+    .then((samples) => { state.samples = samples; renderSamples(); })
+    .catch(() => {});
   fetch("/api/config")
     .then((r) => r.json())
     .then((cfg) => { state.config = cfg; renderChips(); })

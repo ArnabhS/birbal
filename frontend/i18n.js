@@ -53,6 +53,11 @@ const EN = {
   latency: "whisper time",
   mute: "Mute whispers",
   unmute: "Speak whispers",
+  playDeal: "Play a deal",
+  playDealHint: "Plays a real-sounding deal aloud. No mic needed.",
+  stopDemo: "Stop the demo",
+  lender: "Lender",
+  you: "You",
   connecting: "Connecting…",
   offline: "Connection lost. Reconnecting…",
 };
@@ -78,6 +83,10 @@ const STRINGS = {
     noDeals: "Abhi koi deal save nahi hai.",
     needsKey: "Is bhasha ke liye AI key chahiye. Hinglish, Hindi, English ya Bangla chuniye.",
     switchLanguage: "Bhasha badlein",
+    playDeal: "Deal chalaiye",
+    stopDemo: "Demo rokiye",
+    lender: "Lender",
+    you: "Aap",
   },
   hi: {
     tagline: "लोन डील के लिए आपका कान में सलाहकार",
@@ -99,6 +108,10 @@ const STRINGS = {
     noDeals: "अभी कोई डील सेव नहीं है।",
     needsKey: "इस भाषा के लिए AI key चाहिए। हिंदी, Hinglish, English या বাংলা चुनिए।",
     switchLanguage: "भाषा बदलें",
+    playDeal: "डील चलाइए",
+    stopDemo: "डेमो रोकिए",
+    lender: "लेनदार",
+    you: "आप",
   },
   en: {},
   bn: {
@@ -121,6 +134,10 @@ const STRINGS = {
     noDeals: "এখনও কোনো ডিল সেভ হয়নি।",
     needsKey: "এই ভাষার জন্য AI key লাগবে। বাংলা, হিন্দি, Hinglish বা English বেছে নিন।",
     switchLanguage: "ভাষা বদলান",
+    playDeal: "ডিল চালান",
+    stopDemo: "ডেমো থামান",
+    lender: "মহাজন",
+    you: "আপনি",
   },
 };
 

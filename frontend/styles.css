@@ -250,3 +250,22 @@ mark.money {
     border: 1px solid var(--rule); border-top: 3px solid var(--ink);
   }
 }
+
+/* --- sample conversations ---------------------------------------------------------- */
+
+.demo-sub { margin: 14px 0 2px; font: 600 var(--s16) var(--font-body); }
+.demo-hint { text-align: left; font-size: var(--s14); }
+.samples { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.sample {
+  width: 100%; min-height: var(--tap);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  background: var(--paper); color: var(--ink);
+  font: 600 var(--s16) var(--font-body); text-align: left; cursor: pointer;
+}
+.sample::before { content: "▶"; font-size: 12px; margin-right: 4px; }
+.sample-title { flex: 1; }
+.sample-lang { font-weight: 400; font-size: var(--s14); color: var(--ink-soft); }
+#stop-demo { width: 100%; }
+.speaker { font-weight: 600; color: var(--ink-soft); }
