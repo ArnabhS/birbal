@@ -12,7 +12,7 @@ The product spec is in the team's PRD doc. This file is for building the prototy
 4. Ship a `.env.example` listing **every** environment variable the code reads, with placeholder values only. Never commit real keys.
 5. The repo is public, and stays public until Round 3 ends if we are shortlisted (at least until Round 2 results otherwise). All code is written during the hackathon, 300+ lines of our own (we will be well over).
 6. Users give input by voice. Typing exists only as a fallback for judges without a mic.
-7. Live link (optional bonus): a public URL with **no login**, serving the **same build as the repo**, over `https` (the browser blocks the mic on plain `http`), and reachable throughout evaluation.
+7. Live link (optional bonus): a public URL with **no login**, serving the **same build as the repo**, over `https` (the browser blocks the mic on plain `http`), and reachable throughout evaluation. Hosted on Render's free plan from `render.yaml` (decided 29 Nov 2026), kept awake by the app pinging its own `KEEPALIVE_URL` every 10 minutes plus an external GET pinger every 5; `/api/health` answers GET and HEAD; `FORWARDED_ALLOW_IPS=*` so rate limits see visitors' real addresses.
 
 Round 3 continues this same idea, so build clean foundations rather than demo-only hacks.
 

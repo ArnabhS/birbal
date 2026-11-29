@@ -99,6 +99,17 @@ SQLite: deals, versioned receipts, payments
 
 The language picker starts on **Auto**: Birbal replies in the language each phrase is spoken in (a Bengali phrase gets a Bengali whisper), and the screen follows. Pick a language to fix it. Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI; without an AI key the app says so.
 
+## Live link (Render, free)
+
+The live link runs the same Dockerfile as `docker compose up`, built from this repo by Render.
+
+1. On Render: **New > Blueprint**, pick this repo. `render.yaml` creates one free Docker web service.
+2. In the service's **Environment**, set the keys you use (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`) and `KEEPALIVE_URL` = `https://<your-service>.onrender.com/api/health`. Model names, `LOG_TRANSCRIPTS=0` and `FORWARDED_ALLOW_IPS=*` (so rate limits see each visitor's address behind Render's proxy) come from `render.yaml`.
+3. Keep it awake: Render's free plan sleeps after 15 minutes without traffic. The app calls its own `KEEPALIVE_URL` every 10 minutes, and an external pinger wakes it if it ever sleeps: on [cron-job.org](https://cron-job.org) (free), a **GET** of the same URL every 5 minutes. `/api/health` also answers HEAD, which many pingers send.
+4. Check from a phone on mobile data: the page loads over https, the mic works, and *Try a demo* plays.
+
+Render's free plan has no disk, so saved deals reset when the service restarts; the demo deals reload by themselves. Free instance hours (750 a month) are shared by all free services in a Render workspace.
+
 ## Tests
 
 ```sh

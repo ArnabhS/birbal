@@ -102,9 +102,38 @@ async def owner_cookie(request: Request, call_next):
     return response
 
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])  # uptime pingers often send HEAD
 def health() -> dict:
     return {"status": "ok"}
+
+
+# Free hosts (Render) put a service to sleep after ~15 minutes without incoming traffic.
+# With KEEPALIVE_URL set to the app's own public health URL, the app calls it through
+# the host's router every KEEPALIVE_SECONDS, which counts as traffic. Off by default.
+KEEPALIVE_SECONDS = 600
+
+
+async def keepalive(url: str, interval: float, client_factory=None, rounds: int | None = None) -> None:
+    import httpx
+
+    make = client_factory or (lambda: httpx.AsyncClient(timeout=10.0))
+    done = 0
+    while rounds is None or done < rounds:
+        await asyncio.sleep(interval)
+        try:
+            async with make() as client:
+                res = await client.get(url)
+            obs.event("keepalive", status=res.status_code)
+        except Exception as err:  # never let the pinger take the app down
+            obs.event("keepalive", error=type(err).__name__)
+        done += 1
+
+
+@app.on_event("startup")
+async def start_keepalive() -> None:
+    url = os.environ.get("KEEPALIVE_URL", "").strip()
+    if url.startswith("https://"):
+        app.state.keepalive = asyncio.create_task(keepalive(url, KEEPALIVE_SECONDS))
 
 
 @app.get("/api/config")

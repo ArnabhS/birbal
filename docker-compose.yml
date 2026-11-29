@@ -20,6 +20,7 @@ services:
       DB_PATH: ${DB_PATH:-/data/birbal.db}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_TRANSCRIPTS: ${LOG_TRANSCRIPTS:-0}
+      KEEPALIVE_URL: ${KEEPALIVE_URL:-}
     volumes:
       - birbal-data:/data
     healthcheck:

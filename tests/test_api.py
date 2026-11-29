@@ -103,3 +103,49 @@ def test_a_picked_language_is_kept():
     ready, r = _first_reply("hi-Latn", BENGALI_DEAL)
     assert ready["auto"] is False and "lang" not in r
     assert r["whisper"]["lang"] == "hi-Latn"
+
+
+# --- hosting: pingers send HEAD; the app can keep a free host awake ---------------------------
+
+
+def test_health_answers_head_for_uptime_pingers():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    client = TestClient(app)
+    assert client.head("/api/health").status_code == 200
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_keepalive_pings_and_survives_errors(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from backend import main
+
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if len(calls) == 2:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"status": "ok"})
+
+    make = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))  # noqa: E731
+    asyncio.run(main.keepalive("https://birbal.example/api/health", 0, make, rounds=3))
+    assert calls == ["https://birbal.example/api/health"] * 3
+
+
+def test_keepalive_is_off_unless_an_https_url_is_set(monkeypatch):
+    import asyncio
+
+    from backend import main
+
+    monkeypatch.delenv("KEEPALIVE_URL", raising=False)
+    main.app.state.keepalive = None
+    asyncio.run(main.start_keepalive())
+    assert main.app.state.keepalive is None
+    monkeypatch.setenv("KEEPALIVE_URL", "http://not-https.example")
+    asyncio.run(main.start_keepalive())
+    assert main.app.state.keepalive is None

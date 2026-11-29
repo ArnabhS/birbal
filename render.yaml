@@ -1,0 +1,46 @@
+# Render Blueprint: New > Blueprint > pick this repo. One free Docker web service built
+# from the repo's Dockerfile (the same build as `docker compose up`). Keys are set in the
+# dashboard (sync: false), never committed. See README "Live link".
+services:
+  - type: web
+    name: birbal
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT                    # the app listens on 3000
+        value: "3000"
+      - key: FORWARDED_ALLOW_IPS     # trust Render's proxy for the visitor's address
+        value: "*"
+      - key: KEEPALIVE_URL           # https://<your-service>.onrender.com/api/health
+        sync: false
+      - key: LOG_TRANSCRIPTS         # never log words on the live link
+        value: "0"
+      - key: DB_PATH
+        value: /data/birbal.db
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: google/gemma-4-31b-it:free
+      - key: LLM_TIMEOUT_SECONDS
+        value: "4"
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_STT_MODEL
+        value: scribe_v3_live
+      - key: ELEVENLABS_MODEL
+        value: eleven_v4_turbo
+      - key: ELEVENLABS_DAILY_CHARS
+        value: "2000"
+      - key: WISPR_API_KEY
+        sync: false
