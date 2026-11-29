@@ -1,0 +1,31 @@
+{
+  "id": "6-tailoring-business-hinglish",
+  "lang": "hi-Latn",
+  "title": "Home tailoring business loan",
+  "turns": [
+    {
+      "speaker": "user",
+      "text": "Bhaiya, ghar se silai ka kaam karti hoon, ab badhana hai. Pandrah hazaar chahiye, nayi machine leni hai."
+    },
+    {
+      "speaker": "lender",
+      "text": "Mil jayenge. Har hafte paanch sau dena, chaalis hafte tak."
+    },
+    {
+      "speaker": "user",
+      "text": "Itna zyada? Thoda kam karo na bhaiya."
+    },
+    {
+      "speaker": "lender",
+      "text": "Chalo, saadhe chaar sau har hafte, chaalis hafte."
+    },
+    {
+      "speaker": "user",
+      "text": "Theek hai, deal pakki."
+    },
+    {
+      "speaker": "user",
+      "text": "Haan, sab sahi hai."
+    }
+  ]
+}

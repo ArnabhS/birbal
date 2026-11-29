@@ -57,3 +57,18 @@ def test_samples_endpoint():
     res = TestClient(app).get("/api/samples")
     assert res.status_code == 200
     assert {s["id"] for s in res.json()} >= set(EXPECTED)
+
+
+def test_home_tailoring_business_script():
+    """A woman growing a home tailoring business: weekly instalments, haggled down,
+    then the spoken receipt she confirms."""
+    from backend import memory  # noqa: F401  (receipt flow)
+
+    script = next(s for s in load_scripts() if s["id"] == "6-tailoring-business-hinglish")
+    session = {"id": "t", "owner": "owner-tailoring-1", "lang": script["lang"], "deal": {}, "memory": {}}
+    cards = [run_live(session, turn["text"])["whisper"] for turn in script["turns"]]
+    events = [c and (c.get("event") or c["type"]) for c in cards]
+    assert events == [None, "whisper", None, "whisper", "receipt_readback", "receipt_saved"]
+    assert cards[1]["headline"] == "115% saal" and "₹5,000 zyada" in cards[1]["lines"][0]
+    assert cards[3]["headline"] == "61% saal" and "₹3,000 zyada" in cards[3]["lines"][0]
+    assert cards[4]["headline"] == "Toh tay hua: ₹15,000, ₹450 har hafte, 40 kist."

@@ -446,6 +446,7 @@ At least four scripted conversations in the JSON format from "Demo data", playab
 2. Contractor advance, Hindi: 10,000 advance, 1,500 a week for 10 weeks.
 3. Gold loan, Hinglish: "per gram 5,000, dedh percent mahina".
 4. Moneylender loan, Bengali.
+5. Home tailoring business, Hinglish: a woman borrows 15,000 for a sewing machine, offered 500 a week for 40 weeks (115% a year), haggles it to 450 (61%), then makes the spoken receipt.
 
 Plus a deal-memory script: spoken receipt confirmed by the borrower, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
 
