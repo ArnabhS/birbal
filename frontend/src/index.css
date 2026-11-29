@@ -2,8 +2,25 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Self-hosted fonts (SIL Open Font License: /fonts/OFL.txt). Bengali faces load
-   only when Bengali text is on screen. */
+/* Self-hosted fonts (SIL Open Font License: /fonts/OFL.txt). Latin poster, serif and
+   mono faces; Devanagari and Bengali text falls through to Baloo and Hind. Bengali
+   faces load only when Bengali text is on screen. */
+@font-face {
+  font-family: "Anton"; src: url("/fonts/Anton.woff2") format("woff2");
+  font-weight: 400; font-display: swap; unicode-range: U+0000-024F, U+20B9, U+2018-201F;
+}
+@font-face {
+  font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif-Regular.woff2") format("woff2");
+  font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+0000-024F, U+20B9, U+2018-201F;
+}
+@font-face {
+  font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif-Italic.woff2") format("woff2");
+  font-style: italic; font-weight: 400; font-display: swap; unicode-range: U+0000-024F, U+20B9, U+2018-201F;
+}
+@font-face {
+  font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono.woff2") format("woff2");
+  font-weight: 400 700; font-display: swap; unicode-range: U+0000-024F, U+20B9;
+}
 @font-face {
   font-family: "Baloo 2"; src: url("/fonts/Baloo2.woff2") format("woff2");
   font-weight: 400 800; font-display: swap;
@@ -30,17 +47,33 @@
 }
 
 @layer base {
-  body { @apply bg-paper font-body text-base text-ink antialiased; }
-  h1, h2, h3 { @apply font-display font-bold; }
-  :focus-visible { outline: 3px solid theme("colors.haldi"); outline-offset: 2px; }
+  html { background: theme("colors.paper"); }
+  /* Cream graph paper, the deck's page: a faint grid that fades out at the edges. */
+  body {
+    @apply bg-paper font-body text-base text-ink antialiased;
+    /* Devanagari and Bengali have no italic: keep them upright, never fake-slanted. */
+    font-synthesis: weight;
+    background-image:
+      linear-gradient(theme("colors.grid") 1px, transparent 1px),
+      linear-gradient(90deg, theme("colors.grid") 1px, transparent 1px);
+    background-size: 36px 36px;
+    background-position: -1px -1px;
+  }
+  h1, h2, h3 { @apply font-display font-normal; }
+  :focus-visible { outline: 3px solid theme("colors.sindoor"); outline-offset: 2px; }
 }
 
 @layer components {
-  /* A passbook page: text sits on ruled lines. */
-  .ruled {
-    background-image: repeating-linear-gradient(transparent 0 27px, theme("colors.rule") 27px 28px);
-    line-height: 28px;
-  }
+  /* Small tracked labels, like the deck's "WHAT THE LENDER SAYS". */
+  .label { @apply font-mono text-xs font-semibold uppercase tracking-label text-ink-soft; }
+  /* The poster face: condensed, heavy, upper case (Indic scripts keep their own case). */
+  .poster { @apply font-poster uppercase leading-[0.92] tracking-[0.005em]; }
+  /* The rust full stop of BIRBAL. */
+  .stop { @apply ml-[0.06em] inline-block h-[0.2em] w-[0.2em] bg-sindoor align-baseline; }
+  /* A highlighter bar behind poster type, like "BHARAT BOLTA HAI". */
+  .bar { @apply inline bg-haldi px-[0.25em] [box-decoration-break:clone]; }
+  /* A card pinned to the page. */
+  .pinned { @apply rounded border border-rule bg-card shadow-pin; }
   /* Money words underline in haldi as they are heard. */
   .money {
     text-decoration: underline;
@@ -48,10 +81,19 @@
     text-decoration-thickness: 3px;
     text-underline-offset: 4px;
   }
-  .btn { @apply inline-flex min-h-tap items-center justify-center rounded px-4 font-body font-semibold; }
+  .btn { @apply inline-flex min-h-tap items-center justify-center rounded-full px-5 font-body font-semibold; }
   .btn-primary { @apply btn border-2 border-ink bg-ink text-paper; }
-  .btn-quiet { @apply btn border-[1.5px] border-ink-soft bg-transparent text-ink; }
+  .btn-quiet { @apply btn border-[1.5px] border-ink bg-transparent text-ink; }
   .stamp {
-    @apply inline-block rotate-[-4deg] rounded-[4px] border-[3px] border-double border-bank px-3 py-1.5 font-display font-bold text-bank;
+    @apply inline-block rotate-[-4deg] rounded-[4px] border-[3px] border-double border-bank px-3 py-1.5 font-poster uppercase tracking-wide text-bank;
   }
+  /* Conversation lines sit on ruled lines, like a ledger page. */
+  .ruled {
+    background-image: repeating-linear-gradient(transparent 0 27px, theme("colors.rule") 27px 28px);
+    line-height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }

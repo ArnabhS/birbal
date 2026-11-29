@@ -256,32 +256,32 @@ All optional. The app runs fully without any of them. `.env.example` is the sour
 
 Presentation matters: the judges see the product through the demo video and the live link. The screen is a companion to the voice, so it must read at a glance from arm's length and look good on camera.
 
-### Direction: the bank passbook, not a fintech dashboard
+### Direction: the pitch deck's poster (decided 29 Nov 2026)
 
-The users' world of money on paper is the bank passbook and the moneylender's red cloth ledger: stamped entries, running balances, ink and haldi-yellow thread. The design borrows that vernacular. Avoid the generic fintech look (gradient cards, soft shadows on everything, neon charts) and the common AI-generated looks (cream background with a terracotta accent, near-black with an acid accent, all-caps eyebrow labels, monospace data labels).
+The app follows the team's deck: cream graph paper, heavy condensed navy type, a rust square full stop after BIRBAL, haldi highlighter bars, small tracked mono labels, italic serif for what people say, and cards pinned to the page at a slight tilt. (This replaced the earlier passbook direction; the user's brief wins over the generic "avoid cream / caps labels" advice.)
 
-**Colour tokens**
+**Colour tokens** (`frontend/tailwind.config.js`; all text pairs pass WCAG AA)
 
 | Token | Hex | Use |
 |---|---|---|
-| `--ink` | `#1E2A5A` | Passbook-cover indigo. Text, header, primary button |
-| `--paper` | `#E9EFEA` | Pale passbook green-grey. App background |
-| `--haldi` | `#E3A21A` | Whisper highlight, detected money words, the "ask" card |
-| `--sindoor` | `#C8372D` | High real cost, the lender's figure in a mismatch |
-| `--bank` | `#2F7D4F` | Cheaper option, user's own balance, saved |
-| `--ledger` | `#8E1B1B` | Red-ledger accent, used sparingly: My deals header rule |
+| `ink` | `#22285A` | Navy: type, the listening pill, tabs, primary buttons |
+| `paper` | `#F3EEE3` | Cream page, with a faint 36 px grid (`grid` `#E4DDCC`) |
+| `sindoor` | `#B9423A` | Rust: the full stop, the real cost, their figure, the ear disc |
+| `haldi` | `#E6B04B` | Highlighter bars ("say this"), money words, the ask card, the wave |
+| `bank` | `#2E7A4E` | Cheaper option, your balance, saved, stamps |
+| `card` | `#FCFAF5` | Cards pinned to the page (`pinned`: border + hard offset shadow) |
 
-Check contrast for every text pairing (WCAG AA). Text on `--haldi` is `--ink`, never white.
+Text on `haldi` is `ink`, never white.
 
-**Type**
+**Type** (self-hosted in `frontend/public/fonts/`, all OFL, licences in `OFL.txt`)
 
-- Display and numbers: **Baloo 2** (Devanagari + Latin) and **Baloo Da 2** (Bengali). Big, warm, readable figures.
-- Body and UI: **Hind** (Devanagari + Latin) and **Hind Siliguri** (Bengali).
-- Self-host the font files in `frontend/public/fonts/` (all OFL), so the UI never depends on a CDN.
-- Scale: 14 / 16 / 20 / 28 / 44 / 72 px. Tabular figures for money. Sentence case everywhere; no all-caps labels.
-- Indian digit grouping in the UI: ₹1,20,000, not ₹120,000.
+- **Anton** (`poster` / `display`): condensed, upper case: the wordmark, big figures (36%), card headings, the haldi bars.
+- **Instrument Serif italic** (`serif`): what was said ("teen rupaye sainkda"), the tagline, notes, read-backs.
+- **JetBrains Mono** (`mono`, `.label`): small tracked upper-case labels ("JO KAHA GAYA", "IS DEAL MEIN"), tabs.
+- **Hind** body. Devanagari and Bengali fall through to Baloo 2 / Baloo Da 2 and Hind / Hind Siliguri; `font-synthesis: weight` keeps them upright (no fake italics).
+- Indian digit grouping: ₹1,20,000.
 
-**The one memorable element: the whisper card.** When a whisper fires, the lender's phrase is shown as heard ("teen rupaye sainkda mahina") and resolves into the real figure in Baloo at 72 px ("36% saal"). Under it, two horizontal bars: their rate in `--sindoor`, the bank rate (7%) in `--bank`. Then the suggested line to say back. Everything else on the screen stays quiet.
+**Signature pieces:** the whisper card (italic quote → huge rust figure + italic unit, bars, the haldi "Bolo …" bar, tilted −1.2°); the first-visit hero from the deck's first slide ("akbar had birbal. / BIRBAL. / now you have one in your ear." + "Bharat bolta hai. Birbal sunta hai."); the listen pill with a Wispr-Flow-style waveform (`Waveform`, rAF bars that follow the mic level, or words arriving with browser speech; still under reduced motion); on screens 1280 px and wider, the deck's poster beside the app (`SidePoster`) so a laptop recording looks like the pitch.
 
 ### Screens
 

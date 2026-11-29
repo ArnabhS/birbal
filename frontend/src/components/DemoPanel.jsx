@@ -16,27 +16,29 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
   return (
     <aside
       aria-labelledby="demo-title"
-      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto border-t-[3px] border-ink bg-card p-4
-                 lg:inset-x-auto lg:bottom-auto lg:left-[calc(50%+226px)] lg:top-6 lg:mx-0 lg:max-h-[calc(100dvh-48px)] lg:w-[320px] lg:border lg:border-t-[3px] lg:border-rule lg:border-t-ink"
+      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-[18px] border border-rule bg-card p-5 shadow-lift
+                 lg:inset-x-auto lg:bottom-auto lg:left-[calc(50%+240px)] lg:top-6 lg:mx-0 lg:max-h-[calc(100dvh-48px)] lg:w-[330px] lg:rounded-[18px]"
     >
       <div className="flex items-center justify-between">
-        <h2 id="demo-title" className="m-0 text-lg">{t(lang, "tryDemo")}</h2>
+        <h2 id="demo-title" className="poster m-0 text-[30px]">{t(lang, "tryDemo")}</h2>
         <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>
       </div>
 
-      <h3 className="m-0 mt-3.5 font-body text-base font-semibold">{t(lang, "playDeal")}</h3>
-      <p className="m-0 text-sm text-ink-soft">{t(lang, "playDealHint")}</p>
+      <h3 className="label m-0 mt-4 text-ink">{t(lang, "playDeal")}</h3>
+      <p className="m-0 mt-1 font-serif text-base italic text-ink-soft">{t(lang, "playDealHint")}</p>
       <ul className="my-2 grid list-none gap-1.5 p-0">
         {samples.map((sample) => (
           <li key={sample.id}>
             <button
               type="button"
               onClick={() => onPlay(sample)}
-              className="flex min-h-tap w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-3 py-2 text-left font-body font-semibold text-ink"
+              className="group flex min-h-tap w-full items-center gap-3 rounded border-[1.5px] border-ink bg-paper px-2.5 py-2 text-left font-body font-semibold text-ink transition-colors hover:bg-ink hover:text-paper"
             >
-              <span aria-hidden="true" className="flex-none border-y-[6px] border-l-[10px] border-y-transparent border-l-ink" />
+              <span aria-hidden="true" className="grid h-8 w-8 flex-none place-items-center rounded-full bg-sindoor">
+                <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
+              </span>
               <span className="flex-1">{sample.title}</span>
-              <span className="text-sm font-normal text-ink-soft">{label(sample.lang)}</span>
+              <span className="font-mono text-[11px] font-normal uppercase tracking-[0.1em] text-ink-soft group-hover:text-paper/75">{label(sample.lang)}</span>
             </button>
           </li>
         ))}
@@ -51,7 +53,7 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
           setText("");
         }}
       >
-        <label htmlFor="type-input">{t(lang, "typeLine")}</label>
+        <label htmlFor="type-input" className="label text-ink">{t(lang, "typeLine")}</label>
         <div className="flex gap-2">
           <input
             id="type-input"
@@ -61,7 +63,7 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
             maxLength={500}
             autoComplete="off"
             placeholder={t("en", "typePlaceholder")}
-            className="min-h-tap min-w-0 flex-1 rounded border-[1.5px] border-ink-soft bg-white px-3 font-body text-ink"
+            className="min-h-tap min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-ink"
           />
           <button type="submit" className="btn-primary">{t(lang, "send")}</button>
         </div>

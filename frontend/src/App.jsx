@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ReplyCard } from "./components/Cards.jsx";
-import { Header, Notice, Tabs } from "./components/Chrome.jsx";
+import { Header, Notice, SidePoster, Tabs } from "./components/Chrome.jsx";
 import {
   Conversation, DealSheet, DetailsSheet, Intro, ListenDock, engineSummary, hasTerms,
 } from "./components/Live.jsx";
@@ -289,6 +289,12 @@ export default function App() {
   const onInterim = (text) => {
     setInterim({ text, highlights: [] });
     send({ type: "interim", text });
+    // Browser speech reports no mic level: let words arriving move the wave instead.
+    if (io.current.stt?.engine === "browser") {
+      setLevel(0.75);
+      clearTimeout(io.current.levelTimer);
+      io.current.levelTimer = setTimeout(() => setLevel(0), 450);
+    }
   };
 
   const demoAction = () => ({ label: t(now.current.lang, "tryDemo"), onClick: () => setDemoOpen(true) });
@@ -478,7 +484,8 @@ export default function App() {
 
   return (
     <>
-      <div className="mx-auto flex min-h-dvh max-w-column flex-col bg-paper lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:border lg:border-rule">
+      <SidePoster lang={lang} />
+      <div className="mx-auto flex min-h-dvh max-w-column flex-col lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:rounded-[18px] lg:border lg:border-rule lg:bg-paper/70 lg:shadow-lift lg:backdrop-blur-[1px]">
         <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
@@ -490,9 +497,11 @@ export default function App() {
               {hasTerms(deal) && <DealSheet deal={deal} lang={lang} onNewDeal={() => { stopDemo(); newDeal(); }} />}
               {replyCard("live")}
               {receiptButton && (
-                <button type="button" className="btn-primary mt-3 w-full px-3 py-2 text-left leading-snug"
+                <button type="button"
+                  className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
                   onClick={() => sendControl({ type: "receipt" })}>
-                  {t(lang, "receiptPrompt")}
+                  <span className="font-serif text-xl italic leading-snug">{t(lang, "receiptPrompt")}</span>
+                  <span aria-hidden="true" className="ml-auto inline-block h-3 w-3 flex-none bg-sindoor" />
                 </button>
               )}
               <Conversation entries={said} lang={lang} />

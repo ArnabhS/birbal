@@ -6,8 +6,8 @@ import { inr } from "../lib/text.js";
 function Stat({ label, value }) {
   return (
     <div className="grid content-start">
-      <span className="font-display text-xl font-bold tabular-nums">{value}</span>
-      <span className="text-sm text-ink-soft">{label}</span>
+      <span className="poster text-[26px] tabular-nums">{value}</span>
+      <span className="label mt-1 normal-case tracking-[0.04em]">{label}</span>
     </div>
   );
 }
@@ -15,8 +15,8 @@ function Stat({ label, value }) {
 export function RecordPanel({ record, lang }) {
   const onTime = record.on_time_rate === null ? "—" : `${record.on_time_rate}%`;
   return (
-    <section aria-labelledby="record-title" className="mb-[18px] border border-rule bg-card px-4 py-3.5">
-      <h3 id="record-title" className="m-0 mb-2.5 text-lg">{t(lang, "record")}</h3>
+    <section aria-labelledby="record-title" className="pinned mb-5 px-4 py-4">
+      <h3 id="record-title" className="label m-0 mb-3 text-ink">{t(lang, "record")}</h3>
       <div className="grid grid-cols-3 gap-x-2.5 gap-y-3">
         <Stat label={t(lang, "receipts")} value={String(record.receipts)} />
         <Stat label={t(lang, "paymentsMade")} value={String(record.payments)} />
@@ -25,7 +25,7 @@ export function RecordPanel({ record, lang }) {
         <Stat label={t(lang, "totalRepaid")} value={inr(record.total_repaid)} />
       </div>
       {/* Never a credit score. Stored on our server for this browser only; never shared with banks. */}
-      <p className="m-0 mt-2.5 text-sm text-ink-soft">{t(lang, "recordNote")}</p>
+      <p className="m-0 mt-3 font-serif text-base italic text-ink-soft">{t(lang, "recordNote")}</p>
     </section>
   );
 }
@@ -34,16 +34,16 @@ export function DealPage({ deal, lang, onAskBalance, onPlay }) {
   const rows = deal.payments.slice().reverse();
   let running = deal.paid;
   return (
-    <article className="border border-t-4 border-rule border-t-ledger bg-card px-4 py-3.5">
+    <article className="pinned border-t-[5px] border-t-sindoor px-4 py-4">
       <header className="flex items-baseline justify-between gap-2">
-        <h3 className="m-0 text-xl">{deal.counterparty || "—"}</h3>
-        <span className="text-sm tabular-nums text-ink-soft">{deal.date_text}</span>
+        <h3 className="poster m-0 text-[32px]">{deal.counterparty || "—"}</h3>
+        <span className="label tabular-nums">{deal.date_text}</span>
       </header>
-      {deal.receipt && <p className="m-0 mb-2 mt-1">{deal.receipt.readback}</p>}
+      {deal.receipt && <p className="m-0 mb-2 mt-1 font-serif text-xl italic leading-snug">{deal.receipt.readback}</p>}
       {deal.balance !== null && (
         <p className="m-0 mb-1.5 text-lg">
           {t(lang, "left")}:{" "}
-          <strong className="font-display text-xl font-extrabold tabular-nums text-bank">{inr(deal.balance)}</strong>
+          <strong className="poster text-[28px] font-normal tabular-nums text-bank">{inr(deal.balance)}</strong>
         </p>
       )}
       {rows.length === 0 ? (
@@ -62,7 +62,7 @@ export function DealPage({ deal, lang, onAskBalance, onPlay }) {
                   <td className="px-1 py-2 text-right tabular-nums text-ink-soft">{inr(shownRunning)}</td>
                   <td className="py-2 pl-1 text-right">
                     {p.confirmed_by_lender ? (
-                      <span className="inline-block rotate-[-3deg] rounded-[3px] border-2 border-bank px-1.5 font-display text-xs font-semibold text-bank">
+                      <span className="inline-block rotate-[-3deg] rounded-[3px] border-2 border-bank px-1.5 font-poster text-xs uppercase tracking-wide text-bank">
                         {t(lang, "lenderStamp")}
                       </span>
                     ) : (
@@ -88,8 +88,8 @@ export function DealPage({ deal, lang, onAskBalance, onPlay }) {
 export function DealsScreen({ data, lang, reply, onAskBalance, onPlay }) {
   return (
     <section aria-labelledby="deals-title">
-      <h2 id="deals-title" className="mb-3.5 mt-5 border-b-[3px] border-double border-ledger pb-1.5 text-xl">
-        {t(lang, "myDeals")}
+      <h2 id="deals-title" className="poster mb-4 mt-6 flex items-baseline text-[44px]">
+        {t(lang, "myDeals")}<span aria-hidden="true" className="stop" />
       </h2>
       {reply}
       {data && <RecordPanel record={data.record} lang={lang} />}

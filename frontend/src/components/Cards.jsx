@@ -13,7 +13,7 @@ export function TranscriptLine({ line }) {
   const parts = line.text.split(/(\s+)/);
   return (
     <p className={cx("m-0", line.interim && "text-ink-soft")}>
-      {line.speakerLabel && <span className="font-semibold text-ink-soft">{line.speakerLabel}: </span>}
+      {line.speakerLabel && <span className="label mr-1.5 text-ink-soft">{line.speakerLabel}</span>}
       {parts.map((part, i) => {
         if (!part.trim()) return part;
         const n = normWord(part);
@@ -24,78 +24,77 @@ export function TranscriptLine({ line }) {
   );
 }
 
-export function Transcript({ lines }) {
-  const box = useRef(null);
-  useEffect(() => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [lines]);
-  if (!lines.length) return null;
-  return (
-    <div ref={box} aria-live="polite" className="ruled max-h-[168px] overflow-y-auto border-t border-rule">
-      {lines.map((line) => <TranscriptLine key={line.id} line={line} />)}
-    </div>
-  );
-}
-
 // --- the whisper card --------------------------------------------------------------------------
 
 function Bar({ label, value, max, tone }) {
   const pct = Math.max(2, Math.min(100, (value / max) * 100));
   return (
-    <div className="grid grid-cols-[8em_1fr_4.2em] items-center gap-2.5">
-      <span className="text-sm">{label}</span>
-      <span className="h-3 bg-paper">
+    <div className="grid grid-cols-[8.5em_1fr_3.6em] items-center gap-2.5">
+      <span className="text-sm leading-tight text-ink-soft">{label}</span>
+      <span className="h-2.5 overflow-hidden rounded-full bg-paper">
         <span
-          className={cx("block h-full origin-left motion-safe:animate-bar-grow", tone === "their" ? "bg-sindoor" : "bg-bank")}
+          className={cx("block h-full origin-left rounded-full motion-safe:animate-bar-grow", tone === "their" ? "bg-sindoor" : "bg-bank")}
           style={{ width: `${pct}%` }}
         />
       </span>
-      <span className="text-right font-display font-bold tabular-nums">{formatPct(value)}%</span>
+      <span className={cx("poster text-right text-lg tabular-nums", tone === "their" ? "text-sindoor" : "text-bank")}>
+        {formatPct(value)}%
+      </span>
     </div>
   );
 }
 
-const cardBase = "mt-4 rounded border-2 px-[18px] pb-[18px] pt-4";
+/** "36% saal" -> ["36%", "saal"]; "বছরে 36%" -> ["36%", "বছরে"]; anything else whole. */
+function splitFigure(headline) {
+  const m = headline.match(/₹?\d[\d.,]*\s*%?/);
+  if (!m) return [headline, ""];
+  return [m[0].trim(), headline.replace(m[0], "").replace(/\s+/g, " ").trim()];
+}
 
-/** A computed whisper (sindoor figure, bars, facts, the line to say back) or an
- *  "ask the lender" question (haldi, no number). */
+/** The whisper: what was said, resolving into what it really costs (a card pinned to
+ *  the page, like the deck's), or the question to ask when Birbal is unsure. */
 export function WhisperCard({ whisper: w, lang, latency }) {
   const asking = w.type === "question";
+  if (asking) {
+    const [cue, ...rest] = w.headline.split(/:\s*/);
+    const question = rest.length ? rest.join(": ") : w.headline;
+    return (
+      <section aria-live="assertive" aria-atomic="true"
+        className="mt-5 rounded border-2 border-ink bg-haldi px-5 pb-5 pt-4 shadow-pin motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
+        <p className="label text-ink">{rest.length ? cue : t(lang, "askLabel")}</p>
+        {w.heard && <p className="m-0 mt-1 font-serif text-xl italic leading-tight">“{w.heard}”</p>}
+        <p className="poster m-0 mt-2 text-2xl motion-safe:animate-figure-in">{question}</p>
+      </section>
+    );
+  }
+  const [figure, unit] = splitFigure(w.headline);
   return (
-    <section
-      aria-live="assertive"
-      aria-atomic="true"
-      className={cx(cardBase, asking ? "border-haldi bg-haldi text-ink" : "border-ink bg-card")}
-    >
+    <section aria-live="assertive" aria-atomic="true"
+      className="pinned mt-5 px-5 pb-5 pt-4 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
+      <p className="label">{t(lang, "heardLabel")}</p>
       {w.heard && (
-        // What they said settles into what it really costs: one reveal per whisper.
-        <p className={cx("m-0 mb-0.5 motion-safe:animate-heard-in", asking ? "text-ink" : "text-ink-soft")}>
-          {t(lang, "heard")}: <q className="italic">{w.heard}</q>
-        </p>
+        <p className="m-0 mt-1 font-serif text-[28px] italic leading-[1.1] motion-safe:animate-heard-in">“{w.heard}.”</p>
       )}
-      {asking ? (
-        <p className="m-0 font-display text-xl font-bold motion-safe:animate-figure-in">{w.headline}</p>
-      ) : (
-        <p className="m-0 break-words font-display text-3xl font-extrabold tracking-[-0.01em] text-sindoor tabular-nums motion-safe:animate-figure-in">
-          {w.headline}
-        </p>
-      )}
+      <div className="mt-1 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
+        <span className="poster text-[88px] text-sindoor tabular-nums">{figure}</span>
+        {unit && <span className="pb-3 font-serif text-[26px] italic leading-none">{unit}.</span>}
+      </div>
       {w.bars && (
-        <div className="mt-4 grid gap-2">
+        <div className="mt-3 grid gap-2">
           <Bar label={t(lang, "theirRate")} value={w.bars.their} max={Math.max(w.bars.their, w.bars.bank)} tone="their" />
           <Bar label={t(lang, "bankRate")} value={w.bars.bank} max={Math.max(w.bars.their, w.bars.bank)} tone="bank" />
         </div>
       )}
       {w.lines?.length > 0 && (
-        <ul className="m-0 mt-3.5 grid list-none gap-1 border-t border-rule p-0 pt-3">
+        <ul className="m-0 mt-3.5 grid list-none gap-1 border-t border-dashed border-rule p-0 pt-3">
           {w.lines.map((l) => <li key={l}>{l}</li>)}
         </ul>
       )}
       {w.say && (
-        <p className="m-0 mt-3.5 border-l-4 border-ink bg-paper px-3 py-2.5 font-display text-lg font-bold">{w.say}</p>
+        <p className="poster m-0 mt-4 text-[26px] leading-[1.15]"><span className="bar">{w.say}</span></p>
       )}
       {latency !== null && latency !== undefined && (
-        <p className="m-0 mt-2 text-right text-sm text-ink-soft tabular-nums">
+        <p className="label m-0 mt-3 text-right normal-case tracking-[0.06em] tabular-nums">
           {duration(latency)} {t(lang, "whisperIn")}
         </p>
       )}
@@ -112,7 +111,7 @@ function Stamp({ label, done, tapLabel, onTap }) {
   return (
     <span className="inline-flex min-h-tap items-center">
       {onTap && (
-        <button type="button" className="btn-quiet px-3 text-sm" onClick={onTap}>{tapLabel}</button>
+        <button type="button" className="btn-quiet px-4 text-sm" onClick={onTap}>{tapLabel}</button>
       )}
     </span>
   );
@@ -121,21 +120,21 @@ function Stamp({ label, done, tapLabel, onTap }) {
 /** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
 export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay }) {
   return (
-    <section aria-live="polite" className="mt-4 rounded border-2 border-ink bg-card px-[18px] pb-4 pt-3.5">
-      {note && <p className="m-0 mb-2 text-sm text-ink-soft">{note}</p>}
-      <div className="mb-2.5 flex items-baseline justify-between gap-2 border-b-[3px] border-double border-ink pb-1.5">
-        <span className="font-display text-lg font-bold">{t(lang, "receipt")}</span>
-        {saved && <span className="tabular-nums">{r.date_text}</span>}
+    <section aria-live="polite" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
+      {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
+      <div className="mb-3 flex items-baseline justify-between gap-2 border-b-[3px] border-double border-ink pb-1.5">
+        <span className="poster text-2xl">{t(lang, "receipt")}</span>
+        {saved && <span className="label tabular-nums text-ink">{r.date_text}</span>}
       </div>
-      <p className="m-0 font-display text-xl font-bold leading-[1.25]">{r.readback}</p>
-      <div className="mt-3.5 flex flex-wrap items-center gap-3 border-t border-dashed border-ink-soft pt-3">
+      <p className="m-0 font-serif text-[26px] italic leading-[1.2]">{r.readback}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
         <Stamp label={t(lang, "youYes")} done={saved || r.user} tapLabel={t(lang, "tapYou")}
           onTap={onTap && (() => onTap("user"))} />
       </div>
       {saved && (
         <>
-          <p className="m-0 mt-3 text-sm text-ink-soft">
-            {t(lang, "fingerprint")}: <b className="font-semibold tracking-[0.04em] text-ink">{r.fingerprint_short}</b>
+          <p className="label m-0 mt-3 normal-case tracking-[0.06em]">
+            {t(lang, "fingerprint")}: <b className="font-semibold tracking-[0.12em] text-ink">{r.fingerprint_short}</b>
             {r.version > 1 && ` (${t(lang, "version")} ${r.version})`}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -164,15 +163,15 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
   if (w.event === "mismatch") {
     const unit = (v) => (w.unit === "rate" ? `${v}/100` : v);
     return (
-      <section aria-live="assertive" className={cx(cardBase, "border-ink bg-card")}>
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="grid gap-0.5 bg-paper px-3 py-2.5">
-            <span className="text-sm">{t(lang, "theirs")}</span>
-            <span className="font-display text-2xl font-extrabold tabular-nums text-sindoor">{unit(w.theirs)}</span>
+      <section aria-live="assertive" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
+        <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-1 rounded bg-paper px-3 py-3">
+            <span className="label">{t(lang, "theirs")}</span>
+            <span className="poster text-2xl tabular-nums text-sindoor">{unit(w.theirs)}</span>
           </div>
-          <div className="grid gap-0.5 bg-paper px-3 py-2.5">
-            <span className="text-sm">{t(lang, "yours")}</span>
-            <span className="font-display text-2xl font-extrabold tabular-nums text-bank">{unit(w.yours)}</span>
+          <div className="grid gap-1 rounded bg-paper px-3 py-3">
+            <span className="label">{t(lang, "yours")}</span>
+            <span className="poster text-2xl tabular-nums text-bank">{unit(w.yours)}</span>
           </div>
         </div>
         <p className="m-0 mt-3">{w.headline}</p>
@@ -181,16 +180,17 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
   }
   if (w.event === "balance") {
     return (
-      <section aria-live="assertive" className={cx(cardBase, "border-ink bg-card")}>
-        <p className="m-0 font-display text-3xl font-extrabold tabular-nums text-bank">{w.figure}</p>
-        <p className="m-0 mt-1">{w.headline}</p>
+      <section aria-live="assertive" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
+        <p className="poster m-0 text-3xl tabular-nums text-bank">{w.figure}</p>
+        <p className="m-0 mt-2">{w.headline}</p>
       </section>
     );
   }
   const asking = w.event === "payment_logged";
   return (
-    <section aria-live="assertive" className={cx(cardBase, asking ? "border-haldi bg-haldi" : "border-ink bg-card")}>
-      <p className={cx("m-0 font-display font-bold", asking ? "text-xl" : "text-lg")}>{w.headline}</p>
+    <section aria-live="assertive"
+      className={cx("mt-5 rounded px-5 pb-4 pt-4 motion-safe:animate-card-in", asking ? "border-2 border-ink bg-haldi shadow-pin" : "pinned")}>
+      <p className={cx("m-0", asking ? "poster text-xl" : "font-serif text-xl italic")}>{w.headline}</p>
     </section>
   );
 }
@@ -199,13 +199,13 @@ const PROVIDERS = { groq: "Groq", openrouter: "OpenRouter" };
 
 /** The AI's answer, filling in token by token. Numbers in it come from our calculator. */
 export function AskCard({ ask, lang }) {
-  const label = t(lang, "aiAnswer") + (ask.provider ? ` (${PROVIDERS[ask.provider]})` : "");
+  const label = t(lang, "aiAnswer") + (ask.provider ? ` · ${PROVIDERS[ask.provider]}` : "");
   return (
-    <section aria-live="polite" className={cx(cardBase, "border-ink bg-card")}>
-      <p className="m-0 mb-1 text-sm text-ink-soft">{label}</p>
-      <p className="m-0 min-h-[1.3em] font-display text-lg font-bold">
+    <section aria-live="polite" className="pinned mt-5 px-5 pb-4 pt-4">
+      <p className="label m-0 mb-1.5">{label}</p>
+      <p className="m-0 min-h-[1.3em] font-serif text-[24px] italic leading-snug">
         {ask.text}
-        {!ask.done && <span aria-hidden="true" className="ml-0.5 inline-block w-2 bg-ink motion-safe:animate-pulse">&nbsp;</span>}
+        {!ask.done && <span aria-hidden="true" className="ml-1 inline-block h-[0.9em] w-[3px] translate-y-[2px] bg-sindoor motion-safe:animate-pulse" />}
       </p>
     </section>
   );

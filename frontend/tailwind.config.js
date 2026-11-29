@@ -1,68 +1,85 @@
-/** Birbal: the bank passbook, not a fintech dashboard. Tokens from CLAUDE.md.
- * Contrast (WCAG): ink/paper 11.7, ink-soft/paper 6.4, ink/haldi 6.2,
- * sindoor/card 4.9, bank/card 4.7; sindoor and bank on paper (4.5 / 4.3) are
- * used only for figures 28px and larger. */
+/** Birbal: the pitch deck's poster look. Cream grid paper, navy condensed type, a
+ * rust full stop, haldi bars, tracked mono labels, italic serif voices.
+ * Contrast (WCAG AA, paper / card): ink 11.9 / 13.3, ink-soft 5.6 / 6.2, rust 4.6 / 5.2,
+ * bank 4.5 / 5.0; ink on haldi 7.0; paper on ink 11.9. */
 export default {
   content: ["./index.html", "./src/**/*.{js,jsx}"],
   theme: {
-    // One breakpoint: from 900px the column is centred and Try a demo sits beside it.
-    screens: { lg: "900px" },
+    // From 900px the column is centred and Try a demo sits beside it; from 1280px the
+    // deck's poster sits on the left, so a laptop recording looks like the pitch.
+    screens: { lg: "900px", xl: "1280px" },
     colors: {
       transparent: "transparent",
       inherit: "inherit",
       current: "currentColor",
       white: "#fff",
-      ink: "#1E2A5A",        // passbook-cover indigo
-      paper: "#E9EFEA",      // pale passbook green-grey
-      haldi: "#E3A21A",      // whisper highlight, money words, the ask card
-      sindoor: "#C8372D",    // high real cost, the lender's figure
-      bank: "#2F7D4F",       // cheaper option, your balance, saved
-      ledger: "#8E1B1B",     // red-ledger accent, used sparingly
-      "ink-soft": "#4A5378", // secondary text
-      rule: "#C9D3CC",       // passbook ruling
-      card: "#F6F8F5",       // an entry on the page
+      ink: "#22285A",        // navy: type, the listen pill, tabs
+      paper: "#F3EEE3",      // cream page
+      grid: "#E4DDCC",       // the page's faint grid
+      haldi: "#E6B04B",      // the "say this" bar, money words, the ask card
+      sindoor: "#B9423A",    // rust: the full stop, the real cost, their figure
+      bank: "#2E7A4E",       // cheaper option, your balance, saved
+      ledger: "#8E2F28",     // deep rust, used sparingly
+      "ink-soft": "#565C7E", // secondary text
+      rule: "#D9D1BE",       // rules and borders
+      card: "#FCFAF5",       // a card pinned to the page
     },
     fontFamily: {
-      display: ['"Baloo 2"', '"Baloo Da 2"', "system-ui", "sans-serif"],
+      // Latin faces first; Devanagari and Bengali fall through to Baloo and Hind.
+      poster: ["Anton", '"Baloo 2"', '"Baloo Da 2"', "Impact", "sans-serif"],
+      display: ["Anton", '"Baloo 2"', '"Baloo Da 2"', "Impact", "sans-serif"],
+      serif: ['"Instrument Serif"', '"Baloo 2"', '"Baloo Da 2"', "Georgia", "serif"],
+      mono: ['"JetBrains Mono"', "Hind", '"Hind Siliguri"', "ui-monospace", "monospace"],
       body: ["Hind", '"Hind Siliguri"', "system-ui", "sans-serif"],
     },
     fontSize: {
       xs: ["12px", "1.4"],
       sm: ["14px", "1.4"],
       base: ["16px", "1.5"],
-      lg: ["20px", "1.3"],
-      xl: ["28px", "1.2"],
-      "2xl": ["44px", "1.05"],
-      "3xl": ["72px", "1"],
+      lg: ["20px", "1.25"],
+      xl: ["28px", "1.1"],
+      "2xl": ["44px", "1"],
+      "3xl": ["72px", "0.95"],
+      "4xl": ["96px", "0.88"],
     },
     extend: {
       minHeight: { tap: "48px" },
       height: { tap: "48px" },
       width: { tap: "48px" },
-      maxWidth: { column: "420px" },
-      borderRadius: { DEFAULT: "6px" },
+      maxWidth: { column: "440px" },
+      borderRadius: { DEFAULT: "10px" },
+      boxShadow: {
+        pin: "4px 5px 0 0 rgba(34, 40, 90, 0.14)",   // a card pinned flat to the page
+        lift: "0 18px 40px -18px rgba(34, 40, 90, 0.35)",
+      },
+      letterSpacing: { label: "0.18em" },
       keyframes: {
-        breathe: {
-          "0%, 100%": { boxShadow: "0 0 0 0 rgba(227, 162, 26, 0.55)" },
-          "50%": { boxShadow: "0 0 0 12px rgba(227, 162, 26, 0)" },
-        },
-        "heard-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+        "heard-in": { from: { opacity: "0", filter: "blur(6px)" }, to: { opacity: "1", filter: "blur(0)" } },
         "figure-in": {
-          from: { opacity: "0", transform: "translateY(-10px)" },
+          from: { opacity: "0", transform: "translateY(14px) scale(.96)" },
           to: { opacity: "1", transform: "none" },
+        },
+        "card-in": {
+          from: { opacity: "0", transform: "translateY(18px) rotate(-3deg)" },
+          to: { opacity: "1", transform: "rotate(-1.2deg)" },
         },
         "bar-grow": { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
         "stamp-in": {
           from: { opacity: "0", transform: "scale(1.7) rotate(-12deg)" },
           to: { opacity: "1", transform: "scale(1) rotate(-4deg)" },
         },
+        ripple: {
+          from: { opacity: ".55", transform: "scale(.6)" },
+          to: { opacity: "0", transform: "scale(1.5)" },
+        },
       },
       animation: {
-        breathe: "breathe 2.4s ease-in-out infinite",
-        "heard-in": "heard-in 220ms ease-out both",
-        "figure-in": "figure-in 380ms 160ms cubic-bezier(.2,.8,.2,1) both",
-        "bar-grow": "bar-grow 520ms 380ms ease-out both",
-        "stamp-in": "stamp-in 240ms ease-out",
+        "heard-in": "heard-in 420ms ease-out both",
+        "figure-in": "figure-in 520ms 180ms cubic-bezier(.2,.8,.2,1) both",
+        "card-in": "card-in 460ms cubic-bezier(.2,.8,.2,1) both",
+        "bar-grow": "bar-grow 620ms 420ms ease-out both",
+        "stamp-in": "stamp-in 260ms ease-out",
+        ripple: "ripple 1.8s ease-out infinite",
       },
     },
   },
