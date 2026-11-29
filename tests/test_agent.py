@@ -862,3 +862,38 @@ def test_demo_lines_go_to_the_rules_not_the_ai(with_llm, monkeypatch):
         while ws.receive_json()["type"] != "ask_end":
             pass
     assert model.calls == 1
+
+
+# --- 30 Nov (another machine): "I want it at 2%" replaced the agreed 3%, then "মাসে" looped ---
+
+
+def test_the_borrowers_ask_does_not_replace_the_deal(fresh_store):
+    session = {"id": "s", "owner": "o-ask-1", "lang": "en", "memory": {},
+               "deal": {"principal": 20000.0, "rate_value": 3.0, "rate_basis": "percent", "rate_period": "month"}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="I want it at 2%")}
+    out = tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "borrower"})
+    assert session["deal"]["rate_value"] == 3.0 and session["deal"]["rate_period"] == "month"
+    assert out["saved"] == []
+    # The same figure from the lender (an offer) is saved.
+    tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "lender",
+                                  "rate_period": "month", "period_said": "2%"})
+    assert session["deal"]["rate_value"] == 2.0
+
+
+def test_a_lone_period_answer_is_saved_even_without_the_quote(fresh_store):
+    session = {"id": "s", "owner": "o-ask-2", "lang": "bn", "memory": {},
+               "deal": {"principal": 20000.0, "rate_value": 2.0, "rate_basis": "percent", "rate_period": "unknown"}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="মাসে।")}
+    tools["record_terms"].invoke({"rate_period": "month"})  # the model forgot period_said
+    assert session["deal"]["rate_period"] == "month"
+
+
+def test_monthly_payment_figures_for_how_much_a_month(fresh_store):
+    session = {"id": "s", "owner": "o-ask-3", "lang": "bn", "memory": {},
+               "deal": {"principal": 20000.0, "rate_value": 2.0, "rate_basis": "percent",
+                        "rate_period": "month", "duration_months": 12}}
+    values = {}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, values, {})}
+    out = tools["loan_cost"].invoke({})
+    assert out["monthly"] == 2067 and out["monthly_interest"] == 400   # (20,000 + 4,800) / 12
+    assert values["monthly"][0] == "₹2,067"
