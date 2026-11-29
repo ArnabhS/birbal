@@ -157,7 +157,10 @@ export default function App() {
     if (!now.current.muted && canSpeak() && w.speak) {
       const { stt } = io.current;
       if (stt) stt.paused = true; // don't transcribe our own whisper
-      const spoken = speakWhisper(w.speak, w.lang, w.speak_id);
+      // One voice at a time: wait for anything Birbal is already saying (an AI sentence).
+      const spoken = (io.current.speech || Promise.resolve())
+        .then(() => speakWhisper(w.speak, w.lang, w.speak_id));
+      io.current.speech = spoken.catch(() => {});
       spoken.then(() => { if (io.current.stt) io.current.stt.paused = false; });
       // Latency is measured to when the whisper starts, not ends.
       const startedAt = await Promise.race([spoken.then((s) => s.startedAt), sleep(3000).then(() => null)]);

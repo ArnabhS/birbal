@@ -61,6 +61,8 @@ class ScriptedModel(BaseChatModel):
             raise RuntimeError("429 rate limited")
         msg = self._next()
         if msg.tool_calls:
+            for piece in re.findall(r"\S+|\s+", msg.content or ""):  # text before the call
+                yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
             yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
                 {"name": tc["name"], "args": json.dumps(tc["args"]), "id": tc["id"], "index": i}
                 for i, tc in enumerate(msg.tool_calls)]))
@@ -114,8 +116,8 @@ def test_currency_word_after_a_money_placeholder_is_dropped():
         d, s = out.feed(piece)
         display += d
         sentences += s
-    assert display == "Byaaj ₹3,600  hoga."
-    assert sentences == ["Byaaj 3 hazaar 600 rupaye  hoga."]
+    assert display == "Byaaj ₹3,600 hoga."
+    assert sentences == ["Byaaj 3 hazaar 600 rupaye hoga."]
 
 
 def test_unknown_placeholder_is_dropped():
@@ -361,3 +363,89 @@ def test_ai_path_is_rate_limited_and_the_rules_step_in(with_llm, monkeypatch):
     assert first[-1]["provider"] == "groq"
     assert second[-1]["error"] == "ai unavailable" and model.calls == 1
     assert any(m["type"] == "result" and m.get("whisper") for m in second)
+
+
+# --- from the 29 Nov trace: repeats, double speech, schema words, split currency ----------
+
+
+def run_turns(session, store, monkeypatch, turns):
+    ends = []
+    for text, script in turns:
+        model = ScriptedModel(script=script)
+        monkeypatch.setattr(llm, "chat_models", lambda m=model: [("groq", m)])
+        ends.append(collect(session, text, store)[-1])
+    return ends
+
+
+def test_repeating_known_terms_shows_no_card_again(fresh_store, monkeypatch):
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    terms = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month",
+             "duration_months": 12}
+    first, again = run_turns(session, fresh_store, monkeypatch, [
+        ("bees hazaar teen sainkda mahina ek saal", [tool_call("record_terms", terms), AIMessage(content="")]),
+        ("bola tha na, ek saal", [tool_call("record_terms", {"duration_months": 12}), AIMessage(content="")]),
+    ])
+    assert [c["type"] for c in first["cards"]] == ["whisper"]
+    assert again["cards"] == []
+
+
+def test_record_terms_says_what_is_still_needed_in_plain_words(fresh_store, monkeypatch):
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {})}
+    out = tools["record_terms"].invoke({"principal": 20000})
+    assert out["complete"] is False and out["still_needed"] == ["the interest rate or the instalment"]
+    out = tools["record_terms"].invoke({"rate_value": 3, "rate_basis": "per_hundred"})
+    assert out["still_needed"] == ["is the rate per month or per year"]
+    assert "per_hundred" not in json.dumps(out["still_needed"])
+    out = tools["record_terms"].invoke({"rate_period": "month"})
+    assert out["complete"] is True and out["still_needed"] == []
+
+
+def test_nothing_is_said_after_a_card(fresh_store, monkeypatch):
+    session = session_with_deal()
+    session["deal"].pop("duration_months")
+    (end,) = run_turns(session, fresh_store, monkeypatch, [
+        ("ek saal ke liye", [tool_call("record_terms", {"duration_months": 12}),
+                             AIMessage(content="Total {interest} hai. Aap kitna mahina chahte hain?")]),
+    ])
+    assert end["cards"] and end["text"] == ""
+
+
+def test_one_block_of_speech_per_phrase(fresh_store, monkeypatch):
+    session = session_with_deal()
+    (end,) = run_turns(session, fresh_store, monkeypatch, [
+        ("matlab?", [AIMessage(content="Poochho: mahine ka?", tool_calls=[
+            {"name": "record_terms", "args": {}, "id": "c1"}]),
+            AIMessage(content="Poochho: mahine ka?")]),
+    ])
+    assert end["text"] == "Poochho: mahine ka?"
+
+
+def test_currency_word_split_across_tokens_is_dropped():
+    out = agent.AnswerStream({"interest": ("₹7,200", "7 hazaar 200 rupaye")})
+    parts = [out.feed(p) for p in ("Byaaj {interest}", " rup", "ees", " hai.")]
+    display = "".join(d for d, _ in parts) + out.finish()[0]
+    spoken = [x for _, ss in parts for x in ss]
+    assert display == "Byaaj ₹7,200 hai."
+    assert spoken == ["Byaaj 7 hazaar 200 rupaye hai."]
+
+
+def test_currency_word_at_the_very_end_is_dropped():
+    out = agent.AnswerStream({"interest": ("₹7,200", "7 hazaar 200 rupaye")})
+    d1, _ = out.feed("Byaaj {interest} rupee")
+    d2, _ = out.finish()
+    assert (d1 + d2).strip() == "Byaaj ₹7,200"
+
+
+def test_tool_arguments_are_logged_without_words(fresh_store, monkeypatch):
+    from backend import obs
+
+    lines = []
+    monkeypatch.setattr(obs._logger, "info", lambda msg: lines.append(msg))
+    run_turns(session_with_deal(), fresh_store, monkeypatch, [
+        ("aaj do hazaar diye", [tool_call("deal_book", {"action": "log_payment", "amount": 2000}),
+                                AIMessage(content="")]),
+    ])
+    args = next(line for line in lines if line.startswith("ask.args"))
+    assert "tool=deal_book" in args and "action=log_payment" in args and "amount=2000" in args
+    assert "diye" not in args

@@ -47,8 +47,9 @@ TEXT_KEYS = {"receipt_date"}
 
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
 # A money placeholder already says "rupaye"; drop a currency word the model adds after it.
-_CURRENCY_AFTER = re.compile(r"^(\s*)(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
+_CURRENCY_AFTER = re.compile(r"^\s*(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
 _SENTENCE_END = re.compile(r"[.!?।]")
+_CURRENCY_WORDS = ("rupees", "rupee", "rupaye", "rupay", "rs.", "inr", "₹", "रुपये", "रुपए", "টাকা")
 
 
 def available() -> bool:
@@ -86,6 +87,7 @@ class AnswerStream:
         self.display = ""
         self.spoken_sentence = ""
         self.after_money = False
+        self.money_tail = ""
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         self.pending += chunk
@@ -115,8 +117,10 @@ class AnswerStream:
         return display, sentences
 
     def finish(self) -> tuple[str, list[str]]:
-        leftover = self.pending.replace("{", "").replace("}", "")
-        self.pending = ""
+        tail = _CURRENCY_AFTER.sub("", self.money_tail)
+        leftover = tail + self.pending.replace("{", "").replace("}", "")
+        self.pending = self.money_tail = ""
+        self.after_money = False
         display, sentences = self._model_text(leftover)
         self.display += display
         rest = self.spoken_sentence.strip()
@@ -125,9 +129,14 @@ class AnswerStream:
 
     def _model_text(self, text: str) -> tuple[str, list[str]]:
         if self.after_money:
-            if not text.strip():  # only whitespace so far: keep watching
-                return self._split(text)
-            text = _CURRENCY_AFTER.sub(r"\1", text)
+            # Hold the text after a money placeholder until it's clear whether it is a
+            # currency word, even when it arrives split across tokens (" rup", "ees").
+            self.money_tail += text
+            word = self.money_tail.lstrip().lower()
+            if not word or any(c.startswith(word) and c != word for c in _CURRENCY_WORDS):
+                return "", []
+            text = _CURRENCY_AFTER.sub("", self.money_tail)
+            self.money_tail = ""
             self.after_money = False
         return self._split(_MODEL_DIGITS.sub("", text))
 
@@ -154,13 +163,37 @@ BOOK_ACTIONS = {
 }
 
 
-def make_tools(session: dict, store, values: dict, cards: dict):
+# What a missing term means, in words the model can turn into a question.
+NEEDED_WORDS = {
+    "period": "is the rate per month or per year", "deduction": "how much is cut upfront",
+    "grams": "how many grams", "instalment_period": "how often the instalment is paid",
+    "count": "how many instalments", "amount": "how much is lent",
+    "rate": "the interest rate or the instalment",
+}
+
+
+def still_needed(deal: dict) -> list[str]:
+    """What the cost still needs, in plain words (empty when the deal is complete)."""
+    from .graph import compute_result, missing_terms
+
+    keys = [k for k in missing_terms(deal) if not k.startswith("confirm_")]
+    keys += [k for k in missing_terms(deal) if k.startswith("confirm_")][:1]
+    if not keys and compute_result(deal) is None:
+        if not calculator.principal_of(deal):
+            keys.append("amount")
+        if "rate_value" not in deal and "instalment" not in deal:
+            keys.append("rate")
+    return [NEEDED_WORDS.get(k, "confirm this figure") for k in keys]
+
+
+def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
-    cards the tools put on screen (sent after the answer, before it ends)."""
+    cards the tools put on screen (sent after the answer, before it ends). `log`
+    records each call's arguments (numbers and choices only, never words)."""
     from langchain_core.tools import tool
 
     from . import memory
-    from .graph import merge_terms, missing_terms, whisper_for_deal
+    from .graph import merge_terms, whisper_for_deal
 
     lang = whispers.template_lang(session["lang"])
 
@@ -200,12 +233,16 @@ def make_tools(session: dict, store, values: dict, cards: dict):
         if "rate_value" in terms:
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
+        log("record_terms", **terms)
         merged, changed = merge_terms(deal(), terms)
         session["deal"] = merged
-        card = whisper_for_deal(merged, session["lang"])
-        if card:
-            cards["terms"] = card
-        return {**SHOWN, "saved": changed, "still_unknown": missing_terms(merged)}
+        if changed:  # a repeat of known terms shows nothing again
+            card = whisper_for_deal(merged, session["lang"])
+            if card:
+                cards["terms"] = card
+        needed = still_needed(merged)
+        return {"shown": "terms" in cards, "saved": changed,
+                "complete": not needed, "still_needed": needed}
 
     @tool
     def loan_cost(principal: float | None = None, rate_value: float | None = None,
@@ -214,6 +251,8 @@ def make_tools(session: dict, store, values: dict, cards: dict):
         """Cost at a simple interest rate; missing values come from the deal. For what-if
         questions. Results: {principal} {annual_rate} {months} {interest} {total}
         {bank_interest}."""
+        log("loan_cost", principal=principal, rate_value=rate_value, rate_period=rate_period,
+            months=months)
         d = deal()
         principal = principal or calculator.principal_of(d)
         rate_value = rate_value or d.get("rate_value")
@@ -236,6 +275,8 @@ def make_tools(session: dict, store, values: dict, cards: dict):
                        instalment_period: Literal["day", "week", "month"], count: int) -> dict:
         """Real cost of a fixed instalment paid `count` times for money received now.
         Results: {total} {extra} {effective_rate} {count}."""
+        log("repayment_plan", principal_received=principal_received, instalment=instalment,
+            instalment_period=instalment_period, count=count)
         if principal_received <= 0 or instalment <= 0 or count <= 0:
             return {"error": "amounts and count must be positive"}
         cost = calculator.flat_instalment_cost(principal_received, instalment, count)
@@ -257,6 +298,7 @@ def make_tools(session: dict, store, values: dict, cards: dict):
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
         Shows the result on screen."""
+        log("deal_book", action=action, amount=amount, rate=rate)
         mem = session.setdefault("memory", {})
         if action in ("yes", "no"):
             if mem.get("flow"):
@@ -295,10 +337,12 @@ def system_prompt(session: dict) -> str:
         "You are Birbal, a quiet coach in a borrower's ear during a spoken loan deal in India. "
         "You hear both sides, one phrase at a time.\n"
         "Use tools for anything about the deal; they show results on screen.\n"
-        "Reply only if it helps the borrower and the screen doesn't already say it: at most "
-        f"two short sentences in {language}, facts or a question to ask the lender. "
-        "Never advise taking or refusing the loan.\n"
-        "Never write numbers; use {placeholders} from tool results.\n"
+        "Speak only when the borrower needs it and the screen doesn't show it: one short "
+        f"sentence in {language}, in plain words, a fact or a question for the borrower to ask "
+        "the lender. Ask only for what record_terms says is still needed. Once the deal is "
+        "complete, stay quiet unless the borrower asks something.\n"
+        "Never advise taking or refusing the loan. Never write numbers; use {placeholders} "
+        "from tool results.\n"
         "Otherwise reply with nothing.\n"
         f"{waiting_for(session)}"
         f"Deal so far: {json.dumps(deal, ensure_ascii=False)}"
@@ -354,8 +398,13 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         out = AnswerStream(values)
         got_output = False
         try:
-            agent = create_react_agent(model, make_tools(session, store, values, cards),
+            def log_args(tool_name, **args):
+                obs.event("ask.args", s=s, u=u, tool=tool_name,
+                          **{k: v for k, v in args.items() if v is not None})
+
+            agent = create_react_agent(model, make_tools(session, store, values, cards, log_args),
                                        state_modifier=system_prompt(session))
+            muted = False  # one block of speech per phrase, and none after a card
             events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
             deadline = started + MAX_ANSWER_SECONDS
@@ -372,10 +421,13 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                     got_output = True
                     if meta.get("langgraph_node") == "tools":
                         obs.event("ask.tool", s=s, u=u, provider=provider, tool=getattr(chunk, "name", "?"))
+                        # The model already spoke, or a card is on screen: anything it
+                        # writes after this tool would repeat it.
+                        muted = muted or bool(out.display.strip()) or bool(cards)
                     if meta.get("langgraph_node") != "agent" or not isinstance(chunk, AIMessageChunk):
                         continue
                     piece = _chunk_text(chunk)
-                    if not piece:
+                    if not piece or muted:
                         continue
                     delta, sentences = out.feed(piece)
                     if delta:
