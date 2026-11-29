@@ -98,10 +98,11 @@ FastAPI backend
 
 Speech-to-text, tried in order, each falling back to the next on failure or rate limit:
 1. **Wispr Flow** when `WISPR_API_KEY` is set (needs an approved account; built against Wispr's docs and a mock, not yet the real service).
-2. **Whisper on Groq** (`whisper-large-v3`, free plan) when `GROQ_API_KEY` is set: `frontend/src/lib/groq_stt.js` records each phrase (shared `mic.js` recorder), `/api/transcribe` sends it to Groq. Detects the language itself; no partial words while speaking. Free plan: 20 requests a minute per Groq account, so `/api/transcribe` caps itself at 18.
-3. **Browser speech** (Chrome's Web Speech API): no key. Keep it; never remove it. Judges run `docker compose up` without keys and must be able to talk to the app.
+2. **ElevenLabs Scribe** (`scribe_v3_live`, realtime, free plan, non-commercial) when `ELEVENLABS_API_KEY` is set and the key has Speech to Text access: `/api/scribe-token` issues a single-use token, and `frontend/src/lib/scribe_stt.js` streams each phrase (shared `mic.js` recorder) straight to ElevenLabs over a WebSocket, commits on the pause and gets the final text in about 100 ms, with partial words while speaking. Detects the language itself. ElevenLabs closes the socket after ~20 s of quiet; the next phrase reconnects. `ELEVENLABS_STT_MODEL` empty switches it off. Chosen over Groq because Whisper's language detection failed on short Hindi phrases (Urdu script, Spanish).
+3. **Whisper on Groq** (`whisper-large-v3`, free plan) when `GROQ_API_KEY` is set: `frontend/src/lib/groq_stt.js` records each phrase (shared `mic.js` recorder), `/api/transcribe` sends it to Groq. Detects the language itself; no partial words while speaking. Free plan: 20 requests a minute per Groq account, so `/api/transcribe` caps itself at 18.
+4. **Browser speech** (Chrome's Web Speech API): no key. Keep it; never remove it. Judges run `docker compose up` without keys and must be able to talk to the app.
 
-The whisper voice: **ElevenLabs** (`eleven_v4_turbo`, free plan, non-commercial) when `ELEVENLABS_API_KEY` is set, streamed through `/api/tts`; otherwise, or after two failures, the browser's `speechSynthesis`. Free credits are about 10,000 a month (≈ 250 whispers), so `/api/tts` is rate-limited.
+The whisper voice: **ElevenLabs** (`eleven_v4_turbo`, free plan, non-commercial) when `ELEVENLABS_API_KEY` is set, streamed through `/api/tts`; otherwise, or after two failures, the browser's `speechSynthesis`. Free credits are about 10,000 a month, shared with Scribe, so `/api/tts` is rate-limited and capped per day (`ELEVENLABS_DAILY_CHARS`); `ELEVENLABS_MODEL` empty switches the cloud voice off. No other provider offers a free Hindi/Bengali voice API without a card (checked 29 Nov 2026: Groq's text-to-speech is English and Arabic only), so the browser voice is the fallback.
 
 - The status line says which engine and voice are live; without keys a calm note: "Browser speech: add a Groq or Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
 - The README section right after "Run it" is "Speech recognition and the whisper voice".
@@ -199,6 +200,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   ├── store.py             # SQLite: deals, receipts, payments
 │   ├── memory.py            # deal memory: intents, receipt flow, balance, claims, record
 │   ├── adapters/
+│   │   ├── stt_elevenlabs.py # ElevenLabs Scribe realtime: single-use token issuer
 │   │   ├── stt_groq.py      # Whisper on Groq: one phrase of WAV to text
 │   │   ├── tts_elevenlabs.py # ElevenLabs whisper voice, streamed
 │   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (when its key is set)
@@ -216,7 +218,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │       ├── components/      # Chrome (header, status, ear, tabs), Cards (whisper,
 │       │                    # receipt, balance, mismatch), Deals, DemoPanel
 │       └── lib/             # i18n; speech (Web Speech, speechSynthesis); mic (shared
-│                            # recorder + phrase detection); groq_stt; wispr; voice
+│                            # recorder + phrase detection); scribe_stt; groq_stt; wispr; voice
 │                            # (ElevenLabs playback); text helpers
 ├── demo/
 │   ├── scripts/             # sample conversations as JSON

@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
-from backend.adapters import stt_groq, stt_wispr, tts_elevenlabs
+from backend.adapters import stt_elevenlabs, stt_groq, stt_wispr, tts_elevenlabs
 from backend.main import app
 
 WAV = b"RIFF" + b"\x00" * 4000  # enough to pass the size check
@@ -220,5 +220,61 @@ def test_tts_endpoint_without_key_and_outage(monkeypatch):
 
 def test_config_reports_engines_and_voice(groq_env, eleven_env):
     cfg = TestClient(app).get("/api/config").json()
-    assert cfg["speech"] == {"engine": "groq", "wispr": False, "groq": True}
+    assert cfg["speech"] == {"engine": "groq", "wispr": False, "elevenlabs": False, "groq": True}
     assert cfg["voice"] == {"elevenlabs": True}
+
+
+def test_config_prefers_scribe_over_groq(groq_env, scribe_env):
+    cfg = TestClient(app).get("/api/config").json()
+    assert cfg["speech"]["engine"] == "elevenlabs" and cfg["speech"]["groq"] is True
+
+
+def test_scribe_can_be_switched_off_by_model_name(scribe_env, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_STT_MODEL", "")
+    assert TestClient(app).get("/api/config").json()["speech"]["engine"] == "browser"
+
+
+# --- ElevenLabs Scribe (realtime speech-to-text) -----------------------------------
+
+
+@pytest.fixture
+def scribe_env(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_" + "API_KEY", "fake-eleven")
+    monkeypatch.setenv("ELEVENLABS_STT_MODEL", "scribe_v3_live")
+
+
+def test_scribe_token_uses_the_key_server_side(scribe_env, monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["key"] = request.headers["xi-api-key"]
+        return httpx.Response(200, json={"token": "single-use"})
+
+    monkeypatch.setattr(stt_elevenlabs, "_new_client", lambda: fake_client(handler))
+    res = TestClient(app).post("/api/scribe-token")
+    assert res.status_code == 200
+    assert res.json() == {"token": "single-use", "ws_url": stt_elevenlabs.REALTIME_WS,
+                          "model": "scribe_v3_live"}
+    assert seen == {"url": stt_elevenlabs.API + "/single-use-token/realtime_scribe", "key": "fake-eleven"}
+    assert "fake-eleven" not in res.text
+
+
+def test_scribe_token_without_key_cross_site_and_outage(scribe_env, monkeypatch):
+    client = TestClient(app)
+    assert client.post("/api/scribe-token", headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    # A key without the Speech to Text permission: ElevenLabs answers 401.
+    monkeypatch.setattr(stt_elevenlabs, "_new_client",
+                        lambda: fake_client(lambda r: httpx.Response(401, json={"detail": "no"})))
+    assert client.post("/api/scribe-token").status_code == 502
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    assert client.post("/api/scribe-token").status_code == 503
+
+
+def test_scribe_token_is_rate_limited(scribe_env, monkeypatch):
+    monkeypatch.setattr(stt_elevenlabs, "_new_client",
+                        lambda: fake_client(lambda r: httpx.Response(200, json={"token": "t"})))
+    monkeypatch.setattr(main, "_scribe_limiter", stt_wispr.RateLimiter(limit=2, window=60))
+    client = TestClient(app)
+    codes = [client.post("/api/scribe-token").status_code for _ in range(3)]
+    assert codes == [200, 200, 429]

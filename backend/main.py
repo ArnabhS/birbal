@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import agent, memory, obs, whispers
 from .adapters import llm
-from .adapters import stt_groq, stt_wispr, tts_elevenlabs
+from .adapters import stt_elevenlabs, stt_groq, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live, whisper_for_deal
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
@@ -63,11 +63,12 @@ def has_key(name: str) -> bool:
 
 def feature_config() -> dict:
     wispr = has_key("WISPR_API_KEY")
+    scribe = stt_elevenlabs.configured()
     groq_stt = stt_groq.configured()
-    engine = "wispr" if wispr else "groq" if groq_stt else "browser"
+    engine = "wispr" if wispr else "elevenlabs" if scribe else "groq" if groq_stt else "browser"
     return {
         # Speech engines in the order the browser tries them; browser speech is last.
-        "speech": {"engine": engine, "wispr": wispr, "groq": groq_stt},
+        "speech": {"engine": engine, "wispr": wispr, "elevenlabs": scribe, "groq": groq_stt},
         "voice": {"elevenlabs": tts_elevenlabs.configured()},
         # A provider counts only when both its key and its model name are set.
         "llm": {
@@ -130,6 +131,8 @@ def samples() -> list[dict]:
 
 
 _token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
+# One Scribe token per connection; the browser reconnects after a quiet spell.
+_scribe_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=60)
 # Groq's free plan allows 20 speech requests a minute for the whole account; stay
 # under it so the browser falls back to its own speech instead of erroring.
 _stt_limiter = stt_wispr.RateLimiter(limit=12, window=60, global_limit=18)
@@ -258,6 +261,27 @@ def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
     except stt_wispr.WisprUnavailable:
         return JSONResponse({"enabled": True, "error": "wispr unavailable"}, status_code=502)
     return JSONResponse({"enabled": True, **token}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/scribe-token")
+async def scribe_token(request: Request) -> JSONResponse:
+    """A single-use token for one ElevenLabs Scribe realtime connection. The browser
+    streams speech straight to ElevenLabs with it; the key never leaves the server."""
+    if not stt_elevenlabs.configured():
+        return JSONResponse({"error": "key not set"}, status_code=503)
+    if not _same_origin(request):
+        return JSONResponse({"error": "cross-site request"}, status_code=403)
+    if not _scribe_limiter.allow(_client_key(request)):
+        obs.event("scribe.refused", reason="rate limited")
+        return JSONResponse({"error": "rate limited"}, status_code=429)
+    started = time.perf_counter()
+    try:
+        token = await asyncio.to_thread(stt_elevenlabs.issue_token)
+    except stt_elevenlabs.Unavailable as err:
+        obs.event("scribe.error", reason=str(err))
+        return JSONResponse({"error": "speech service unavailable"}, status_code=502)
+    obs.event("scribe.token", ms=round((time.perf_counter() - started) * 1000))
+    return JSONResponse(token, headers={"Cache-Control": "no-store"})
 
 
 def handle_message(session: dict, msg: dict) -> dict | None:

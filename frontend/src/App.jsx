@@ -16,6 +16,7 @@ import {
 import { phraseSummary, trace } from "./lib/debug.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
 import { GroqSTT } from "./lib/groq_stt.js";
+import { ScribeSTT } from "./lib/scribe_stt.js";
 import { speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
@@ -292,9 +293,9 @@ export default function App() {
       onWorking: (busy) => setWorking(busy),
       onError: (kind) => {
         setListening(false);
-        if (kind === "wispr-failed" || kind === "groq-failed") {
+        const failed = { "wispr-failed": "wispr", "scribe-failed": "elevenlabs", "groq-failed": "groq" }[kind];
+        if (failed) {
           // A cloud engine is unreachable or over its limit: try the next one.
-          const failed = kind === "wispr-failed" ? "wispr" : "groq";
           now.current.failedEngines = [...(now.current.failedEngines || []), failed];
           setFailedEngines(now.current.failedEngines);
           startListening();
@@ -303,13 +304,15 @@ export default function App() {
         showNotice(t(now.current.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
       },
     };
-    // Speech engines in order: Wispr Flow, then Whisper on Groq, then the browser's own.
+    // Speech engines in order: Wispr Flow, ElevenLabs Scribe, Whisper on Groq, the browser's own.
     const failed = now.current.failedEngines || [];
     const speech = now.current.config?.speech;
     let stt;
     if (speech?.wispr && !failed.includes("wispr")) {
       io.current.getToken ??= tokenFetcher(wisprClientId());
       stt = new WisprSTT({ languages: info.wispr, getToken: io.current.getToken, ...handlers });
+    } else if (speech?.elevenlabs && !failed.includes("elevenlabs")) {
+      stt = new ScribeSTT(handlers);
     } else if (speech?.groq && !failed.includes("groq")) {
       stt = new GroqSTT(handlers);
     } else if (browserSpeechSupported()) {

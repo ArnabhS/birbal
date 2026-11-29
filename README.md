@@ -16,14 +16,15 @@ Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are ne
 
 Birbal picks the best speech engine it has a key for, and always falls back to the next:
 
-1. **Whisper on Groq** (set `GROQ_API_KEY`, free plan). Detects the language by itself, handles Hindi, Bengali and Tamil in their own scripts, and works in any browser. Each phrase is transcribed when you pause (about half a second).
-2. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
+1. **ElevenLabs Scribe** (set `ELEVENLABS_API_KEY`, free plan, non-commercial use; the key needs *Speech to Text* access). Streams your speech to ElevenLabs as you talk, shows the words as they come, and gives the final text about a tenth of a second after you pause. Detects Hindi, Bengali, English and more by itself.
+2. **Whisper on Groq** (set `GROQ_API_KEY`, free plan). Detects the language by itself; each phrase is transcribed when you pause (about half a second). Less reliable on very short Hindi phrases.
+3. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
 
 Wispr Flow is supported too (`WISPR_API_KEY`) and takes first place when set; its API needs an approved account.
 
-The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
+The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use; it shares the monthly credits with Scribe, so spoken characters are capped per day by `ELEVENLABS_DAILY_CHARS`), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
 
-The status line shows what's live: *Listening with Whisper on Groq (detects the language)*, *Voice: ElevenLabs*, or, without keys, *Browser speech: add a Groq or Wispr Flow key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
+The status line shows what's live: *ElevenLabs Scribe*, *Whisper on Groq* or *browser*, and the voice. Without keys: *Browser speech: add an ElevenLabs or Groq key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
 
 ## AI fallback (optional)
 
@@ -60,7 +61,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 
 ## Privacy
 
-- **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: Whisper on Groq (each phrase goes through our server to Groq, in the US; Groq says it doesn't keep inputs by default but may log them for up to 30 days), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
+- **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Whisper on Groq (each phrase goes through our server to Groq, in the US; Groq says it doesn't keep inputs by default but may log them for up to 30 days), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
