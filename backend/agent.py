@@ -22,7 +22,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Literal
 
-from . import calculator, whispers
+from . import calculator, obs, whispers
 from .adapters import llm
 from .parser.text import normalize, tokenize
 
@@ -319,7 +319,7 @@ def _chunk_text(chunk) -> str:
     return ""
 
 
-async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
+async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> AsyncIterator[dict]:
     """Stream an answer as events:
         {"type": "ask_start"}
         {"type": "ask_delta", "text": "..."}        display text, numbers filled in
@@ -331,7 +331,9 @@ async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
     from langgraph.prebuilt import create_react_agent
 
     started = time.perf_counter()
+    s, u = log_id
     models = llm.chat_models()
+    obs.event("ask.start", s=s, u=u, providers=[name for name, _ in models], lang=session["lang"])
     if not models:
         yield {"type": "ask_end", "text": "", "provider": None, "error": "key not set", "recorded": []}
         return
@@ -358,7 +360,12 @@ async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
                         chunk, meta = await asyncio.wait_for(events.__anext__(), timeout=wait)
                     except StopAsyncIteration:
                         break
+                    if not got_output:
+                        obs.event("ask.first_out", s=s, u=u, provider=provider,
+                                  ms=round((time.perf_counter() - started) * 1000))
                     got_output = True
+                    if meta.get("langgraph_node") == "tools":
+                        obs.event("ask.tool", s=s, u=u, provider=provider, tool=getattr(chunk, "name", "?"))
                     if meta.get("langgraph_node") != "agent" or not isinstance(chunk, AIMessageChunk):
                         continue
                     piece = _chunk_text(chunk)
@@ -380,6 +387,7 @@ async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
             else:
                 log.warning("ask provider %s failed before output: %s; trying next",
                             provider, type(err).__name__)
+                obs.event("ask.fallback", s=s, u=u, provider=provider, reason=type(err).__name__)
                 continue
         delta, sentences = out.finish()
         if delta:
@@ -387,10 +395,12 @@ async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
         for sentence in sentences:
             yield {"type": "ask_sentence", "speak": sentence}
         ms = round((time.perf_counter() - started) * 1000)
-        log.info("ask answered by %s in %d ms", provider, ms)  # never the prompt or answer
+        obs.event("ask.end", s=s, u=u, provider=provider, ms=ms, recorded=recorded,
+                  chars=len(out.display), text=out.display.strip())
         yield {"type": "ask_end", "text": out.display.strip(), "provider": provider, "ms": ms,
                "recorded": recorded}
         return
 
     session["deal"] = deal_before
+    obs.event("ask.failed", s=s, u=u, reason="every provider failed")
     yield {"type": "ask_end", "text": "", "provider": None, "error": "ai unavailable", "recorded": []}

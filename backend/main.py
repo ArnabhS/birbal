@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import uuid
 from urllib.parse import urlparse
 from pathlib import Path
@@ -20,7 +21,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, memory, whispers
+from . import agent, memory, obs, whispers
 from .adapters import llm
 from .adapters import stt_groq, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live, whisper_for_deal
@@ -176,6 +177,7 @@ async def transcribe(request: Request) -> JSONResponse:
     if declared > stt_groq.MAX_AUDIO_BYTES:
         return JSONResponse({"error": "too long"}, status_code=413)
     if not _stt_limiter.allow(_client_key(request)):  # before reading the body
+        obs.event("stt.refused", reason="rate limited")
         return JSONResponse({"error": "rate limited"}, status_code=429)
     audio = bytearray()
     async for piece in request.stream():
@@ -185,12 +187,18 @@ async def transcribe(request: Request) -> JSONResponse:
     audio = bytes(audio)
     if len(audio) < stt_groq.MIN_AUDIO_BYTES or not audio.startswith(b"RIFF"):
         return JSONResponse({"error": "expected a WAV phrase"}, status_code=400)
+    started = time.perf_counter()
+    obs.event("stt.in", bytes=len(audio), seconds=round((len(audio) - 44) / 32000, 1))
     try:
         result = await asyncio.to_thread(stt_groq.transcribe, audio)
     except stt_groq.RateLimited:
+        obs.event("stt.refused", reason="groq rate limit")
         return JSONResponse({"error": "rate limited"}, status_code=429)
-    except stt_groq.Unavailable:
+    except stt_groq.Unavailable as err:
+        obs.event("stt.error", reason=str(err))
         return JSONResponse({"error": "speech service unavailable"}, status_code=502)
+    obs.event("stt.out", ms=round((time.perf_counter() - started) * 1000), lang=result.get("language"),
+              chars=len(result.get("text", "")), text=result.get("text"))
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -204,16 +212,33 @@ async def tts(request: Request, id: str = ""):
         return JSONResponse({"error": "cross-site request"}, status_code=403)
     found = _speech_tickets.redeem(id)
     if found is None:
+        obs.event("tts.refused", reason="unknown or used ticket")
         return JSONResponse({"error": "unknown or used whisper"}, status_code=404)
     text, lang = found
     if not _tts_limiter.allow(_client_key(request)) or not _tts_budget.spend(len(text)):
+        obs.event("tts.refused", reason="rate limit or daily budget", chars=len(text))
         return JSONResponse({"error": "rate limited"}, status_code=429)
+    started = time.perf_counter()
+    obs.event("tts.in", chars=len(text), lang=lang, text=text)
     try:
         client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang)
-    except tts_elevenlabs.Unavailable:
+    except tts_elevenlabs.Unavailable as err:
+        obs.event("tts.error", reason=str(err))
         return JSONResponse({"error": "voice service unavailable"}, status_code=502)
-    return StreamingResponse(tts_elevenlabs.audio_chunks(client, res), media_type="audio/mpeg",
-                             headers={"Cache-Control": "no-store"})
+
+    def logged_audio():
+        first, size = None, 0
+        try:
+            for chunk in tts_elevenlabs.audio_chunks(client, res):
+                if first is None:
+                    first = round((time.perf_counter() - started) * 1000)
+                size += len(chunk)
+                yield chunk
+        finally:
+            obs.event("tts.out", first_audio_ms=first, bytes=size,
+                      ms=round((time.perf_counter() - started) * 1000))
+
+    return StreamingResponse(logged_audio(), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/wispr-token")
@@ -312,10 +337,11 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
     """Stream the AI's answer token by token, then the whisper if it recorded terms."""
     ip = websocket.client.host if websocket.client else "unknown"
     if not _ask_limiter.allow(stt_wispr.client_key(ip)):
+        obs.event("ask.limited", s=obs.short(session["id"]), u=msg_id)
         await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
                                    "error": "rate limited", "recorded": []})
         return
-    async for event in agent.stream_answer(session, text, get_store()):
+    async for event in agent.stream_answer(session, text, get_store(), log_id=(obs.short(session["id"]), msg_id)):
         if event["type"] == "ask_sentence":
             event = with_speech_ticket({**event, "lang": session["lang"]})
         await websocket.send_json({**event, "id": msg_id})
@@ -342,6 +368,9 @@ async def live_socket(websocket: WebSocket) -> None:
     owner = owner_for(websocket.cookies.get(OWNER_COOKIE, ""))
     session = {"id": sid, "owner": owner or sid, "has_owner_cookie": bool(owner),
                "lang": "hi-Latn", "deal": {}, "memory": {}}
+    s = obs.short(sid)
+    obs.event("ws.connect", s=s, returning=bool(owner))
+    count = 0
     try:
         while True:
             raw = await websocket.receive_text()
@@ -352,16 +381,34 @@ async def live_socket(websocket: WebSocket) -> None:
             except ValueError:
                 await websocket.send_json({"type": "error", "error": "bad message"})
                 continue
+            kind = msg.get("type")
+            if kind == "utterance":
+                count += 1
+                text = str(msg.get("text", ""))
+                obs.event("utterance.in", s=s, u=msg.get("id"), lang=session["lang"],
+                          chars=len(text), text=text)
+            elif kind in ("hello", "lang"):
+                obs.event(f"ws.{kind}", s=s, lang=msg.get("lang"))
+            elif kind != "interim":
+                obs.event("control.in", s=s, u=msg.get("id"), type=kind,
+                          intent=msg.get("intent"), who=msg.get("who"))
             # The live path is fast, plain Python; run it off the event loop anyway.
             reply = await asyncio.to_thread(handle_message, session, msg)
             if reply is not None and reply.get("whisper"):
                 with_speech_ticket(reply["whisper"])
             if reply is not None:
                 await websocket.send_json(reply)
+            if reply and reply.get("type") == "result":
+                w = reply.get("whisper") or {}
+                obs.event("utterance.out", s=s, u=reply.get("id"), confidence=reply.get("confidence"),
+                          card=w.get("event") or w.get("type"), missing=w.get("missing"),
+                          deal=[k for k in reply.get("deal", {}) if k != "source_spans"],
+                          voice_ticket=bool(w.get("speak_id")), ms=reply.get("server_ms"),
+                          text=w.get("headline"))
             if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":
                 await stream_ask(websocket, session, reply["transcript"], reply.get("id"))
     except WebSocketDisconnect:
-        pass
+        obs.event("ws.close", s=s, utterances=count)
 
 
 # Mounted last so API routes win; html=True serves index.html at "/".

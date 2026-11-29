@@ -52,7 +52,10 @@ export class BrowserSTT {
         const res = event.results[i];
         const text = res[0].transcript.trim();
         if (!text) continue;
-        if (res.isFinal) this.onFinal?.(text, performance.now());
+        if (res.isFinal) {
+          if (globalThis.__birbalTrace) globalThis.__birbalTrace("speech.final (browser)", { text });
+          this.onFinal?.(text, performance.now());
+        }
         else interim += text + " ";
       }
       if (interim) this.onInterim?.(interim.trim());

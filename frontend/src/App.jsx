@@ -13,6 +13,7 @@ import { defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
 } from "./lib/speech.js";
+import { phraseSummary, trace } from "./lib/debug.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
 import { GroqSTT } from "./lib/groq_stt.js";
 import { speakCloud, stopCloud } from "./lib/voice.js";
@@ -70,7 +71,9 @@ export default function App() {
   /** Send a final phrase; resolves once its result is shown (and the whisper spoken). */
   const submitUtterance = (text, endedAt = performance.now(), speaker = null) => {
     const id = io.current.nextId++;
-    const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, speaker, done: resolve }));
+    const sent = performance.now();
+    const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, sent, speaker, done: resolve }));
+    trace(`utterance.send #${id} → /ws`, { text, speaker });
     setInterim(null);
     setWorking(true);
     send({ type: "utterance", id, text });
@@ -90,10 +93,13 @@ export default function App() {
   const speakWhisper = async (text, langCode, speakId) => {
     if (speakId && now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
       try {
+        trace("voice.request → /api/tts (ElevenLabs)");
         const done = await speakCloud(speakId);
+        trace("voice.done (ElevenLabs)");
         io.current.voiceErrors = 0;
         return done;
-      } catch {
+      } catch (err) {
+        trace("voice.failed → browser voice", { error: String(err) });
         // Two failures in a row (no credits, outage): stay on the browser voice.
         io.current.voiceErrors = (io.current.voiceErrors || 0) + 1;
         if (io.current.voiceErrors >= 2) {
@@ -116,6 +122,11 @@ export default function App() {
     const asking = msg.confidence === "ask";
     if (!asking) io.current.pending.delete(msg.id);
     const { endedAt, speaker, done = () => {} } = pending;
+    const resultAt = performance.now();
+    trace(`utterance.result #${msg.id} ←`, {
+      confidence: msg.confidence, card: msg.whisper?.event || msg.whisper?.type || null,
+      serverMs: msg.server_ms, nodes: msg.timings,
+    });
     setWorking(false);
     if (msg.deal) setDeal(msg.deal);
     if (msg.transcript) {
@@ -152,9 +163,12 @@ export default function App() {
       // Latency is measured to when the whisper starts, not ends.
       const startedAt = await Promise.race([spoken.then((s) => s.startedAt), sleep(3000).then(() => null)]);
       if (endedAt !== undefined) setLatency((startedAt ?? shownAt) - endedAt);
+      phraseSummary(msg.id, { speechEnd: endedAt, sent: pending.sent, result: resultAt,
+        voiceStart: startedAt ?? shownAt, voice: w.speak_id && !now.current.voiceFailed ? "ElevenLabs or fallback" : "browser" });
       await spoken;
     } else if (endedAt !== undefined) {
       setLatency(shownAt - endedAt);
+      phraseSummary(msg.id, { speechEnd: endedAt, sent: pending.sent, result: resultAt, voiceStart: shownAt, voice: "muted" });
     }
     done();
   };
@@ -174,6 +188,8 @@ export default function App() {
   };
 
   const onAsk = (msg) => {
+    if (msg.type !== "ask_delta") trace(`${msg.type} #${msg.id}`, msg.type === "ask_end"
+      ? { provider: msg.provider, ms: msg.ms, error: msg.error, text: msg.text } : msg.speak ? { speak: msg.speak } : undefined);
     if (msg.type === "ask_delta") {
       if (now.current.muted || !canSpeak()) firstOutput(msg.id, performance.now());
       updateAsk(msg.id, (a) => ({ text: a.text + msg.text }));

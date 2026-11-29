@@ -451,7 +451,7 @@ Plus a deal-memory script: spoken receipt with both confirmations, two payments 
 - Python 3.12, type hints, small pure functions. No global state except the compiled graph and DB connection.
 - Imports of optional providers (Wispr, LLM SDKs) happen inside the adapter, guarded, so a missing key or package never breaks startup.
 - Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, pytest, httpx (for the FastAPI test client). Frontend: react, react-dom, and as build tools vite, @vitejs/plugin-react, tailwindcss, postcss, autoprefixer. Installing them must not require any key.
-- No secrets, no audio, and no personal data in logs. Counterparty is a first name only.
+- No secrets, no audio, and no personal data in logs. Counterparty is a first name only. Lifecycle events go through `backend/obs.py` (`obs.event`): ids, decisions, sizes, status codes, timings. Words only when `LOG_TRANSCRIPTS=1` (local debugging; never on the live link). Browser tracing: `frontend/src/lib/debug.js`, on with `?debug`.
 - Write the README for judges: one command, what to click, what they should hear.
 
 ## Build order

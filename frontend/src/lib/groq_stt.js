@@ -8,6 +8,7 @@
 // Audio is sent only to be turned into text; Birbal never saves it. If Groq is
 // unreachable or over its limit, App falls back to browser speech.
 
+import { trace } from "./debug.js";
 import { PhraseRecorder, wavBlob } from "./mic.js";
 
 const TRANSCRIBE_TIMEOUT_MS = 8000;
@@ -27,6 +28,7 @@ class UploadPhrase {
   }
 
   commit(endedAt) {
+    trace("speech.end (pause detected)", { chunks: this.chunks.length, seconds: this.chunks.length / 4 });
     const wav = wavBlob(this.chunks);
     this.chunks = [];
     this.stt.transcribe(wav, endedAt);
@@ -76,11 +78,14 @@ export class GroqSTT {
   }
 
   openPhrase() {
+    trace("speech.start");
     return new UploadPhrase(this);
   }
 
   async transcribe(wav, endedAt) {
     this.onWorking?.(true);
+    const t0 = performance.now();
+    trace("stt.upload → /api/transcribe", { bytes: wav.size });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TRANSCRIBE_TIMEOUT_MS);
     try {
@@ -92,9 +97,11 @@ export class GroqSTT {
       });
       if (!res.ok) throw new Error(`transcribe ${res.status}`);
       const data = await res.json();
+      trace("stt.text ←", { ms: Math.round(performance.now() - t0), lang: data.language, text: data.text });
       this.failures = 0;
       if (data.text) this.onFinal?.(data.text, endedAt);
-    } catch {
+    } catch (err) {
+      trace("stt.failed", { ms: Math.round(performance.now() - t0), error: String(err) });
       // One failure can be a blip; two in a row: switch to browser speech.
       this.failures += 1;
       if (this.failures >= 2) {

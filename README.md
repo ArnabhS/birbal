@@ -64,7 +64,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
-- Logs never contain keys, audio or what was said.
+- Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
 ## How it works
 
@@ -104,6 +104,12 @@ docker compose run --rm app pytest -q
 ```
 
 Over 400 tests: 50+ phrases per language for the parser, hand-checked calculator values, the live graph (an unknown period always asks, never shows a number), every sample conversation, deal memory and the API.
+
+## Following a request
+
+`docker compose logs -f app` shows one line per step, tagged with a session id (`s=`) and the phrase number (`u=`): the phrase arriving, the graph's decision (sure, unsure and what's missing, memory, or AI), the AI's provider, first output, tools and fallback, the Groq transcription and the ElevenLabs voice, each with timings. Set `LOG_TRANSCRIPTS=1` in `.env` to see the words too (local only).
+
+In the browser, open the app with `?debug` (or run `localStorage.setItem("birbal.debug", "1")` in the console) to see each phrase's journey and a one-line breakdown: speech to text, Birbal, voice start, total.
 
 ## Developing the UI
 

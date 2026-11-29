@@ -16,6 +16,8 @@ services:
       ELEVENLABS_DAILY_CHARS: ${ELEVENLABS_DAILY_CHARS:-2000}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-4}
       DB_PATH: ${DB_PATH:-/data/birbal.db}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_TRANSCRIPTS: ${LOG_TRANSCRIPTS:-0}
     volumes:
       - birbal-data:/data
     healthcheck:
