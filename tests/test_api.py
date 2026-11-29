@@ -149,3 +149,22 @@ def test_keepalive_is_off_unless_an_https_url_is_set(monkeypatch):
     monkeypatch.setenv("KEEPALIVE_URL", "http://not-https.example")
     asyncio.run(main.start_keepalive())
     assert main.app.state.keepalive is None
+
+
+
+def test_client_address_cannot_be_spoofed_behind_a_proxy(monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.main import client_ip
+
+    def conn(xff, peer="10.0.0.9"):
+        return SimpleNamespace(client=SimpleNamespace(host=peer), headers={"x-forwarded-for": xff})
+
+    # Locally (no proxy), headers are ignored: a visitor can't pick their address.
+    assert client_ip(conn("6.6.6.6")) == "10.0.0.9"
+    # Behind Render (one proxy), the entry Render appended (rightmost) is used; whatever the
+    # visitor wrote on the left is ignored, so a new fake address per request doesn't help.
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert client_ip(conn("6.6.6.6, 203.0.113.7")) == "203.0.113.7"
+    assert client_ip(conn("1.1.1.1, 2.2.2.2, 203.0.113.7")) == "203.0.113.7"
+    assert client_ip(conn("")) == "10.0.0.9"

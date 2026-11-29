@@ -104,7 +104,7 @@ The language picker starts on **Auto**: Birbal replies in the language each phra
 The live link runs the same Dockerfile as `docker compose up`, built from this repo by Render.
 
 1. On Render: **New > Blueprint**, pick this repo. `render.yaml` creates one free Docker web service.
-2. In the service's **Environment**, set the keys you use (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`) and `KEEPALIVE_URL` = `https://<your-service>.onrender.com/api/health`. Model names, `LOG_TRANSCRIPTS=0` and `FORWARDED_ALLOW_IPS=*` (so rate limits see each visitor's address behind Render's proxy) come from `render.yaml`.
+2. In the service's **Environment**, set the keys you use (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`) and `KEEPALIVE_URL` = `https://<your-service>.onrender.com/api/health`. Model names, `LOG_TRANSCRIPTS=0` and `TRUSTED_PROXY_HOPS=1` (rate limits use the address Render's proxy appended, which a visitor can't fake) come from `render.yaml`.
 3. Keep it awake: Render's free plan sleeps after 15 minutes without traffic. The app calls its own `KEEPALIVE_URL` every 10 minutes, and an external pinger wakes it if it ever sleeps: on [cron-job.org](https://cron-job.org) (free), a **GET** of the same URL every 5 minutes. `/api/health` also answers HEAD, which many pingers send.
 4. Check from a phone on mobile data: the page loads over https, the mic works, and *Try a demo* plays.
 

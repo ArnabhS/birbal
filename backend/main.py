@@ -169,7 +169,7 @@ def samples() -> list[dict]:
     return list(load_scripts())
 
 
-_token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
+_token_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=60)
 # One Scribe token per connection; the browser reconnects after a quiet spell.
 _scribe_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=60)
 # ElevenLabs free credits are small: cap whispers per address, in total, and per day.
@@ -183,8 +183,25 @@ _demo_tickets = tts_elevenlabs.SpeechTickets(max_tickets=300)
 _demo_limiter = stt_wispr.RateLimiter(limit=20, window=60, global_limit=120)
 
 
+def client_ip(conn) -> str:
+    """The visitor's address, for rate limits. Behind a host's proxy, set
+    TRUSTED_PROXY_HOPS to the number of proxies in front of the app (Render: 1): the
+    address is then the X-Forwarded-For entry that the outermost trusted proxy appended,
+    counted from the right. Never the leftmost entry, which the visitor can write.
+    Without it (local), the socket's peer address."""
+    peer = conn.client.host if conn.client else "unknown"
+    try:
+        hops = int(os.environ.get("TRUSTED_PROXY_HOPS", "0") or 0)
+    except ValueError:
+        hops = 0
+    if hops <= 0:
+        return peer
+    entries = [e.strip() for e in conn.headers.get("x-forwarded-for", "").split(",") if e.strip()]
+    return entries[-hops] if len(entries) >= hops else peer
+
+
 def _client_key(request: Request) -> str:
-    return stt_wispr.client_key(request.client.host if request.client else "unknown")
+    return stt_wispr.client_key(client_ip(request))
 
 
 def _same_origin(request: Request) -> bool:
@@ -278,10 +295,7 @@ def wispr_token(request: Request, client_id: str = "") -> JSONResponse:
         return JSONResponse({"enabled": False, "error": "key not set"}, status_code=503)
     if not stt_wispr.valid_client_id(client_id):
         client_id = uuid.uuid4().hex
-    # Behind a proxy, request.client is the proxy unless uvicorn is started with
-    # --proxy-headers and --forwarded-allow-ips set to that proxy only (see README).
-    ip = request.client.host if request.client else "unknown"
-    if not _token_limiter.allow(stt_wispr.client_key(ip)):
+    if not _token_limiter.allow(_client_key(request)):  # behind a proxy: TRUSTED_PROXY_HOPS
         return JSONResponse({"enabled": True, "error": "rate limited"}, status_code=429)
     try:
         token = stt_wispr.issue_client_token(f"birbal-{client_id}")
@@ -453,7 +467,7 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
     just before the answer ends. If no AI provider answers (rate limit, outage), the
     rules handle the phrase instead, so Birbal never goes silent. Returns what it said."""
     s, u = obs.short(session["id"]), obs.safe_id(msg_id)
-    ip = websocket.client.host if websocket.client else "unknown"
+    ip = client_ip(websocket)
     said, failed = "", True
     if _ask_limiter.allow(stt_wispr.client_key(ip)):
         async for event in agent.stream_answer(session, text, get_store(), log_id=(s, u)):

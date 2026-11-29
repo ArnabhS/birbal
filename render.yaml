@@ -12,8 +12,8 @@ services:
     envVars:
       - key: PORT                    # the app listens on 3000
         value: "3000"
-      - key: FORWARDED_ALLOW_IPS     # trust Render's proxy for the visitor's address
-        value: "*"
+      - key: TRUSTED_PROXY_HOPS      # rate limits use the address Render's proxy appended
+        value: "1"
       - key: KEEPALIVE_URL           # https://<your-service>.onrender.com/api/health
         sync: false
       - key: LOG_TRANSCRIPTS         # never log words on the live link

@@ -21,6 +21,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_TRANSCRIPTS: ${LOG_TRANSCRIPTS:-0}
       KEEPALIVE_URL: ${KEEPALIVE_URL:-}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
     volumes:
       - birbal-data:/data
     healthcheck:
