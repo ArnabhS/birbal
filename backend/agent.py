@@ -28,7 +28,7 @@ from .adapters import llm
 
 log = logging.getLogger("birbal.agent")
 
-MAX_ANSWER_SECONDS = 20.0  # hard cap on one streamed answer
+MAX_ANSWER_SECONDS = 10.0  # hard cap on one streamed answer
 RECURSION_LIMIT = 8        # agent steps per phrase: at most a few model calls
 
 LANGUAGE_NAMES = {
@@ -48,7 +48,29 @@ TEXT_KEYS = {"receipt_date"}
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
 # A money placeholder already says "rupaye"; drop a currency word the model adds after it.
 _CURRENCY_AFTER = re.compile(r"^\s*(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
-_SENTENCE_END = re.compile(r"[.!?।]")
+_SENTENCE_END = re.compile(r"[!?।]|\.(?![0-9])")  # not the point in "2.5"
+_TRAILING_NUMBER = re.compile(r"[0-9०-९০-৯][0-9०-९০-৯.,:/]*$")
+_HAS_LETTER = re.compile(r"[^\W\d_]")
+_DIGIT_MAP = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
+
+
+def _to_number(text: str) -> float | None:
+    """'23,600' -> 23600.0; Devanagari and Bengali digits too. Dates and ratios -> None."""
+    plain = text.translate(_DIGIT_MAP).replace(",", "").rstrip(".")
+    if ":" in plain or "/" in plain:
+        return None
+    try:
+        return float(plain)
+    except ValueError:
+        return None
+
+
+def numbers_of(deal: dict) -> set[float]:
+    """Every number the deal and its computed cost contain: what the model may quote."""
+    found = {float(v) for v in deal.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    cost = calculator.deal_cost(deal) or {}
+    found |= {float(v) for v in cost.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return found
 _CURRENCY_WORDS = ("rupees", "rupee", "rupaye", "rupay", "rs.", "inr", "₹", "रुपये", "रुपए", "টাকা")
 
 
@@ -77,12 +99,15 @@ class AnswerStream:
     """Turns raw model tokens into display text and spoken sentences.
 
     - "{name}" is replaced with a tool result, even when split across tokens.
-    - Digits the model writes itself are dropped: numbers come only from tools.
+    - A number the model writes itself is kept only if it matches a value that
+      calculator.py or the deal produced (`allowed`); any other number is dropped.
     - A sentence is released for speaking as soon as it ends.
     """
 
-    def __init__(self, values: dict[str, tuple[str, str]]):
+    def __init__(self, values: dict[str, tuple[str, str]], allowed: set[float] | None = None):
         self.values = values  # filled by the tools while the answer streams
+        self.allowed = allowed if allowed is not None else set()  # numbers from our code
+        self.num_tail = ""  # a number cut off at the end of a token: wait for the rest
         self.pending = ""
         self.display = ""
         self.spoken_sentence = ""
@@ -122,13 +147,13 @@ class AnswerStream:
         leftover = tail + self.pending.replace("{", "").replace("}", "")
         self.pending = self.money_tail = ""
         self.after_money = False
-        display, sentences = self._model_text(leftover)
+        display, sentences = self._model_text(leftover, final=True)
         self.display += display
         rest = self.spoken_sentence.strip()
         self.spoken_sentence = ""
-        return display, sentences + ([rest] if rest else [])
+        return display, sentences + ([rest] if _HAS_LETTER.search(rest) else [])
 
-    def _model_text(self, text: str) -> tuple[str, list[str]]:
+    def _model_text(self, text: str, final: bool = False) -> tuple[str, list[str]]:
         if self.after_money:
             # Hold the text after a money placeholder until it's clear whether it is a
             # currency word, even when it arrives split across tokens (" rup", "ees").
@@ -139,16 +164,25 @@ class AnswerStream:
             text = _CURRENCY_AFTER.sub("", self.money_tail)
             self.money_tail = ""
             self.after_money = False
-        cleaned, dropped = _MODEL_DIGITS.subn("", text)
-        self.digits_dropped += dropped
-        return self._split(cleaned)
+        text, self.num_tail = self.num_tail + text, ""
+        tail = None if final else _TRAILING_NUMBER.search(text)
+        if tail:  # "23" now, ",600" in the next token
+            self.num_tail, text = tail.group(0), text[:tail.start()]
+        return self._split(_MODEL_DIGITS.sub(self._check_number, text))
+
+    def _check_number(self, m: re.Match) -> str:
+        value = _to_number(m.group(0))
+        if value is not None and any(abs(value - a) <= max(0.5, abs(a) * 0.005) for a in self.allowed):
+            return m.group(0)
+        self.digits_dropped += 1
+        return ""
 
     def _split(self, text: str) -> tuple[str, list[str]]:
         sentences = []
         start = 0
         for m in _SENTENCE_END.finditer(text):
             self.spoken_sentence += text[start:m.end()]
-            if self.spoken_sentence.strip():
+            if _HAS_LETTER.search(self.spoken_sentence):  # not "..." on its own
                 sentences.append(self.spoken_sentence.strip())
             self.spoken_sentence = ""
             start = m.end()
@@ -203,10 +237,68 @@ def cost_figures(deal: dict) -> dict:
             if isinstance(cost.get(key), (int, float))}
 
 
-def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None):
+# Words that must be in the phrase before a period is saved ("ask, never guess").
+PERIOD_CUES = {
+    "month": ("mahin", "mahee", "maheen", "month", "महीन", "महिन", "मासिक", "মাস", "maas", "mash"),
+    "year": ("saal", "sal ", "salana", "year", "annual", "साल", "वर्ष", "বছর", "bochor", "bachhar"),
+    "week": ("hafta", "hafte", "week", "हफ्त", "हफ़्त", "सप्ताह", "সপ্তাহ", "shoptah"),
+    "day": ("din", "roz", "daily", "day", "दिन", "रोज़", "रोज", "দিন", "roj"),
+}
+# "What if" words: terms in such a phrase are a question, not the deal.
+HYPOTHETICAL_CUES = ("agar", "if ", "suppose", "अगर", "यदि", "যদি", "jodi")
+NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "duration_months",
+                 "deduction", "total_repayable")
+
+
+def check_terms(terms: dict, phrase: str, lang: str, deal: dict) -> tuple[dict, list[str]]:
+    """Keep only what this phrase supports. The model understands the phrase; this
+    checks it against the words, so a guessed period, a number from an earlier
+    what-if or a figure the rules read differently never lands in the deal."""
+    from .memory import amounts
+    from .parser import lexicon
+    from .parser.terms import parse_terms
+
+    text = f" {phrase.lower()} "
+    if any(cue in text for cue in HYPOTHETICAL_CUES):
+        return {}, ["a what-if: nothing saved; use loan_cost to answer it"]
+    kept, notes = dict(terms), []
+    if not lexicon.for_lang(lang):  # a language our rules can't read: trust the model
+        return kept, notes
+    for key in ("rate_period", "instalment_period"):
+        value = kept.get(key)
+        if value in PERIOD_CUES and value != deal.get(key) and not any(
+                cue in text for cue in PERIOD_CUES[value]):
+            if key == "rate_period" and deal.get(key, "unknown") == "unknown":
+                kept[key] = "unknown"
+            else:
+                kept.pop(key)
+            notes.append(f"{key} not said in this phrase: ask, don't guess")
+    # The numbers, against the words (our rules read Tier 1 number words too).
+    rules = parse_terms(phrase, lang) or {}
+    heard = set(amounts(phrase, lang))
+    for key in NUMERIC_TERMS:
+        value = kept.get(key)
+        if value is None or value == 0 or value == deal.get(key):
+            continue
+        if key in rules and rules[key] != value:
+            kept[key] = rules[key]
+            notes.append(f"{key} heard as {rules[key]} in the words")
+        elif not any(abs(value - h) < 1e-6 or (key == "duration_months" and abs(value - h * 12) < 1e-6)
+                     for h in heard):
+            kept.pop(key)
+            notes.append(f"{key} not said in this phrase")
+    if kept.get("rate_period") == "unknown" and rules.get("rate_period") not in (None, "unknown"):
+        kept["rate_period"] = rules["rate_period"]
+    return kept, notes
+
+
+def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
+               phrase: str | None = None, allowed: set[float] | None = None):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
     cards the tools put on screen (sent after the answer, before it ends). `log`
-    records each call's arguments (numbers and choices only, never words)."""
+    records each call's arguments (numbers and choices only, never words). `phrase`
+    is what was just heard, for checking the terms; `allowed` collects every number
+    our code produced, which the model may quote."""
     from langchain_core.tools import tool
 
     from . import memory
@@ -214,10 +306,14 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     lang = whispers.template_lang(session["lang"])
 
+    allowed = allowed if allowed is not None else set()
+
     def publish(result: dict) -> dict:
         for key, value in result.items():
             if isinstance(value, (int, float)) or key in TEXT_KEYS:
                 values[key] = placeholder_forms(key, value, lang)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                allowed.add(float(value))
         return result
 
     def deal() -> dict:
@@ -236,8 +332,9 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         deduction: float | None = None,
         total_repayable: float | None = None,
     ) -> dict:
-        """Save loan terms stated in this phrase (not a what-if); pass only what this phrase
-        says. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
+        """Save loan terms stated in this phrase: what the lender offers or both agree to,
+        not the borrower's counter-offer, a figure someone rejects, or a what-if. Pass only
+        what this phrase says. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
         rate_period: unknown unless per month or per year was said. deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
         the rate. Shows the cost, or the question to ask, on screen. When the deal is
@@ -253,6 +350,10 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
         log("record_terms", **terms)
+        terms, ignored = check_terms(terms, phrase, session["lang"], deal()) \
+            if phrase is not None else (terms, [])
+        if ignored:
+            log("record_terms.checked", kept=",".join(sorted(terms)) or "-", ignored=len(ignored))
         current = dict(deal())
         cleared = []
         if terms.get("deduction") == 0:  # "nothing is cut": undo a wrong deduction
@@ -262,6 +363,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         merged, changed = merge_terms(current, terms)
         changed = cleared + changed
         session["deal"] = merged
+        allowed.update(numbers_of(merged))
         if changed:  # a repeat of known terms shows nothing again
             card = whisper_for_deal(merged, session["lang"])
             if card:
@@ -269,6 +371,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         needed = still_needed(merged)
         result = {"shown": "terms" in cards, "saved": changed,
                   "complete": not needed, "still_needed": needed}
+        if ignored:
+            result["ignored"] = ignored
         if not needed:
             result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
         return result
@@ -340,6 +444,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             intent = BOOK_ACTIONS[action]
         card = memory.handle(intent, "", session, store, amount=amount, rate=rate,
                              yes=action == "yes" if action in ("yes", "no") else None)
+        if card is None and action == "make_receipt" and mem.get("flow"):
+            return {"note": "already read back; waiting for the lender's yes. Say nothing."}
         if card is None:
             return {"note": "nothing to show; check what was asked"}
         cards[f"book:{action}"] = card
@@ -364,14 +470,14 @@ def system_prompt(session: dict) -> str:
     language = LANGUAGE_NAMES.get(session["lang"], "the language the user speaks")
     return (
         "You are Birbal, a quiet coach in a borrower's ear during a spoken loan deal in India. "
-        "You hear both sides, one phrase at a time.\n"
+        "You hear both the lender and the borrower, one phrase at a time.\n"
         "Use tools for anything about the deal; they show results on screen.\n"
-        "Speak only when the borrower needs it and the screen doesn't show it: one short "
-        f"sentence in {language}, in plain words, a fact or a question for the borrower to ask "
-        "the lender. Ask only for what record_terms says is still needed. Once the deal is "
-        "complete, stay quiet unless the borrower asks you something; then always answer.\n"
-        "Never advise taking or refusing the loan. Never write numbers; use {placeholders} "
-        "from tool results.\n"
+        "If the borrower asks you something, answer it in one short sentence. Otherwise speak "
+        "only when the screen doesn't already show it.\n"
+        "Never ask the borrower anything. A question is only one for the borrower to ask the "
+        "lender, about a term record_terms says is still needed.\n"
+        f"Speak {language}, in plain words. Never advise taking or refusing the loan.\n"
+        "Write numbers only as tools give them, best as {placeholders}.\n"
         "Otherwise reply with nothing.\n"
         f"{waiting_for(session)}"
         f"Deal so far: {json.dumps(deal, ensure_ascii=False)}"
@@ -424,15 +530,17 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         values: dict[str, tuple[str, str]] = {}
         cards: dict[str, dict] = {}
         session["deal"] = dict(deal_before)
-        out = AnswerStream(values)
+        allowed = numbers_of(deal_before)  # numbers our code produced: the model may quote them
+        out = AnswerStream(values, allowed)
+        held = ""  # text shown only once it has a letter: "..." alone is not an answer
         got_output = False
         try:
             def log_args(tool_name, **args):
                 obs.event("ask.args", s=s, u=u, tool=tool_name,
                           **{k: v for k, v in args.items() if v is not None})
 
-            agent = create_react_agent(model, make_tools(session, store, values, cards, log_args),
-                                       state_modifier=system_prompt(session))
+            tools = make_tools(session, store, values, cards, log_args, phrase=text, allowed=allowed)
+            agent = create_react_agent(model, tools, state_modifier=system_prompt(session))
             muted = False  # one block of speech per phrase, and none after a card
             events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
@@ -459,8 +567,10 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                     if not piece or muted:
                         continue
                     delta, sentences = out.feed(piece)
-                    if delta:
-                        yield {"type": "ask_delta", "text": delta}
+                    held += delta
+                    if held and _HAS_LETTER.search(out.display):
+                        yield {"type": "ask_delta", "text": held}
+                        held = ""
                     for sentence in sentences:
                         yield {"type": "ask_sentence", "speak": sentence}
             finally:
@@ -477,15 +587,16 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                 obs.event("ask.fallback", s=s, u=u, provider=provider, reason=type(err).__name__)
                 continue
         delta, sentences = out.finish()
-        if delta:
-            yield {"type": "ask_delta", "text": delta}
+        answer = out.display.strip() if _HAS_LETTER.search(out.display) else ""
+        held += delta
+        if held and answer:
+            yield {"type": "ask_delta", "text": held}
         for sentence in sentences:
             yield {"type": "ask_sentence", "speak": sentence}
         ms = round((time.perf_counter() - started) * 1000)
         obs.event("ask.end", s=s, u=u, provider=provider, ms=ms, cards=list(cards),
-                  chars=len(out.display.strip()), muted=muted, digits_dropped=out.digits_dropped,
-                  text=out.display.strip())
-        yield {"type": "ask_end", "text": out.display.strip(), "provider": provider, "ms": ms,
+                  chars=len(answer), muted=muted, digits_dropped=out.digits_dropped, text=answer)
+        yield {"type": "ask_end", "text": answer, "provider": provider, "ms": ms,
                "cards": list(cards.values())}
         return
 

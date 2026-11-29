@@ -34,7 +34,7 @@ GROQ_API_KEY=...         # free tier at console.groq.com
 OPENROUTER_API_KEY=...   # tried first; free models at openrouter.ai
 ```
 
-The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `openrouter/free` on OpenRouter (it routes each request to one of OpenRouter's free models). Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when OpenRouter fails or is slow, Groq answers instead.
+The models default to free-tier models that support tool calling: `google/gemma-4-31b-it:free` on OpenRouter (multilingual, free, supports tools) and `openai/gpt-oss-120b` on Groq. Avoid `openrouter/free`: it picks a different free model per request, and in testing some took 6–20 s per phrase. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when OpenRouter fails or is slow, Groq answers instead.
 
 The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If OpenRouter doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq; if that fails too, the rules answer.
 

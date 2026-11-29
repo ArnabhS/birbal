@@ -318,7 +318,7 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         intent = "make_receipt" if kind == "receipt" else (
             "tap_lender" if msg.get("who") == "lender" else "tap_user")
         session.setdefault("memory", {})
-        card = memory.handle(intent, "", session, get_store())
+        card = memory.handle(intent, "", session, get_store(), again=kind == "receipt")
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}

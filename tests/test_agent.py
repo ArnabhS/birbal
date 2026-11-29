@@ -491,3 +491,67 @@ def test_digits_the_model_writes_are_counted():
     out = agent.AnswerStream({})
     out.feed("Rate 24% hai, 4800 byaaj.")
     assert out.digits_dropped == 2
+
+
+# --- from the third and fourth 29 Nov traces -------------------------------------------------
+
+
+def test_numbers_from_our_code_are_kept_others_dropped():
+    out = agent.AnswerStream({}, allowed={23600.0, 6.0})
+    parts = [out.feed(p) for p in ("Total repayable ₹23", ",600 hai, ", "6 mahine mein. ", "Ya ₹99,999.")]
+    display = "".join(d for d, _ in parts) + out.finish()[0]
+    assert display == "Total repayable ₹23,600 hai, 6 mahine mein. Ya ₹."
+    assert out.digits_dropped == 1
+
+
+def test_decimal_point_does_not_end_a_sentence():
+    out = agent.AnswerStream({}, allowed={2.5})
+    _, sentences = out.feed("Rate 2.5 percent hai. ")
+    assert sentences == ["Rate 2.5 percent hai."]
+
+
+def test_dots_alone_are_not_an_answer(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[AIMessage(content="...")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
+    events = collect(session_with_deal(), "Start.", fresh_store)
+    assert [e["type"] for e in events] == ["ask_start", "ask_end"] and events[-1]["text"] == ""
+
+
+@pytest.mark.parametrize("phrase,terms,deal,expected", [
+    # "12 mahina" is the duration; nobody said the rate is per year
+    ("12 महीना।", {"rate_value": 3.0, "rate_period": "year", "duration_months": 12.0},
+     {"rate_value": 3.0, "rate_period": "unknown"}, {"rate_value": 3.0, "rate_period": "unknown",
+                                                    "duration_months": 12.0}),
+    ("साल का, साल का।", {"rate_period": "year"}, {"rate_value": 3.0, "rate_period": "unknown"},
+     {"rate_period": "year"}),
+    # a duration remembered from an earlier what-if is not in this phrase
+    ("Bank से कितना लगता है?", {"duration_months": 6.0}, {"principal": 20000.0}, {}),
+    # the words say 3; the model said 2
+    ("teen rupaye sainkda mahina", {"rate_value": 2.0, "rate_period": "month"}, {},
+     {"rate_value": 3.0, "rate_period": "month"}),
+    ("ek saal ke liye", {"duration_months": 12.0}, {}, {"duration_months": 12.0}),
+    # a language our rules can't read: trust the model
+    ("இருபதாயிரம், மாதம்", {"principal": 20000.0, "rate_period": "month"}, {},
+     {"principal": 20000.0, "rate_period": "month"}),
+])
+def test_terms_are_checked_against_the_words(phrase, terms, deal, expected):
+    lang = "ta" if phrase.startswith("இ") else "hi-Latn"
+    kept, _ = agent.check_terms(terms, phrase, lang, deal)
+    assert kept == expected
+
+
+def test_a_what_if_saves_nothing():
+    kept, notes = agent.check_terms({"duration_months": 6.0}, "अगर छह महीने में return किया तो?",
+                                    "hi-Latn", {})
+    assert kept == {} and "what-if" in notes[0]
+
+
+def test_repeating_deal_pakki_does_not_restart_the_receipt(fresh_store, monkeypatch):
+    session = session_with_deal()
+    first, again = run_turns(session, fresh_store, monkeypatch, [
+        ("deal pakki", [tool_call("deal_book", {"action": "make_receipt"}), AIMessage(content="")]),
+        ("deal pakki, deal pakki", [tool_call("deal_book", {"action": "make_receipt"}),
+                                    AIMessage(content="")]),
+    ])
+    assert [c["event"] for c in first["cards"]] == ["receipt_readback"]
+    assert again["cards"] == [] and again["text"] == ""

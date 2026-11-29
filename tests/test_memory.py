@@ -307,3 +307,18 @@ def test_receipt_button_and_taps_over_websocket():
         assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
         ws.send_json({"type": "confirm", "who": "lender"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_saved"
+
+
+def test_deal_pakki_twice_reads_back_once_but_the_button_reads_again(fresh_store):
+    s = session()
+    agree_deal(s)
+    assert say(s, "deal pakki")["event"] == "receipt_readback"
+    assert say(s, "deal pakki") is None
+    assert memory.handle("make_receipt", "", s, fresh_store, again=True)["event"] == "receipt_readback"
+
+
+def test_no_receipt_without_the_amount():
+    s = session()
+    say(s, "teen percent saal ka")
+    w = say(s, "deal pakki")
+    assert w["type"] == "question" and w["missing"] == "principal"

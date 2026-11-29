@@ -232,7 +232,7 @@ def _active_deal(store: Store, session: dict) -> dict | None:
 
 def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None, *,
            amount: float | None = None, rate: float | None = None,
-           yes: bool | None = None) -> dict | None:
+           yes: bool | None = None, again: bool = False) -> dict | None:
     """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
     Returns a whisper-like card (type "memory" or "question"), or None.
 
@@ -246,7 +246,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         mem.pop("pending_payment", None)
 
     if intent == "make_receipt":
-        return _start_receipt(session)
+        return _start_receipt(session, again)
     if intent == "receipt_confirming":
         return _confirming(text, session, store)
     if intent == "receipt_answer":  # the AI heard a yes or a no to the read-back
@@ -299,7 +299,10 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
     return None
 
 
-def _start_receipt(session: dict) -> dict:
+def _start_receipt(session: dict, again: bool = False) -> dict | None:
+    """Read the terms back for the lender to confirm. A repeated "deal pakki" while
+    Birbal is already waiting for the lender changes nothing (`again`, from the
+    button, reads it back once more)."""
     from .graph import compute_result, missing_terms  # local: graph imports this module
 
     lang, deal = session["lang"], session.get("deal") or {}
@@ -308,7 +311,12 @@ def _start_receipt(session: dict) -> dict:
         return whispers.compose_question(missing[0], deal, lang)
     if compute_result(deal) is None:
         return _line_card("need_terms", "need_terms", lang)
+    if not calculator.principal_of(deal):  # a receipt without the amount means nothing
+        return whispers.compose_question("principal", deal, lang)
     terms = receipt_terms(deal)
+    flow = session["memory"].get("flow")
+    if flow and flow["terms"] == terms and not again:
+        return None
     display = whispers.readback(terms, lang)
     spoken_readback = whispers.readback(terms, lang, spoken=True)
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
