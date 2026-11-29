@@ -9,3 +9,6 @@ __pycache__/
 .DS_Store
 node_modules/
 frontend/dist/
+
+# Personal notes and manual test lists, never committed
+*.local.md
