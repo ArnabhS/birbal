@@ -192,18 +192,35 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
   );
 }
 
+const PROVIDERS = { groq: "Groq", openrouter: "OpenRouter" };
+
+/** The AI's answer, filling in token by token. Numbers in it come from our calculator. */
+export function AskCard({ ask, lang }) {
+  const label = t(lang, "aiAnswer") + (ask.provider ? ` (${PROVIDERS[ask.provider]})` : "");
+  return (
+    <section aria-live="polite" className={cx(cardBase, "border-ink bg-card")}>
+      <p className="m-0 mb-1 text-sm text-ink-soft">{label}</p>
+      <p className="m-0 min-h-[1.3em] font-display text-lg font-bold">
+        {ask.text}
+        {!ask.done && <span aria-hidden="true" className="ml-0.5 inline-block w-2 bg-ink motion-safe:animate-pulse">&nbsp;</span>}
+      </p>
+    </section>
+  );
+}
+
 /** Whichever card a server reply calls for. Scrolls itself into view. */
 export function ReplyCard({ whisper, lang, onTap, onPlay }) {
   const ref = useRef(null);
+  const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     ref.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-  }, [whisper]);
+  }, [key]);
   return (
     <div ref={ref}>
-      {whisper.type === "memory"
-        ? <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} />
-        : <WhisperCard whisper={whisper} lang={lang} />}
+      {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} />}
+      {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
+      {(whisper.type === "whisper" || whisper.type === "question") && <WhisperCard whisper={whisper} lang={lang} />}
     </div>
   );
 }

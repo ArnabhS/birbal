@@ -65,6 +65,7 @@ Dockerfile rules:
 - **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan".
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
 - **Say plainly where speech goes.** Both Wispr Flow and the browser's speech recognition send audio to a cloud speech service to turn it into text. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
+- **Say plainly what goes to the AI.** With an AI key set, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter as backup). Never audio, never the counterparty's name.
 - **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device.
 - **Listening is user-started.** No listening until the user presses start.
 - **Latency target:** under 2 seconds from end of phrase to start of whisper. The live path makes no network calls by default.
@@ -93,23 +94,24 @@ FastAPI backend
   - Optional LLM: Groq Cloud primary, OpenRouter fallback
 ```
 
-Wispr Flow is the primary speech engine, not an afterthought: it is the hackathon sponsor, it covers 100+ languages including Hinglish, and its streaming WebSocket API suits the 2-second target. It sits behind a fallback only because the rules require the app to run with no keys. Set `WISPR_API_KEY` for the demo video and the live link so both run on Wispr Flow.
+### Speech engine: browser speech for now, Wispr Flow when we have a key
 
-### Keep browser speech, as a backup only
+The Wispr Flow API needs an approved organisation and we don't have a key yet, so **browser speech (Chrome's Web Speech API) is the engine for the demo video and the live link for now**. The Wispr Flow integration stays in the code and switches on by itself when `WISPR_API_KEY` is set; it is built against Wispr's docs and a mock, not yet against the real service.
 
-Keep the browser's speech recognition as the no-key fallback; don't remove it. Judges run `docker compose up` without keys, and users must give input by voice, so without it a judge can't talk to the app and the main feature looks broken. It must stay a backup that judges only see when they run without a key:
-
-- The demo video and the live link run on Wispr Flow, with the key set.
-- The screen says which engine is live: "Listening with Wispr Flow", or, without a key, a calm note: "Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
-- The README section right after "Run it" is "Use Wispr Flow", telling judges how to switch it on.
-- The deck and pitch talk only about Wispr Flow. The fallback appears once, on the dependencies slide, as the reason the app never stops working.
+- Keep browser speech; never remove it. Judges run `docker compose up` without keys and must be able to talk to the app.
+- The screen says which engine is live: "Listening with Wispr Flow", or without a key a calm note: "Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
+- The README section right after "Run it" is "Speech recognition": browser speech by default, and how to switch on Wispr Flow.
+- In the deck and pitch, describe what the demo actually runs on. Don't claim the demo uses Wispr Flow until it does.
+- The whisper voice is the browser's `speechSynthesis` in every case; Wispr Flow is speech-to-text only.
 
 ### Why not a single ReAct loop for everything
 
 A ReAct loop needs an LLM call per reasoning step. That breaks three things: the 2-second target, the no-keys rule, and the "maths is fixed code" rule. The product is *reactive* (it responds to speech events), which suits an event-driven graph, not a reason-act loop. So:
 
 - **Live path:** a LangGraph `StateGraph` of plain Python nodes. LangGraph itself needs no key.
-- **Ask path:** a LangGraph ReAct agent (`create_react_agent`) whose tools wrap the calculator and the deal store. Used for open questions like "agar chhe mahine mein lautaun?" and for Tier 2 and 3 languages. Built only if `GROQ_API_KEY` or `OPENROUTER_API_KEY` is set. Without a key, common questions go through rule-based intent matching.
+- **Ask path (`backend/agent.py`):** a LangGraph ReAct agent (`create_react_agent`) whose tools wrap the calculator and the deal store: `record_terms`, `loan_cost`, `repayment_plan`, `my_balance`. It is the fallback whenever the rules don't understand: a language without offline rules (Tier 2 and 3), a Tier 1 phrase in which the rules found no terms but which is a question or carries a number (`needs_ask`), or a what-if phrase ("agar ...", `is_hypothetical`), which must not change the agreed deal. Built only if a Groq or OpenRouter key *and* model name are set. Without one, the rules path is all there is.
+- **Streaming:** the answer streams token by token over `/ws` (`ask_start`, `ask_delta`, `ask_sentence`, `ask_end`). The browser shows tokens as they arrive and speaks each sentence as soon as it is complete. Groq is tried first; if it fails before any output (no first token within `LLM_TIMEOUT_SECONDS`, rate limit, server error), the same question goes to OpenRouter.
+- **Numbers in AI answers:** the model refers to tool results only through placeholders (`{interest}`, `{annual_rate}`); the server fills them in as the text streams, in display and spoken forms, and strips any digit the model writes itself. When the model records terms, the normal rules-based whisper card follows.
 
 ### Live graph
 
@@ -184,7 +186,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 ├── backend/
 │   ├── main.py              # FastAPI app, static files, /ws, /api/health, /api/config
 │   ├── graph.py             # LangGraph live graph
-│   ├── agent.py             # ReAct agent + tools (only built if a key is set)
+│   ├── agent.py             # ask path: ReAct agent + tools, streamed with fallback
 │   ├── parser/
 │   │   ├── numbers.py       # number words to values, per language
 │   │   ├── terms.py         # money phrase patterns, returns Terms
@@ -308,7 +310,8 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
 - **Receipt:** styled like a stamped passbook entry: terms in large type, two confirmation marks ("Lender: haan", "Aap: haan") that stamp in as each confirmation arrives, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
-- **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow".
+- **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI fallback: Groq (backup OpenRouter)" or "AI key not set: rules only".
+- **AI answer:** a quiet card labelled "AI se jawab (Groq)" whose text fills in as it streams, with a cursor until it ends.
 - **No mic or mic blocked:** explain how to allow the mic, and point to "Try a demo".
 - **Language without offline support:** "Is bhasha ke liye AI key chahiye" (this language needs an AI key), plus a switch-language button.
 

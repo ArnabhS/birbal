@@ -6,6 +6,7 @@ app starts and the main screen works with no keys and no .env file.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -19,9 +20,10 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import memory, whispers
+from . import agent, memory, whispers
+from .adapters import llm
 from .adapters import stt_wispr
-from .graph import interim_highlights, public_deal, run_live
+from .graph import interim_highlights, public_deal, run_live, whisper_for_deal
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
 
@@ -52,25 +54,15 @@ def has_key(name: str) -> bool:
     return bool(os.environ.get(name, "").strip())
 
 
-def llm_provider() -> str | None:
-    groq, openrouter = has_key("GROQ_API_KEY"), has_key("OPENROUTER_API_KEY")
-    if groq and openrouter:
-        return "groq+openrouter"
-    if groq:
-        return "groq"
-    if openrouter:
-        return "openrouter"
-    return None
-
-
 def feature_config() -> dict:
     wispr = has_key("WISPR_API_KEY")
     return {
         "speech": {"engine": "wispr" if wispr else "browser", "wispr": wispr},
+        # A provider counts only when both its key and its model name are set.
         "llm": {
-            "provider": llm_provider(),
-            "groq": has_key("GROQ_API_KEY"),
-            "openrouter": has_key("OPENROUTER_API_KEY"),
+            "provider": llm.provider_name(),
+            "groq": llm.groq_configured(),
+            "openrouter": llm.openrouter_configured(),
         },
     }
 
@@ -213,6 +205,20 @@ def handle_message(session: dict, msg: dict) -> dict | None:
     return None
 
 
+async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> None:
+    """Stream the AI's answer token by token, then the whisper if it recorded terms."""
+    async for event in agent.stream_answer(session, text, get_store()):
+        await websocket.send_json({**event, "id": msg_id})
+        if event["type"] == "ask_end" and event.get("recorded"):
+            card = whisper_for_deal(session["deal"], session["lang"])
+            if card:
+                await websocket.send_json({
+                    "type": "result", "id": msg_id, "transcript": "", "highlights": [],
+                    "deal": public_deal(session["deal"]), "confidence": "sure", "whisper": card,
+                    "timings": {}, "server_ms": event.get("ms", 0),
+                })
+
+
 @app.websocket("/ws")
 async def live_socket(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
@@ -234,9 +240,12 @@ async def live_socket(websocket: WebSocket) -> None:
             except ValueError:
                 await websocket.send_json({"type": "error", "error": "bad message"})
                 continue
-            reply = handle_message(session, msg)
+            # The live path is fast, plain Python; run it off the event loop anyway.
+            reply = await asyncio.to_thread(handle_message, session, msg)
             if reply is not None:
                 await websocket.send_json(reply)
+            if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":
+                await stream_ask(websocket, session, reply["transcript"], reply.get("id"))
     except WebSocketDisconnect:
         pass
 

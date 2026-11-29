@@ -12,21 +12,30 @@ docker compose up
 
 Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are needed; the first build takes a minute or two.
 
-## Use Wispr Flow
+## Speech recognition
 
-Birbal's speech engine is **Wispr Flow**: it handles Hindi, Hinglish and Bengali far better than the browser, and Hinglish has to be selected explicitly, which Birbal does from the language picker.
+Out of the box Birbal listens with **Chrome's built-in speech recognition** (use Chrome or Edge). The language picker sets it to Hindi, Hinglish, English or Bengali, and the whisper is spoken by the browser's own voice.
 
-1. Copy the example settings and add your key:
-   ```sh
-   cp .env.example .env
-   # then set WISPR_API_KEY=... in .env
-   ```
-2. Restart: `docker compose up --build`
-3. The status line now says **Listening with Wispr Flow**.
+**Wispr Flow** is supported as an upgrade for better Hindi, Hinglish and Bengali accuracy. Its API needs an approved account; with a key:
 
-The key stays on the server. The browser gets a short-lived Wispr Flow token (10 minutes) from `/api/wispr-token` and streams speech to Wispr Flow with it.
+1. `cp .env.example .env` and set `WISPR_API_KEY=...`
+2. `docker compose up --build`
+3. The status line says **Listening with Wispr Flow**.
 
-Without a key, Birbal falls back to the browser's own speech recognition, so the app never stops working. The status line then says: *Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy.*
+The key stays on the server: the browser gets a 10-minute Wispr Flow token from `/api/wispr-token`. Without a key the status line says *Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy.*
+
+## AI fallback (optional)
+
+Birbal understands deals with fast offline rules. When the rules can't follow a phrase, it can hand it to an AI model, if you set one up in `.env`:
+
+```sh
+GROQ_API_KEY=...        GROQ_MODEL=...         # a Groq model that supports tool calling
+OPENROUTER_API_KEY=...  OPENROUTER_MODEL=...   # backup if Groq fails or is slow
+```
+
+The AI is used for what-if questions (*"Agar chhe mahine mein lautaun to?"*), phrasing the rules don't catch, and languages without offline rules (Tamil, Telugu, Marathi and others). Its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same question goes to OpenRouter.
+
+The AI never produces a number. It calls our calculator through tools and writes placeholders such as `{interest}`, which the server fills in as the answer streams.
 
 ## Try it (about two minutes)
 
@@ -49,6 +58,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 ## Privacy
 
 - **Birbal never saves audio.** Speech is sent to the speech service (Wispr Flow, or without a key the browser's own recognition service) only to be turned into text.
+- **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
 - Logs never contain keys, audio or what was said.
 
@@ -57,12 +67,13 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket API.
 
 ```
-Browser: Wispr Flow (or browser speech) -> transcript -> WebSocket /ws
+Browser: browser speech (or Wispr Flow) -> transcript -> WebSocket /ws
 FastAPI: LangGraph graph of plain Python nodes (no AI call, no network on the live path)
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory
                              --(live)--> extract_terms -> merge -> confidence_gate
                                            -> compute -> whisper   (sure)
                                            -> question             (unsure)
+                                           -> AI ask path, streamed (rules didn't understand)
 SQLite: deals, versioned receipts, payments
 ```
 
@@ -79,7 +90,7 @@ SQLite: deals, versioned receipts, payments
 
 ## Languages
 
-Hinglish, Hindi, English and Bengali work fully offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu can be picked for speech, and the app says they need an AI key for understanding deal terms.
+Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI fallback; without an AI key the app says so.
 
 ## Tests
 

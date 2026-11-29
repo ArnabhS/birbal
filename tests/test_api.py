@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from backend.main import app
 
-KEY_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"]
+KEY_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_MODEL"]
 
 
 def client_without_keys(monkeypatch) -> TestClient:
@@ -33,7 +33,9 @@ def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):
     client = client_without_keys(monkeypatch)
     monkeypatch.setenv("WISPR_API_KEY", "secret-wispr")
     monkeypatch.setenv("GROQ_API_KEY", "secret-groq")
+    monkeypatch.setenv("GROQ_MODEL", "groq-model")
     monkeypatch.setenv("OPENROUTER_API_KEY", "secret-or")
+    monkeypatch.setenv("OPENROUTER_MODEL", "or-model")
     res = client.get("/api/config")
     cfg = res.json()
     assert cfg["speech"] == {"engine": "wispr", "wispr": True}
@@ -44,6 +46,7 @@ def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):
 def test_config_single_llm_provider(monkeypatch):
     client = client_without_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+    monkeypatch.setenv("OPENROUTER_MODEL", "m")
     assert client.get("/api/config").json()["llm"]["provider"] == "openrouter"
 
 

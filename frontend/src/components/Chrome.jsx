@@ -55,7 +55,11 @@ export function StatusBar({ config, wisprFailed, latency }) {
   if (config && config.speech.wispr && wisprFailed) speech = t("en", "wisprFailed");
   else if (config && config.speech.wispr) { speech = t("en", "speechWispr"); live = true; }
   else if (config) speech = t("en", "wisprNotSet");
-  const ai = config?.llm.provider ? t("en", "aiOn") : t("en", "aiNotSet");
+  const names = { groq: "Groq", openrouter: "OpenRouter" };
+  const provider = config?.llm.provider;
+  let ai = t("en", "aiNotSet");
+  if (provider === "groq+openrouter") ai = `${t("en", "aiFallback")}: Groq (${t("en", "aiBackup")} OpenRouter)`;
+  else if (provider) ai = `${t("en", "aiFallback")}: ${names[provider]}`;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-rule px-4 py-2">
       <span className={cx(chip, live && "border-bank text-bank")}>{speech}</span>

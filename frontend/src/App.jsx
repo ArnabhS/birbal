@@ -76,13 +76,21 @@ export default function App() {
 
   const onResult = async (msg) => {
     const pending = io.current.pending.get(msg.id) || {};
-    io.current.pending.delete(msg.id);
+    // The AI will answer this phrase: keep it pending until the answer ends.
+    const asking = msg.confidence === "ask";
+    if (!asking) io.current.pending.delete(msg.id);
     const { endedAt, speaker, done = () => {} } = pending;
     if (msg.transcript) {
       const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";
       setLines((ls) => [...ls, {
         id: io.current.lineId++, text: msg.transcript, highlights: msg.highlights, speakerLabel,
       }]);
+    }
+    if (asking) {
+      setReply({ whisper: { type: "ask", id: msg.id, text: "", provider: null, done: false },
+        screen: now.current.screen });
+      setReceiptButton(false);
+      return;
     }
     const w = msg.whisper;
     if (!w) {
@@ -111,6 +119,45 @@ export default function App() {
     done();
   };
 
+  // --- the AI's streamed answer --------------------------------------------------------
+
+  const updateAsk = (id, change) => setReply((r) => (
+    r?.whisper.type === "ask" && r.whisper.id === id ? { ...r, whisper: { ...r.whisper, ...change(r.whisper) } } : r
+  ));
+
+  const firstOutput = (id, at) => {
+    const pending = io.current.pending.get(id);
+    if (pending && pending.endedAt !== undefined && !pending.measured) {
+      pending.measured = true;
+      setLatency(at - pending.endedAt);
+    }
+  };
+
+  const onAsk = (msg) => {
+    if (msg.type === "ask_delta") {
+      if (now.current.muted || !canSpeak()) firstOutput(msg.id, performance.now());
+      updateAsk(msg.id, (a) => ({ text: a.text + msg.text }));
+    } else if (msg.type === "ask_sentence") {
+      // Speak each sentence as soon as it is complete, in order.
+      if (now.current.muted || !canSpeak()) return;
+      io.current.speech = (io.current.speech || Promise.resolve()).then(async () => {
+        if (io.current.stt) io.current.stt.paused = true;
+        const lang = languageInfo(now.current.lang);
+        const spoken = speakAndWait(msg.speak, lang.locale, { voice: io.current.demoVoices?.whisper });
+        spoken.then((s) => firstOutput(msg.id, s.startedAt ?? performance.now()));
+        await spoken;
+        if (io.current.stt) io.current.stt.paused = false;
+      });
+    } else if (msg.type === "ask_end") {
+      const empty = !msg.text;
+      if (empty) setReply((r) => (r?.whisper.type === "ask" && r.whisper.id === msg.id ? null : r));
+      else updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
+      const pending = io.current.pending.get(msg.id);
+      io.current.pending.delete(msg.id);
+      (io.current.speech || Promise.resolve()).then(() => pending?.done?.());
+    }
+  };
+
   const onMessage = useRef(null);
   onMessage.current = (msg) => {
     if (msg.type === "ready") {
@@ -121,6 +168,8 @@ export default function App() {
       setInterim((i) => (i ? { ...i, highlights: msg.highlights } : i));
     } else if (msg.type === "result") {
       onResult(msg);
+    } else if (msg.type?.startsWith("ask_")) {
+      onAsk(msg);
     }
   };
 

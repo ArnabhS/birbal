@@ -15,7 +15,8 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import calculator, memory, whispers
+from . import agent, calculator, memory, whispers
+from .adapters import llm
 from .parser.text import normalize
 from .parser.terms import parse_terms
 
@@ -37,8 +38,9 @@ class LiveState(TypedDict, total=False):
     deal: dict                 # running terms for this session
     new_keys: list[str]
     newly_confirmed: list[str] # implausible values the lender has now restated
+    hypothetical: bool         # "agar ..." with an AI key: answer it, don't change the deal
     missing: list[str]
-    confidence: str            # "sure" | "unsure" | "nothing" | "unsupported"
+    confidence: str            # "sure" | "unsure" | "nothing" | "unsupported" | "ask"
     result: dict | None
     whisper: dict | None
     timings: dict[str, float]  # ms per node
@@ -113,6 +115,15 @@ def missing_terms(deal: dict) -> list[str]:
     return missing
 
 
+def whisper_for_deal(deal: dict, lang: str) -> dict | None:
+    """The whisper or question for the deal as it stands (after the AI recorded terms)."""
+    missing = missing_terms(deal)
+    if missing:
+        return whispers.compose_question(missing[0], deal, lang)
+    result = compute_result(deal)
+    return whispers.compose_whisper(result, deal, lang) if result else None
+
+
 def compute_result(deal: dict) -> dict | None:
     result = calculator.deal_cost(deal)
     if result is None and deal.get("rate_period") in calculator.PERIODS_PER_YEAR \
@@ -169,6 +180,9 @@ def _extract_terms(state: LiveState) -> dict:
 
 def _merge(state: LiveState) -> dict:
     old = state.get("deal") or {}
+    if llm.llm_available() and agent.is_hypothetical(state["transcript"]):
+        # A what-if question: the AI answers it with loan_cost; the deal stays as agreed.
+        return {"deal": old, "new_keys": [], "newly_confirmed": [], "hypothetical": True}
     deal, changed = merge_terms(old, state.get("terms", {}))
     flagged = {_FLAG_KEYS[f] for f in calculator.implausible(old)}
     newly = [k for k in deal["confirmed"] if k not in old.get("confirmed", []) and k in flagged]
@@ -176,9 +190,19 @@ def _merge(state: LiveState) -> dict:
 
 
 def _gate(state: LiveState) -> dict:
+    # When the rules can't understand, the AI ask path takes over (if a key is set);
+    # main.py streams its answer. The rules stay first: they are instant and offline.
     if state.get("confidence") == "unsupported":
+        if llm.llm_available():
+            return {"confidence": "ask", "missing": []}
         return {"confidence": "unsupported", "missing": ["language"]}
+    if state.get("hypothetical"):
+        return {"confidence": "ask", "missing": []}
     if not state.get("new_keys") and not state.get("newly_confirmed"):
+        if llm.llm_available() and agent.needs_ask(
+            state["transcript"], state["lang"], state.get("terms", {})
+        ):
+            return {"confidence": "ask", "missing": []}
         return {"confidence": "nothing", "missing": []}
     deal = state["deal"]
     missing = missing_terms(deal)
@@ -230,7 +254,7 @@ def build_live_graph():
         "confidence_gate",
         _route,
         {"sure": "compute", "unsure": "compose_question",
-         "unsupported": "compose_question", "nothing": END},
+         "unsupported": "compose_question", "nothing": END, "ask": END},
     )
     g.add_edge("compute", "compose_whisper")
     g.add_edge("compose_whisper", END)
