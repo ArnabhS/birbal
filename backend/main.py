@@ -523,6 +523,7 @@ def phrase_key(text: str) -> str:
 MAX_MERGED_PHRASES = 3   # distinct phrases sent to the AI together
 MAX_GROUP = 10           # utterances taken from the queue at once; the rest wait
 MAX_INBOX = 64           # messages queued while an answer streams; the reader waits beyond
+MAX_MESSAGE_CHARS = 8192  # one client message; a real phrase is well under 2,000
 
 
 def take_waiting_utterances(first: dict, backlog: "collections.deque") -> list[dict]:
@@ -594,14 +595,26 @@ async def live_socket(websocket: WebSocket) -> None:
             closed.set()
 
     def parsed(raw: str) -> dict | None:
+        """A client message cut down to the fields we use, each bounded, so what waits
+        in the queue stays small whatever a client sends."""
+        if len(raw) > MAX_MESSAGE_CHARS:  # far beyond any real phrase: a bad message
+            return None
         try:
-            msg = json.loads(raw)
+            raw_msg = json.loads(raw)
         except ValueError:
             return None
-        if not isinstance(msg, dict):
+        if not isinstance(raw_msg, dict):
             return None
-        if "text" in msg:  # bounded once, before anything compares or merges it
-            msg["text"] = str(msg["text"])[:MAX_UTTERANCE_CHARS]
+        msg = {}
+        for field in ("type", "lang", "intent", "who"):
+            if isinstance(raw_msg.get(field), str):
+                msg[field] = raw_msg[field][:32]
+        for field in ("id", "deal_id"):
+            value = raw_msg.get(field)
+            if isinstance(value, (int, str)) and not isinstance(value, bool):
+                msg[field] = value if isinstance(value, int) else value[:32]
+        if "text" in raw_msg:  # bounded once, before anything compares or merges it
+            msg["text"] = str(raw_msg["text"])[:MAX_UTTERANCE_CHARS]
             msg["_key"] = phrase_key(msg["text"])
         return msg
 
@@ -634,7 +647,9 @@ async def live_socket(websocket: WebSocket) -> None:
             kind = msg.get("type")
             ai_text = None
             if kind == "utterance" and agent.available():
-                while not inbox.empty():  # everything that arrived while we were busy
+                # What arrived while we were busy, up to MAX_INBOX in all: the queue and
+                # this backlog together stay bounded (the reader waits when the queue fills).
+                while not inbox.empty() and len(backlog) < MAX_INBOX:
                     item = parsed(inbox.get_nowait())
                     backlog.append(item if item is not None else {"type": "_bad"})
                 group = take_waiting_utterances(msg, backlog)

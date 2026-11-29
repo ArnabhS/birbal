@@ -828,3 +828,15 @@ def test_binary_frames_and_bad_json_dont_hang_the_socket():
         assert ws.receive_json() == {"type": "error", "error": "bad message"}
         ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, teen rupaye sainkda mahina"})
         assert ws.receive_json()["type"] == "result"  # still working
+
+
+def test_queued_messages_keep_only_known_bounded_fields():
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn", "junk": "x" * 10000})
+        assert ws.receive_json() == {"type": "error", "error": "bad message"}  # oversized
+        ws.send_json({"type": "hello", "lang": "hi-Latn", "junk": "x" * 1000})
+        assert ws.receive_json()["type"] == "ready"  # extra fields are dropped, not echoed
+        ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, teen rupaye sainkda mahina",
+                      "extra": ["y"] * 1000})
+        reply = ws.receive_json()
+        assert reply["type"] == "result" and reply["id"] == 1
