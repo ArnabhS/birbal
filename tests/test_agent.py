@@ -150,8 +150,8 @@ def test_without_a_key_the_rules_answer(no_llm):
 
 def test_with_a_key_every_phrase_goes_to_the_ai(with_llm, monkeypatch):
     model = ScriptedModel(script=[
-        tool_call("record_terms", {"principal": 20000, "rate_value": 3,
-                                   "rate_basis": "per_hundred", "rate_period": "month"}),
+        tool_call("record_terms", {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred",
+                                   "rate_period": "month", "period_said": "mahina"}),
         AIMessage(content=""),
     ])
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
@@ -301,8 +301,8 @@ def test_falls_back_on_first_token_timeout(monkeypatch, fresh_store):
 
 def test_record_terms_then_the_rules_whisper(monkeypatch, fresh_store):
     model = ScriptedModel(script=[
-        tool_call("record_terms", {"principal": 20000, "rate_value": 3,
-                                   "rate_basis": "per_hundred", "rate_period": "month"}),
+        tool_call("record_terms", {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred",
+                                   "rate_period": "month", "period_said": "மாதம்"}),
         AIMessage(content=""),
     ])
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
@@ -386,7 +386,7 @@ def run_turns(session, store, monkeypatch, turns):
 def test_repeating_known_terms_shows_no_card_again(fresh_store, monkeypatch):
     session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
     terms = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month",
-             "duration_months": 12}
+             "duration_months": 12, "period_said": "mahina"}
     first, again = run_turns(session, fresh_store, monkeypatch, [
         ("bees hazaar teen sainkda mahina ek saal", [tool_call("record_terms", terms), AIMessage(content="")]),
         ("bola tha na, ek saal", [tool_call("record_terms", {"duration_months": 12}), AIMessage(content="")]),
@@ -627,7 +627,8 @@ def test_closing_words_wait_for_complete_terms(fresh_store, monkeypatch):
 
 
 def test_yes_to_the_read_back_is_answered_without_the_ai(with_llm, monkeypatch):
-    terms = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month"}
+    terms = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month",
+             "period_said": "mahina"}
     # Were the AI asked, it would request the receipt again (what the trace showed).
     model = ScriptedModel(script=[tool_call("record_terms", terms),
                                   tool_call("deal_book", {"action": "make_receipt"}, "c2"),
@@ -661,3 +662,77 @@ def test_quarter_is_a_period_the_ai_can_save():
     kept, notes_ = agent.check_terms({"rate_period": "quarter"}, "Quarterly বলছে।", "bn",
                                      {"rate_value": 3.0, "rate_period": "unknown"})
     assert kept == {"rate_period": "quarter"} and not notes_
+
+
+
+# --- 29 Nov 12:44: Gemini saved "per month" for "3% interest"; its follow-ups failed (400) ---
+
+
+def test_a_period_nobody_said_is_not_saved(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[
+        tool_call("record_terms", {"principal": 20000, "rate_value": 3, "rate_basis": "percent",
+                                   "rate_period": "month"}),
+        AIMessage(content=""),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    session = {"id": "s", "owner": "o", "lang": "hi", "deal": {}, "memory": {}}
+    end = collect(session, "20,000 रुपया loan ले रहा हूँ, 3% interest rate में।", fresh_store)[-1]
+    assert session["deal"]["rate_period"] == "unknown"
+    assert end["cards"][0]["missing"] == "period"
+
+
+def test_a_quoted_period_in_any_language_is_saved():
+    deal, heard = {"rate_value": 3, "rate_period": "unknown"}, "ও বলছে মাসে।"
+    terms = {"rate_period": "month"}
+    assert agent.check_period(terms, "মাসে", heard, deal) == [] and terms["rate_period"] == "month"
+    terms = {"rate_period": "month"}
+    agent.check_period(terms, "mahine ka", heard, deal)  # quoted words nobody said
+    assert terms["rate_period"] == "unknown"
+
+
+def test_amount_alone_ends_on_the_rate_question(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[tool_call("record_terms", {"principal": 20000}),
+                                  AIMessage(content="never asked for")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    end = collect(session, "20,000 rupaye loan le raha hoon", fresh_store)[-1]
+    assert end["cards"][0]["missing"] == "rate" and model.calls == 1
+
+
+def test_gemini_thought_signatures_go_back_on_the_follow_up():
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    chat = llm.gemini_chat_class()(model="gemini-3.5-flash-lite", api_key="fake",
+                                   base_url=llm.GEMINI_BASE_URL)
+    raw = {"id": "c1", "type": "function", "index": 0,
+           "function": {"name": "record_terms", "arguments": "{}"},
+           "extra_content": {"google": {"thought_signature": "SIG"}}}
+    messages = [HumanMessage("20,000"),
+                AIMessage(content="", tool_calls=[{"name": "record_terms", "args": {}, "id": "c1"}],
+                          additional_kwargs={"tool_calls": [raw]}),
+                ToolMessage("ok", tool_call_id="c1")]
+    payload = chat._get_request_payload(messages)
+    call = payload["messages"][1]["tool_calls"][0]
+    assert call["extra_content"] == {"google": {"thought_signature": "SIG"}}
+
+
+
+class FailsOnFollowUp(ScriptedModel):
+    """Answers the first call (a tool call), then errors, as Gemini did without signatures."""
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        if self.calls >= 1:
+            raise RuntimeError("400 Bad Request")
+        async for chunk in super()._astream(messages, stop, run_manager, **kwargs):
+            yield chunk
+
+
+def test_a_broken_follow_up_still_shows_the_deal(fresh_store, monkeypatch):
+    model = FailsOnFollowUp(script=[tool_call("remember", {"note": "needs 20,000"}),
+                                    tool_call("record_terms", {"principal": 20000})])
+    # remember first (no card), then the follow-up fails: nothing would be shown
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    session = {"id": "s", "owner": "o-stall", "lang": "hi-Latn", "memory": {},
+               "deal": {"principal": 20000.0}}
+    end = collect(session, "aur haan, 3% saal ka", fresh_store)[-1]
+    assert end["cards"] == []  # the deal didn't change: nothing new to show

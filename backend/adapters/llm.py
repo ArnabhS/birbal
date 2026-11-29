@@ -70,12 +70,42 @@ def _groq():
                     max_retries=0, timeout=timeout_seconds(), streaming=True, model_kwargs=extra)
 
 
-def _gemini():
-    from langchain_openai import ChatOpenAI
+_gemini_class = None
 
-    return ChatOpenAI(model=_env("GEMINI_MODEL"), api_key=_env("GEMINI_API_KEY"),
-                      base_url=GEMINI_BASE_URL, temperature=0, max_retries=0,
-                      timeout=timeout_seconds(), streaming=True)
+
+def gemini_chat_class():
+    """ChatOpenAI that keeps Gemini's thought signatures. Gemini 3 models attach one to
+    each tool call (`extra_content.google.thought_signature`) and reject the follow-up
+    request (400) if it isn't sent back; langchain-openai 0.3 keeps it on the message
+    it received but drops it when building the next request. This puts it back."""
+    global _gemini_class
+    if _gemini_class is None:
+        from langchain_core.messages import AIMessage
+        from langchain_openai import ChatOpenAI
+
+        class GeminiChat(ChatOpenAI):
+            def _get_request_payload(self, input_, *, stop=None, **kwargs):
+                payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+                extras = {}
+                for message in self._convert_input(input_).to_messages():
+                    if isinstance(message, AIMessage):
+                        for raw in message.additional_kwargs.get("tool_calls") or []:
+                            if raw.get("id") and raw.get("extra_content"):
+                                extras[raw["id"]] = raw["extra_content"]
+                for message in payload.get("messages", []):
+                    for call in message.get("tool_calls") or []:
+                        if call.get("id") in extras:
+                            call["extra_content"] = extras[call["id"]]
+                return payload
+
+        _gemini_class = GeminiChat
+    return _gemini_class
+
+
+def _gemini():
+    return gemini_chat_class()(model=_env("GEMINI_MODEL"), api_key=_env("GEMINI_API_KEY"),
+                               base_url=GEMINI_BASE_URL, temperature=0, max_retries=0,
+                               timeout=timeout_seconds(), streaming=True)
 
 
 def _openrouter():
