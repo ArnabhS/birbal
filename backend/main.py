@@ -131,13 +131,31 @@ def samples() -> list[dict]:
 _token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
 # Groq's free plan allows 20 speech requests a minute for the whole account; stay
 # under it so the browser falls back to its own speech instead of erroring.
-_stt_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=18)
-# ElevenLabs free credits are small: cap whispers per address and in total.
+_stt_limiter = stt_wispr.RateLimiter(limit=12, window=60, global_limit=18)
+# ElevenLabs free credits are small: cap whispers per address, in total, and per day.
 _tts_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=90)
+_tts_budget = tts_elevenlabs.DailyBudget()
+# /api/tts only speaks whispers the server wrote: each gets a single-use ticket.
+_speech_tickets = tts_elevenlabs.SpeechTickets()
 
 
 def _client_key(request: Request) -> str:
     return stt_wispr.client_key(request.client.host if request.client else "unknown")
+
+
+def _same_origin(request: Request) -> bool:
+    """Refuse calls made from another website's page (paid services behind these)."""
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        return False
+    origin = request.headers.get("origin")
+    return not origin or urlparse(origin).netloc == request.headers.get("host")
+
+
+def with_speech_ticket(payload: dict | None) -> dict | None:
+    """Give a whisper (or AI sentence) a ticket for the ElevenLabs voice, if set up."""
+    if payload and payload.get("speak") and tts_elevenlabs.configured():
+        payload["speak_id"] = _speech_tickets.issue(payload["speak"], payload.get("lang") or "")
+    return payload
 
 
 @app.post("/api/transcribe")
@@ -146,13 +164,27 @@ async def transcribe(request: Request) -> JSONResponse:
     memory for this request only; it is never saved or logged."""
     if not stt_groq.configured():
         return JSONResponse({"error": "key not set"}, status_code=503)
-    audio = await request.body()
-    if len(audio) > stt_groq.MAX_AUDIO_BYTES:
+    if not _same_origin(request):
+        return JSONResponse({"error": "cross-site request"}, status_code=403)
+    # audio/wav is not a "simple" type: another site's page can't send it without CORS.
+    if request.headers.get("content-type", "").split(";")[0].strip() != "audio/wav":
+        return JSONResponse({"error": "expected audio/wav"}, status_code=415)
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > stt_groq.MAX_AUDIO_BYTES:
         return JSONResponse({"error": "too long"}, status_code=413)
+    if not _stt_limiter.allow(_client_key(request)):  # before reading the body
+        return JSONResponse({"error": "rate limited"}, status_code=429)
+    audio = bytearray()
+    async for piece in request.stream():
+        audio += piece
+        if len(audio) > stt_groq.MAX_AUDIO_BYTES:
+            return JSONResponse({"error": "too long"}, status_code=413)
+    audio = bytes(audio)
     if len(audio) < stt_groq.MIN_AUDIO_BYTES or not audio.startswith(b"RIFF"):
         return JSONResponse({"error": "expected a WAV phrase"}, status_code=400)
-    if not _stt_limiter.allow(_client_key(request)):
-        return JSONResponse({"error": "rate limited"}, status_code=429)
     try:
         result = await asyncio.to_thread(stt_groq.transcribe, audio)
     except stt_groq.RateLimited:
@@ -163,16 +195,18 @@ async def transcribe(request: Request) -> JSONResponse:
 
 
 @app.get("/api/tts")
-async def tts(request: Request, text: str = "", lang: str = "hi-Latn"):
-    """The whisper spoken by ElevenLabs, streamed as MP3 while it is generated."""
+async def tts(request: Request, id: str = ""):
+    """A whisper spoken by ElevenLabs, streamed as MP3 while it is generated. Only
+    whispers the server wrote can be spoken: `id` is their single-use ticket."""
     if not tts_elevenlabs.configured():
         return JSONResponse({"error": "key not set"}, status_code=503)
-    text = text.strip()
-    if not text:
-        return JSONResponse({"error": "no text"}, status_code=400)
-    if len(text) > tts_elevenlabs.MAX_TEXT_CHARS:
-        return JSONResponse({"error": "too long"}, status_code=413)
-    if not _tts_limiter.allow(_client_key(request)):
+    if not _same_origin(request):
+        return JSONResponse({"error": "cross-site request"}, status_code=403)
+    found = _speech_tickets.redeem(id)
+    if found is None:
+        return JSONResponse({"error": "unknown or used whisper"}, status_code=404)
+    text, lang = found
+    if not _tts_limiter.allow(_client_key(request)) or not _tts_budget.spend(len(text)):
         return JSONResponse({"error": "rate limited"}, status_code=429)
     try:
         client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang)
@@ -282,13 +316,16 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
                                    "error": "rate limited", "recorded": []})
         return
     async for event in agent.stream_answer(session, text, get_store()):
+        if event["type"] == "ask_sentence":
+            event = with_speech_ticket({**event, "lang": session["lang"]})
         await websocket.send_json({**event, "id": msg_id})
         if event["type"] == "ask_end" and event.get("recorded"):
             card = whisper_for_deal(session["deal"], session["lang"])
             if card:
                 await websocket.send_json({
                     "type": "result", "id": msg_id, "transcript": "", "highlights": [],
-                    "deal": public_deal(session["deal"]), "confidence": "sure", "whisper": card,
+                    "deal": public_deal(session["deal"]), "confidence": "sure",
+                    "whisper": with_speech_ticket(card),
                     "heard": whisper_heard(session),
                     "timings": {}, "server_ms": event.get("ms", 0),
                 })
@@ -317,6 +354,8 @@ async def live_socket(websocket: WebSocket) -> None:
                 continue
             # The live path is fast, plain Python; run it off the event loop anyway.
             reply = await asyncio.to_thread(handle_message, session, msg)
+            if reply is not None and reply.get("whisper"):
+                with_speech_ticket(reply["whisper"])
             if reply is not None:
                 await websocket.send_json(reply)
             if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":

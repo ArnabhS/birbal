@@ -78,20 +78,26 @@ def test_transcribe_endpoint(groq_env, monkeypatch):
     client = TestClient(app)
     res = client.post("/api/transcribe", content=WAV, headers={"Content-Type": "audio/wav"})
     assert res.status_code == 200 and res.json()["text"] == "teen percent"
-    assert client.post("/api/transcribe", content=b"not audio" * 200).status_code == 400
-    assert client.post("/api/transcribe", content=b"RIFF" + b"0" * 2_000_000).status_code == 413
+    wav = {"Content-Type": "audio/wav"}
+    assert client.post("/api/transcribe", content=b"not audio" * 200, headers=wav).status_code == 400
+    assert client.post("/api/transcribe", content=b"RIFF" + b"0" * 2_000_000, headers=wav).status_code == 413
+    assert client.post("/api/transcribe", content=WAV, headers={"Content-Type": "text/plain"}).status_code == 415
+    assert client.post("/api/transcribe", content=WAV,
+                       headers={**wav, "Origin": "https://evil.example"}).status_code == 403
 
 
 def test_transcribe_endpoint_without_key():
-    assert TestClient(app).post("/api/transcribe", content=WAV).status_code == 503
+    assert TestClient(app).post("/api/transcribe", content=WAV,
+                                headers={"Content-Type": "audio/wav"}).status_code == 503
 
 
 def test_transcribe_endpoint_rate_limit_and_outage(groq_env, monkeypatch):
     monkeypatch.setattr(main, "_stt_limiter", stt_wispr.RateLimiter(limit=1, global_limit=10))
     monkeypatch.setattr(stt_groq, "transcribe", lambda audio: {"text": "x", "language": None})
     client = TestClient(app)
-    assert client.post("/api/transcribe", content=WAV).status_code == 200
-    assert client.post("/api/transcribe", content=WAV).status_code == 429
+    wav = {"Content-Type": "audio/wav"}
+    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 200
+    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 429
 
     monkeypatch.setattr(main, "_stt_limiter", stt_wispr.RateLimiter(limit=10, global_limit=10))
 
@@ -99,7 +105,7 @@ def test_transcribe_endpoint_rate_limit_and_outage(groq_env, monkeypatch):
         raise stt_groq.Unavailable("HTTP 500")
 
     monkeypatch.setattr(stt_groq, "transcribe", down)
-    assert client.post("/api/transcribe", content=WAV).status_code == 502
+    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 502
 
 
 # --- ElevenLabs voice ---------------------------------------------------------------------
@@ -157,22 +163,59 @@ def test_tts_failure_raises_before_any_audio(eleven_env, monkeypatch):
         tts_elevenlabs.open_stream("hi", "en")
 
 
-def test_tts_endpoint(eleven_env, monkeypatch):
+def test_tts_endpoint_speaks_only_server_whispers(eleven_env, monkeypatch):
     monkeypatch.setattr(main, "_tts_limiter", stt_wispr.RateLimiter(limit=100, global_limit=100))
     monkeypatch.setenv("ELEVENLABS_VOICE_ID", "v")
     monkeypatch.setattr(tts_elevenlabs, "_new_client",
                         lambda: fake_client(lambda r: httpx.Response(200, content=b"audio")))
     client = TestClient(app)
-    res = client.get("/api/tts", params={"text": "Bolo 2 rupaye sainkda.", "lang": "hi-Latn"})
+    ticket = main._speech_tickets.issue("Bolo 2 rupaye sainkda.", "hi-Latn")
+    res = client.get("/api/tts", params={"id": ticket})
     assert res.status_code == 200 and res.content == b"audio"
     assert res.headers["content-type"] == "audio/mpeg"
-    assert client.get("/api/tts", params={"text": "x" * 500}).status_code == 413
-    assert client.get("/api/tts", params={"text": " "}).status_code == 400
+    assert client.get("/api/tts", params={"id": ticket}).status_code == 404  # single use
+    assert client.get("/api/tts", params={"id": "made-up"}).status_code == 404
+    other = main._speech_tickets.issue("x", "en")
+    assert client.get("/api/tts", params={"id": other},
+                      headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_whispers_over_websocket_carry_a_ticket_only_with_a_key(eleven_env, monkeypatch):
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, teen rupaye sainkda mahina"})
+        whisper = ws.receive_json()["whisper"]
+        assert whisper["speak_id"] and main._speech_tickets.redeem(whisper["speak_id"])[0] == whisper["speak"]
+    monkeypatch.delenv("ELEVENLABS_" + "API_KEY")
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 2, "text": "Bees hazaar, teen rupaye sainkda mahina"})
+        assert "speak_id" not in ws.receive_json()["whisper"]
+
+
+def test_daily_character_budget(monkeypatch):
+    day = ["mon"]
+    budget = tts_elevenlabs.DailyBudget(clock=lambda: day[0])
+    monkeypatch.setenv("ELEVENLABS_DAILY_CHARS", "100")
+    assert budget.spend(60) and not budget.spend(60)
+    day[0] = "tue"
+    assert budget.spend(60)
+
+
+def test_tickets_expire():
+    now = [0.0]
+    tickets = tts_elevenlabs.SpeechTickets(ttl_seconds=10, clock=lambda: now[0])
+    t1 = tickets.issue("a", "en")
+    now[0] = 11
+    assert tickets.redeem(t1) is None
 
 
 def test_tts_endpoint_without_key_and_outage(monkeypatch):
     client = TestClient(app)
-    assert client.get("/api/tts", params={"text": "hi"}).status_code == 503
+    assert client.get("/api/tts", params={"id": "x"}).status_code == 503
 
 
 def test_config_reports_engines_and_voice(groq_env, eleven_env):

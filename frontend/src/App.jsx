@@ -80,10 +80,10 @@ export default function App() {
 
   /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
    *  browser's own voice. Resolves { startedAt } when done. */
-  const speakWhisper = async (text, langCode) => {
-    if (now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
+  const speakWhisper = async (text, langCode, speakId) => {
+    if (speakId && now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
       try {
-        const done = await speakCloud(text, langCode);
+        const done = await speakCloud(speakId);
         io.current.voiceErrors = 0;
         return done;
       } catch {
@@ -137,7 +137,7 @@ export default function App() {
     if (!now.current.muted && canSpeak() && w.speak) {
       const { stt } = io.current;
       if (stt) stt.paused = true; // don't transcribe our own whisper
-      const spoken = speakWhisper(w.speak, w.lang);
+      const spoken = speakWhisper(w.speak, w.lang, w.speak_id);
       spoken.then(() => { if (io.current.stt) io.current.stt.paused = false; });
       // Latency is measured to when the whisper starts, not ends.
       const startedAt = await Promise.race([spoken.then((s) => s.startedAt), sleep(3000).then(() => null)]);
@@ -172,7 +172,7 @@ export default function App() {
       if (now.current.muted || !canSpeak()) return;
       io.current.speech = (io.current.speech || Promise.resolve()).then(async () => {
         if (io.current.stt) io.current.stt.paused = true;
-        const spoken = speakWhisper(msg.speak, now.current.lang);
+        const spoken = speakWhisper(msg.speak, now.current.lang, msg.speak_id);
         spoken.then((s) => firstOutput(msg.id, s.startedAt ?? performance.now()));
         await spoken;
         if (io.current.stt) io.current.stt.paused = false;

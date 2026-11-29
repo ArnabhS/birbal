@@ -7,13 +7,15 @@ const START_TIMEOUT_MS = 4000;
 let current = null;
 
 /**
- * Speak with the ElevenLabs voice. Resolves { startedAt } when playback ends.
- * Rejects if playback never starts, so the caller can use the browser voice.
+ * Speak a whisper with the ElevenLabs voice. `speakId` is the single-use ticket the
+ * server sent with the whisper (it only speaks its own whispers). Resolves
+ * { startedAt } when playback ends; rejects if it never starts, so the caller can
+ * use the browser voice.
  */
-export function speakCloud(text, lang) {
+export function speakCloud(speakId) {
   stopCloud();
   return new Promise((resolve, reject) => {
-    const audio = new Audio(`/api/tts?lang=${encodeURIComponent(lang)}&text=${encodeURIComponent(text)}`);
+    const audio = new Audio(`/api/tts?id=${encodeURIComponent(speakId)}`);
     current = audio;
     let startedAt = null;
     const startGuard = setTimeout(() => {

@@ -126,3 +126,64 @@ def audio_chunks(client: httpx.Client, res: httpx.Response) -> Iterator[bytes]:
     finally:
         res.close()
         client.close()
+
+
+class SpeechTickets:
+    """Single-use, short-lived ids for whispers the server itself wrote, so /api/tts
+    only ever speaks Birbal's own whispers, never arbitrary text from a caller."""
+
+    def __init__(self, ttl_seconds: float = 120.0, max_tickets: int = 2000, clock=None):
+        import time
+
+        self.ttl, self.max = ttl_seconds, max_tickets
+        self.clock = clock or time.monotonic
+        self.tickets: dict[str, tuple[str, str, float]] = {}
+        self.lock = threading.Lock()
+
+    def issue(self, text: str, lang: str) -> str:
+        import secrets
+
+        ticket = secrets.token_urlsafe(16)
+        now = self.clock()
+        with self.lock:
+            if len(self.tickets) >= self.max:  # drop expired, then the oldest
+                self.tickets = {k: v for k, v in self.tickets.items() if v[2] > now}
+                while len(self.tickets) >= self.max:
+                    self.tickets.pop(next(iter(self.tickets)))
+            self.tickets[ticket] = (text[:MAX_TEXT_CHARS], lang, now + self.ttl)
+        return ticket
+
+    def redeem(self, ticket: str) -> tuple[str, str] | None:
+        with self.lock:
+            found = self.tickets.pop(ticket, None)
+        if not found or found[2] < self.clock():
+            return None
+        return found[0], found[1]
+
+
+class DailyBudget:
+    """Characters ElevenLabs may speak per day, so the free monthly credits last
+    (about 20,000 characters a month on Turbo models). Set ELEVENLABS_DAILY_CHARS."""
+
+    def __init__(self, clock=None):
+        import datetime
+
+        self.today = clock or (lambda: datetime.date.today())
+        self.day = None
+        self.used = 0
+        self.lock = threading.Lock()
+
+    def limit(self) -> int:
+        try:
+            return max(0, int(_env("ELEVENLABS_DAILY_CHARS") or 2000))
+        except ValueError:
+            return 2000
+
+    def spend(self, chars: int) -> bool:
+        with self.lock:
+            if self.day != self.today():
+                self.day, self.used = self.today(), 0
+            if self.used + chars > self.limit():
+                return False
+            self.used += chars
+            return True
