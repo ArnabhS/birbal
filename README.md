@@ -31,12 +31,13 @@ With an AI key in `.env`, an AI agent hears every phrase and decides what it nee
 
 ```sh
 GROQ_API_KEY=...         # free tier at console.groq.com
-OPENROUTER_API_KEY=...   # tried first; free models at openrouter.ai
+GEMINI_API_KEY=...       # tried first; free tier at aistudio.google.com
+OPENROUTER_API_KEY=...   # last backup; free models at openrouter.ai
 ```
 
-The models default to free-tier models that support tool calling: `google/gemma-4-31b-it:free` on OpenRouter (multilingual, free, supports tools) and `openai/gpt-oss-120b` on Groq. Avoid `openrouter/free`: it picks a different free model per request, and in testing some took 6–20 s per phrase. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits: OpenRouter's free models allow 20 requests a minute and 50 a day (1,000 a day after a one-time credit purchase of about $10); Groq's free plan about 30 requests and 8,000 tokens a minute. Each phrase is usually one model call. When OpenRouter fails or is slow, Groq answers instead, then the rules.
+The models default to free-tier models that support tool calling: `gemini-3.5-flash-lite` on Gemini, `openai/gpt-oss-120b` on Groq and `google/gemma-4-31b-it:free` on OpenRouter. Avoid `openrouter/free`: it picks a different free model per request, and in testing some took 6–20 s per phrase. Change them with `GEMINI_MODEL`, `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits: OpenRouter's free models allow 20 requests a minute and 50 a day (1,000 a day after a one-time credit purchase of about $10); Groq's free plan about 30 requests and 8,000 tokens a minute. Each phrase is usually one model call. When Gemini fails or is slow, Groq answers instead, then OpenRouter, then the rules.
 
-The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If OpenRouter doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq; if that fails too, the rules answer.
+The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Gemini doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq, then OpenRouter; if all fail, the rules answer.
 
 The AI never produces a number. It calls our calculator through tools and writes placeholders such as `{interest}`, which the server fills in as the answer streams.
 
@@ -62,7 +63,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 
 - **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
-- **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to OpenRouter (or Groq). Never audio. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after an hour without a change.
+- **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to Gemini (or Groq, then OpenRouter, as backups). Never audio. On Gemini's free tier, Google may use what is sent to improve its products. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after an hour without a change.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks. The deal you are in the middle of (its terms, not your words) is kept there for 6 hours, so reloading the page doesn't lose it; *New deal* clears it.
 - Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
@@ -73,7 +74,7 @@ One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket
 ```
 Browser: ElevenLabs Scribe (or browser speech) -> transcript -> WebSocket /ws
          whisper text -> ElevenLabs voice (or the browser voice)
-FastAPI, with an AI key: ReAct agent (OpenRouter, then Groq), streamed; tools do the maths
+FastAPI, with an AI key: ReAct agent (Gemini, then Groq, then OpenRouter), streamed; tools do the maths
          and show the cards: record_terms, loan_cost, repayment_plan, deal_book
 FastAPI, without one (or when the AI fails): LangGraph graph of plain Python nodes
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory

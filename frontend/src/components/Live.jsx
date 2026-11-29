@@ -258,9 +258,11 @@ export function engineSummary(config, failedEngines, voiceFailed) {
   if (s?.wispr && !failedEngines.includes("wispr")) speech = "speechWisprShort";
   else if (s?.elevenlabs && !failedEngines.includes("elevenlabs")) speech = "speechScribeShort";
   const voice = config?.voice?.elevenlabs && !voiceFailed ? "voiceElevenShort" : "voiceBrowserShort";
-  const providers = { "openrouter+groq": "OpenRouter (Groq backup)", groq: "Groq", openrouter: "OpenRouter" };
+  const NAMES = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" };
+  const chain = (config?.llm?.provider || "").split("+").filter(Boolean).map((n) => NAMES[n] || n);
+  const ai = chain.length ? chain[0] + (chain.length > 1 ? ` (backup: ${chain.slice(1).join(", ")})` : "") : null;
   const short = { speechScribeShort: "ElevenLabs Scribe", speechWisprShort: "Wispr Flow", speechBrowserShort: "browser" };
-  return { speech, speechShort: short[speech], voice, ai: providers[config?.llm?.provider] || null,
+  return { speech, speechShort: short[speech], voice, ai,
     keysMissing: !s?.wispr && !s?.elevenlabs };
 }
 

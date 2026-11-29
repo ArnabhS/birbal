@@ -195,7 +195,7 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
   );
 }
 
-const PROVIDERS = { groq: "Groq", openrouter: "OpenRouter" };
+const PROVIDERS = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" };
 
 /** The AI's answer, filling in token by token. Numbers in it come from our calculator. */
 export function AskCard({ ask, lang }) {

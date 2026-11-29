@@ -14,7 +14,8 @@ from backend import agent
 from backend.adapters import llm
 from backend.main import app
 
-LLM_VARS = ["GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_MODEL"]
+LLM_VARS = ["GEMINI_API_KEY", "GEMINI_MODEL", "GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY",
+            "OPENROUTER_MODEL"]
 
 
 @pytest.fixture
@@ -230,8 +231,14 @@ def test_provider_needs_key_and_model(no_llm, monkeypatch):
     monkeypatch.setenv("GROQ_MODEL", "m")
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("OPENROUTER_MODEL", "m")
-    assert llm.provider_name() == "openrouter+groq"
-    assert [name for name, _ in llm.chat_models()] == ["openrouter", "groq"]
+    assert llm.provider_name() == "groq+openrouter"
+    assert [name for name, _ in llm.chat_models()] == ["groq", "openrouter"]
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    assert llm.provider_name() == "gemini+groq+openrouter"
+    models = llm.chat_models()
+    assert [name for name, _ in models] == ["gemini", "groq", "openrouter"]
+    assert str(models[0][1].openai_api_base).startswith("https://generativelanguage.googleapis.com/")
 
 
 def test_config_never_returns_llm_keys(no_llm, monkeypatch):

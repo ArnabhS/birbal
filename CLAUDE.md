@@ -65,7 +65,7 @@ Dockerfile rules:
 - **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan". One exception, decided by the team on 29 Nov 2026: at 15% a month (180% a year) or more, when the lender won't come down ("kam nahi karega", "nahi maan raha"), Birbal says plainly to avoid the loan if possible and to ask a bank or a self-help group (`too_high`, `graph.caution_for`).
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
 - **Say plainly where speech goes.** Every speech engine we use (ElevenLabs Scribe, Wispr Flow, the browser's recognition) sends audio to a cloud service to turn it into text; with ElevenLabs, whisper text (not the user's speech) goes to ElevenLabs. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
-- **Say plainly what goes to the AI.** With an AI key set, the text of every phrase Birbal hears, the last few turns of the conversation and the deal terms heard so far are sent to OpenRouter (or Groq as backup). Never audio. The counterparty's name is never recorded through the AI.
+- **Say plainly what goes to the AI.** With an AI key set, the text of every phrase Birbal hears, the last few turns of the conversation and the deal terms heard so far are sent to Gemini (or Groq, then OpenRouter, as backups). Never audio. On Gemini's free tier Google may use what is sent to improve its products: say so in the README. The counterparty's name is never recorded through the AI.
 - **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device. The deal being heard right now (its terms, not the words) is also saved there for 6 hours (`live_sessions`), so a reload or reconnect keeps it. The AI sees the last 12 turns of the conversation, held in memory for that connection only, never saved. With an AI key, the AI's own short notes about the deal (its `remember` tool, `backend/notes.py`) are saved as one Markdown file per browser in `/data/notes/`: at most 20 lines, no names or personal details, deleted on New deal and after 1 hour without a change.
 - **Listening is user-started.** No listening until the user presses start.
 - **Latency target:** under 2 seconds from end of phrase to start of whisper. The rules path makes no network calls; the AI path streams so the first words arrive fast.
@@ -91,7 +91,7 @@ FastAPI backend
   - SQLite deal store
   - /api/wispr-token: issues a Wispr Flow client token when WISPR_API_KEY is set
     (the key never reaches the browser); returns "key not set" otherwise
-  - Optional LLM: OpenRouter primary, Groq fallback
+  - Optional LLM: Gemini first, then Groq, then OpenRouter
 ```
 
 ### Speech engines and the whisper voice (free options first)
@@ -115,7 +115,7 @@ Decided by the user on 29 Nov 2026: when an AI provider is set up, the agent hea
 - **Prompt:** minimal and generic (`system_prompt`, about 130 words): who Birbal is, use tools for the deal, answer when the borrower asks, otherwise speak only when the screen doesn't show it, never ask the borrower anything, never advise, numbers only as tools give them, otherwise reply with nothing. Specifics belong in tool descriptions, not the prompt. Staying silent on small talk saves tokens.
 - **Server-side checks (`check_terms`, `AnswerStream`):** the model understands, code verifies. Periods and durations (month, quarter, half-year, "chhe mahine ka", "do quarter") are the model's call, never checked against fixed words (decided 29 Nov 2026). A number is saved only if it was said in the phrase or the recent conversation (Tier 1 number words included), and the rules' reading wins where they differ; a what-if phrase saves nothing; a refused counter-offer ("2% pe nahi maan raha") never becomes the rate. In answers, a number the model writes is kept only if our code produced it. A repeated "deal pakki" doesn't restart an open receipt, and a receipt needs the amount. Closing words ("final", "pakki", "tay") with complete terms start the receipt even if the model didn't. A yes, a no or a changed number while Birbal waits for one (receipt read-back, "mila?") goes to the rules, not the AI (`memory.answers_waiting_question`).
 - **Rules path (`backend/graph.py`):** a LangGraph `StateGraph` of plain Python nodes, no network. Used when no AI key is set, and for a phrase whose AI call fails (rate limit, outage, every provider down), so Birbal never goes silent.
-- **Streaming:** the answer streams token by token over `/ws` (`ask_start`, `ask_delta`, `ask_sentence`, `ask_end`). The browser shows the AI card only once text arrives (an empty answer shows nothing) and speaks each sentence as soon as it is complete. Cards from tools go out as `result` messages just before `ask_end`. OpenRouter is tried first; if it fails before any output (no first token within `LLM_TIMEOUT_SECONDS`, rate limit, server error), the same phrase goes to Groq.
+- **Streaming:** the answer streams token by token over `/ws` (`ask_start`, `ask_delta`, `ask_sentence`, `ask_end`). The browser shows the AI card only once text arrives (an empty answer shows nothing) and speaks each sentence as soon as it is complete. Cards from tools go out as `result` messages just before `ask_end`. Gemini is tried first, then Groq, then OpenRouter; a provider that fails before any output (no first token within `LLM_TIMEOUT_SECONDS`, rate limit, server error) passes the phrase to the next.
 - **Numbers in AI answers:** the model refers to tool results only through placeholders (`{interest}`, `{annual_rate}`); the server fills them in as the text streams, in display and spoken forms, and strips any digit the model writes itself.
 - **Cost:** every phrase is one or two model calls. Groq's free plan (about 8K tokens a minute) covers a few phrases a minute; OpenRouter takes over on 429, then the rules.
 
@@ -205,7 +205,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   │   ├── stt_elevenlabs.py # ElevenLabs Scribe realtime: single-use token issuer
 │   │   ├── tts_elevenlabs.py # ElevenLabs whisper voice, streamed
 │   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (when its key is set)
-│   │   └── llm.py           # OpenRouter primary, Groq fallback, None if no keys
+│   │   └── llm.py           # Gemini, then Groq, then OpenRouter; None if no keys
 │   └── samples.py           # loads demo/scripts and demo/seed_deals.json
 ├── frontend/                # React 18 + Tailwind 3, built by Vite
 │   ├── package.json         # exact versions; package-lock.json pins the rest
@@ -242,8 +242,10 @@ All optional. The app runs fully without any of them. `.env.example` is the sour
 
 ### LLM providers (`adapters/llm.py`)
 
-- **Primary: OpenRouter** (switched 29 Nov 2026: Groq's answers were weaker in testing), through its OpenAI-compatible API: `langchain-openai` `ChatOpenAI` with `base_url="https://openrouter.ai/api/v1"`.
-- **Fallback: Groq Cloud**, fast. Use `langchain-groq` (`ChatGroq`).
+- **Order (29 Nov 2026): Gemini, then Groq, then OpenRouter.** Each is used only when its key and model name are set.
+- **Gemini** (free tier), through its OpenAI-compatible endpoint: `ChatOpenAI` with `base_url="https://generativelanguage.googleapis.com/v1beta/openai/"`, so no extra package. Default `gemini-3.5-flash-lite` (stable, function calling, free; third-party guides put its free limit far above the Flash models'; check the live numbers in AI Studio). Free-tier traffic may be used by Google to improve its products.
+- **Groq Cloud**, fast. Use `langchain-groq` (`ChatGroq`).
+- **OpenRouter**, through its OpenAI-compatible API: `ChatOpenAI` with `base_url="https://openrouter.ai/api/v1"`. Free models: 50 requests a day without credit.
 - `get_chat_model()` returns:
   - OpenRouter with `.with_fallbacks([groq])` when both keys are set,
   - whichever one is set when only one is,

@@ -1,4 +1,4 @@
-"""Optional LLM: OpenRouter primary, Groq fallback, None when neither is set.
+"""Optional LLM: Gemini first, then Groq, then OpenRouter; None when none is set.
 
 A provider counts as configured only when both its key and its model name are
 set (model names stay in env vars; nothing is hard-coded). SDKs are imported
@@ -16,11 +16,17 @@ import os
 log = logging.getLogger("birbal.llm")
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+# Gemini's OpenAI-compatible endpoint: same client as OpenRouter, no extra package.
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DEFAULT_TIMEOUT_SECONDS = 4.0
 
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def gemini_configured() -> bool:
+    return bool(_env("GEMINI_API_KEY") and _env("GEMINI_MODEL"))
 
 
 def groq_configured() -> bool:
@@ -32,14 +38,17 @@ def openrouter_configured() -> bool:
 
 
 def llm_available() -> bool:
-    return groq_configured() or openrouter_configured()
+    return gemini_configured() or groq_configured() or openrouter_configured()
+
+
+# Fallback order (decided 29 Nov 2026): Gemini's free tier first, then Groq, then OpenRouter.
+_ORDER = (("gemini", gemini_configured), ("groq", groq_configured), ("openrouter", openrouter_configured))
 
 
 def provider_name() -> str | None:
-    groq, openrouter = groq_configured(), openrouter_configured()
-    if groq and openrouter:
-        return "openrouter+groq"
-    return "openrouter" if openrouter else "groq" if groq else None
+    """The configured providers in order, joined: "gemini+groq+openrouter"."""
+    names = [name for name, configured in _ORDER if configured()]
+    return "+".join(names) or None
 
 
 def timeout_seconds() -> float:
@@ -61,6 +70,14 @@ def _groq():
                     max_retries=0, timeout=timeout_seconds(), streaming=True, model_kwargs=extra)
 
 
+def _gemini():
+    from langchain_openai import ChatOpenAI
+
+    return ChatOpenAI(model=_env("GEMINI_MODEL"), api_key=_env("GEMINI_API_KEY"),
+                      base_url=GEMINI_BASE_URL, temperature=0, max_retries=0,
+                      timeout=timeout_seconds(), streaming=True)
+
+
 def _openrouter():
     from langchain_openai import ChatOpenAI
 
@@ -70,14 +87,14 @@ def _openrouter():
 
 
 def chat_models() -> list[tuple[str, object]]:
-    """Configured providers in fallback order: [("openrouter", model), ("groq", model)].
-    OpenRouter first (decided 29 Nov 2026: Groq's answers were weaker), Groq as backup.
+    """Configured providers in fallback order: Gemini, Groq, OpenRouter.
 
     The agent tries them in turn, streaming, and moves to the next on a timeout,
     rate limit or server error before any output (see agent.stream_answer)."""
     models: list[tuple[str, object]] = []
-    for name, configured, build in (("openrouter", openrouter_configured, _openrouter),
-                                    ("groq", groq_configured, _groq)):
+    builders = {"gemini": _gemini, "groq": _groq, "openrouter": _openrouter}
+    for name, configured in _ORDER:
+        build = builders[name]
         if not configured():
             continue
         try:
@@ -88,7 +105,7 @@ def chat_models() -> list[tuple[str, object]]:
 
 
 def get_chat_model():
-    """OpenRouter with Groq as fallback, whichever one is set, or None."""
+    """The first configured provider with the others as fallbacks, or None."""
     models = [m for _, m in chat_models()]
     if not models:
         return None

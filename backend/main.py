@@ -82,6 +82,7 @@ def feature_config() -> dict:
         # A provider counts only when both its key and its model name are set.
         "llm": {
             "provider": llm.provider_name(),
+            "gemini": llm.gemini_configured(),
             "groq": llm.groq_configured(),
             "openrouter": llm.openrouter_configured(),
         },
