@@ -127,6 +127,25 @@ export function pickVoice(locale, { avoid } = {}) {
   return preferred[0] || pool[0] || null;
 }
 
+// Male voices by name, best first (system voices don't report gender). Aman (macOS,
+// Indian English) also reads Devanagari and Bengali; Rishi and Ravi read Latin only.
+const MALE_VOICES = ["aman", "hemant", "madhur", "bashkar", "prabhat", "kunal", "arjun", "ravi", "rishi"];
+const LATIN_ONLY = ["ravi", "rishi"];
+const INDIC_SCRIPT = /[\u0900-\u0DFF]/;
+
+/** A male voice for the demo's borrower: one for the locale if the browser has it,
+ *  else a male Indian-English voice that can read the lines' script. Null if none. */
+export function pickMaleVoice(locale, sampleText = "") {
+  const rank = (v) => MALE_VOICES.findIndex((n) => v.name.toLowerCase().includes(n));
+  const male = voices.filter((v) => rank(v) >= 0).sort((a, b) => rank(a) - rank(b));
+  const lang2 = locale.slice(0, 2).toLowerCase();
+  const own = male.find((v) => v.lang.toLowerCase().startsWith(lang2));
+  if (own) return own;
+  const indic = INDIC_SCRIPT.test(sampleText);
+  return male.find((v) => /[-_]IN$/i.test(v.lang)
+    && (!indic || !LATIN_ONLY.some((n) => v.name.toLowerCase().includes(n)))) || null;
+}
+
 /**
  * Speak text. Resolves with the performance.now() time speech started, or null
  * if speech is unavailable (the whisper is always shown as text too).

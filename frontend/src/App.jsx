@@ -11,7 +11,8 @@ import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
 import { defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
-  BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
+  BrowserSTT, browserSpeechSupported, canSpeak, pickMaleVoice, pickVoice, readingDelay, speakAndWait,
+  stopSpeaking,
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
@@ -424,9 +425,10 @@ export default function App() {
 
     const run = {};
     const locale = languageInfo(sample.lang).locale;
-    // A voice each for the lender, the borrower and Birbal, when the browser has them.
+    // A voice each for the lender, the borrower (male, when the browser has one) and Birbal.
     const lender = pickVoice(locale);
-    const borrower = pickVoice(locale, { avoid: lender });
+    const borrowerLine = sample.turns.find((turn) => turn.speaker !== "lender")?.text || "";
+    const borrower = pickMaleVoice(locale, borrowerLine) || pickVoice(locale, { avoid: lender });
     io.current.demoRun = run;
     io.current.demoVoices = { lender, borrower, whisper: pickVoice(locale, { avoid: [lender, borrower] }) };
     setPlaying(true);
