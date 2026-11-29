@@ -30,7 +30,7 @@ This part only checks the parser. Real speech can only be worse, because speech-
 
 ## Informal spoken testing (done, not measured)
 
-Before this table was planned, one team member and one friend tried the app by speaking about 24 phrases in English, Hindi, Hinglish and Bengali, with the language picker on Auto (automatic detection) as well. They did not score each phrase, so there are no accuracy numbers from it. It found three problems, all fixed afterwards:
+Before this table was planned, 4 people (two friends, a team member and a family member) tried the app by speaking in English, Hindi, Hinglish and Bengali, with the language picker on Auto (automatic detection) as well. They did not score each phrase, so there are no accuracy numbers from it. It found three problems, all fixed afterwards:
 
 - The app got stuck in a loop.
 - There was no automatic language detection. It was added: the picker now starts on Auto and each phrase's language sets the reply.
