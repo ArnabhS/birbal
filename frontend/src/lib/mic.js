@@ -75,9 +75,11 @@ export function wavBlob(chunks) {
 }
 
 export class PhraseRecorder {
-  /** openPhrase(): returns a new phrase sink when speech starts. */
-  constructor({ openPhrase }) {
+  /** openPhrase(): returns a new phrase sink when speech starts.
+   *  onLevel(volume 0-1, isSpeech): for a level meter, four times a second. */
+  constructor({ openPhrase, onLevel }) {
     this.openPhrase = openPhrase;
+    this.onLevel = onLevel;
     this.active = false;
     this.paused = false; // while Birbal is speaking, drop what the mic hears
     this.noiseFloor = 0.005;
@@ -148,6 +150,7 @@ export class PhraseRecorder {
     }
     const volume = rms(chunk);
     const isSpeech = volume > Math.max(0.012, this.noiseFloor * 2.5);
+    this.onLevel?.(Math.min(1, volume * 8), isSpeech);
     if (!isSpeech) this.noiseFloor = 0.95 * this.noiseFloor + 0.05 * volume;
     const ms = CHUNK_SECONDS * 1000;
 

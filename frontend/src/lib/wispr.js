@@ -131,7 +131,7 @@ class WisprSession {
 }
 
 export class WisprSTT {
-  constructor({ languages, getToken, onInterim, onFinal, onState, onError }) {
+  constructor({ languages, getToken, onInterim, onFinal, onState, onError, onLevel }) {
     this.languages = languages;
     this.getToken = getToken;
     this.onInterim = onInterim;
@@ -140,7 +140,7 @@ export class WisprSTT {
     this.onError = onError;
     this.everReady = false;
     this.credentials = null;
-    this.recorder = new PhraseRecorder({ openPhrase: () => this.openSession() });
+    this.recorder = new PhraseRecorder({ openPhrase: () => this.openSession(), onLevel });
   }
 
   get engine() {

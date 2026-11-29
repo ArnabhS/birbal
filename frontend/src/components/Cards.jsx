@@ -4,11 +4,11 @@
 import { useEffect, useRef } from "react";
 
 import { t } from "../lib/i18n.js";
-import { cx, formatPct, normWord } from "../lib/text.js";
+import { cx, duration, formatPct, normWord } from "../lib/text.js";
 
 // --- transcript ------------------------------------------------------------------------
 
-function TranscriptLine({ line }) {
+export function TranscriptLine({ line }) {
   const marks = new Set(line.highlights || []);
   const parts = line.text.split(/(\s+)/);
   return (
@@ -59,7 +59,7 @@ const cardBase = "mt-4 rounded border-2 px-[18px] pb-[18px] pt-4";
 
 /** A computed whisper (sindoor figure, bars, facts, the line to say back) or an
  *  "ask the lender" question (haldi, no number). */
-export function WhisperCard({ whisper: w, lang }) {
+export function WhisperCard({ whisper: w, lang, latency }) {
   const asking = w.type === "question";
   return (
     <section
@@ -93,6 +93,11 @@ export function WhisperCard({ whisper: w, lang }) {
       )}
       {w.say && (
         <p className="m-0 mt-3.5 border-l-4 border-ink bg-paper px-3 py-2.5 font-display text-lg font-bold">{w.say}</p>
+      )}
+      {latency !== null && latency !== undefined && (
+        <p className="m-0 mt-2 text-right text-sm text-ink-soft tabular-nums">
+          {duration(latency)} {t(lang, "whisperIn")}
+        </p>
       )}
     </section>
   );
@@ -209,7 +214,7 @@ export function AskCard({ ask, lang }) {
 }
 
 /** Whichever card a server reply calls for. Scrolls itself into view. */
-export function ReplyCard({ whisper, lang, onTap, onPlay }) {
+export function ReplyCard({ whisper, lang, latency, onTap, onPlay }) {
   const ref = useRef(null);
   const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
@@ -220,7 +225,9 @@ export function ReplyCard({ whisper, lang, onTap, onPlay }) {
     <div ref={ref}>
       {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} />}
       {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
-      {(whisper.type === "whisper" || whisper.type === "question") && <WhisperCard whisper={whisper} lang={lang} />}
+      {(whisper.type === "whisper" || whisper.type === "question") && (
+        <WhisperCard whisper={whisper} lang={lang} latency={latency} />
+      )}
     </div>
   );
 }

@@ -34,13 +34,14 @@ class UploadPhrase {
 }
 
 export class GroqSTT {
-  constructor({ onInterim, onFinal, onState, onError }) {
+  constructor({ onInterim, onFinal, onState, onError, onLevel, onWorking }) {
     this.onInterim = onInterim;
     this.onFinal = onFinal;
     this.onState = onState;
     this.onError = onError;
+    this.onWorking = onWorking; // true while a phrase is being turned into text
     this.failures = 0;
-    this.recorder = new PhraseRecorder({ openPhrase: () => this.openPhrase() });
+    this.recorder = new PhraseRecorder({ openPhrase: () => this.openPhrase(), onLevel });
   }
 
   get engine() {
@@ -75,11 +76,11 @@ export class GroqSTT {
   }
 
   openPhrase() {
-    this.onInterim?.("…"); // shows the person they're being heard
     return new UploadPhrase(this);
   }
 
   async transcribe(wav, endedAt) {
+    this.onWorking?.(true);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TRANSCRIBE_TIMEOUT_MS);
     try {
@@ -93,9 +94,7 @@ export class GroqSTT {
       const data = await res.json();
       this.failures = 0;
       if (data.text) this.onFinal?.(data.text, endedAt);
-      else this.onInterim?.("");
     } catch {
-      this.onInterim?.("");
       // One failure can be a blip; two in a row: switch to browser speech.
       this.failures += 1;
       if (this.failures >= 2) {
@@ -104,6 +103,7 @@ export class GroqSTT {
       }
     } finally {
       clearTimeout(timer);
+      this.onWorking?.(false);
     }
   }
 }

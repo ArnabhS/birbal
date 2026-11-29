@@ -2,8 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { ReplyCard, Transcript } from "./components/Cards.jsx";
-import { EarButton, Header, Notice, StatusBar, Tabs } from "./components/Chrome.jsx";
+import { ReplyCard } from "./components/Cards.jsx";
+import { Header, Notice, Tabs } from "./components/Chrome.jsx";
+import {
+  Conversation, DealSheet, DetailsSheet, Intro, ListenDock, engineSummary, hasTerms,
+} from "./components/Live.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
 import { defaultLanguage, languageInfo, t } from "./lib/i18n.js";
@@ -27,7 +30,10 @@ export default function App() {
   const [voiceFailed, setVoiceFailed] = useState(false);
   const [lines, setLines] = useState([]);
   const [interim, setInterim] = useState(null);
-  const [heard, setHeard] = useState(null); // "Suna: ₹20,000. Byaaj abhi nahi suna."
+  const [deal, setDeal] = useState({}); // the terms understood so far, for the deal sheet
+  const [working, setWorking] = useState(false); // a phrase is being turned into a whisper
+  const [level, setLevel] = useState(0); // microphone level, for the meter
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [reply, setReply] = useState(null); // { whisper, screen }
   const [receiptButton, setReceiptButton] = useState(false);
   const [latency, setLatency] = useState(null);
@@ -66,6 +72,7 @@ export default function App() {
     const id = io.current.nextId++;
     const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, speaker, done: resolve }));
     setInterim(null);
+    setWorking(true);
     send({ type: "utterance", id, text });
     return done;
   };
@@ -109,11 +116,12 @@ export default function App() {
     const asking = msg.confidence === "ask";
     if (!asking) io.current.pending.delete(msg.id);
     const { endedAt, speaker, done = () => {} } = pending;
-    if (msg.heard !== undefined) setHeard(msg.heard);
+    setWorking(false);
+    if (msg.deal) setDeal(msg.deal);
     if (msg.transcript) {
       const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";
       setLines((ls) => [...ls, {
-        id: io.current.lineId++, text: msg.transcript, highlights: msg.highlights, speakerLabel,
+        id: io.current.lineId++, kind: "said", text: msg.transcript, highlights: msg.highlights, speakerLabel,
       }]);
     }
     if (asking) {
@@ -128,6 +136,8 @@ export default function App() {
       return;
     }
     setReply({ whisper: w, screen: now.current.screen });
+    // Earlier whispers stay in the conversation; only the latest gets the big card.
+    if (w.headline) setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: w.headline }]);
     // A computed whisper means the terms are complete: offer the spoken receipt.
     setReceiptButton(w.type === "whisper" || w.event === "receipt_editing");
     if (MEMORY_REFRESH.includes(w.event)) loadDeals();
@@ -180,7 +190,10 @@ export default function App() {
     } else if (msg.type === "ask_end") {
       const empty = !msg.text;
       if (empty) setReply((r) => (r?.whisper.type === "ask" && r.whisper.id === msg.id ? null : r));
-      else updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
+      else {
+        updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
+        setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: msg.text }]);
+      }
       const pending = io.current.pending.get(msg.id);
       io.current.pending.delete(msg.id);
       (io.current.speech || Promise.resolve()).then(() => pending?.done?.());
@@ -255,7 +268,12 @@ export default function App() {
     const handlers = {
       onInterim,
       onFinal: (text, endedAt) => submitUtterance(text, endedAt),
-      onState: (s) => setListening(s === "listening"),
+      onState: (s) => {
+        setListening(s === "listening");
+        if (s !== "listening") setLevel(0);
+      },
+      onLevel: (v) => setLevel(v),
+      onWorking: (busy) => setWorking(busy),
       onError: (kind) => {
         setListening(false);
         if (kind === "wispr-failed" || kind === "groq-failed") {
@@ -313,7 +331,8 @@ export default function App() {
     send({ type: "reset" });
     setLines([]);
     setInterim(null);
-    setHeard(null);
+    setDeal({});
+    setWorking(false);
     setReply(null);
     setReceiptButton(false);
     setLatency(null);
@@ -399,52 +418,39 @@ export default function App() {
 
   // --- render -----------------------------------------------------------------------------------------
 
-  const allLines = interim ? [...lines, { id: "interim", interim: true, ...interim }] : lines;
+  const said = interim ? [...lines, { id: "interim", kind: "said", interim: true, ...interim }] : lines;
+  const summary = engineSummary(config, failedEngines, voiceFailed);
   const replyCard = (where) => reply && reply.screen === where && (
     <ReplyCard
       whisper={reply.whisper}
       lang={lang}
+      latency={latency}
       onTap={(who) => sendControl({ type: "confirm", who })}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
     />
   );
+  const started = said.length > 0 || hasTerms(deal) || reply;
 
   return (
     <>
       <div className="mx-auto flex min-h-dvh max-w-column flex-col bg-paper lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:border lg:border-rule">
-        <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute} canSpeak={canSpeak()} />
-        <StatusBar config={config} failedEngines={failedEngines} voiceFailed={voiceFailed} latency={latency} />
+        <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
+          canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
         <main className="flex-1 px-4 pb-6">
           {screen === "live" ? (
-            <section aria-label={t(lang, "liveCoach")}>
-              <EarButton
-                lang={lang}
-                listening={listening}
-                compact={allLines.length > 0}
-                onClick={() => {
-                  stopDemo();
-                  if (listening) stopListening();
-                  else startListening();
-                }}
-              />
+            <section aria-label={t(lang, "tabDeal")}>
               <Notice notice={notice} />
-              <Transcript lines={allLines} />
-              {heard && <p className="m-0 mt-1.5 text-sm text-ink-soft" aria-live="polite">{heard}</p>}
+              {!started && <Intro lang={lang} onDemo={() => setDemoOpen(true)} />}
+              {hasTerms(deal) && <DealSheet deal={deal} lang={lang} onNewDeal={() => { stopDemo(); newDeal(); }} />}
               {replyCard("live")}
               {receiptButton && (
-                <button type="button" className="btn-primary mt-3 w-full" onClick={() => sendControl({ type: "receipt" })}>
-                  {t(lang, "makeReceipt")}
+                <button type="button" className="btn-primary mt-3 w-full px-3 py-2 text-left leading-snug"
+                  onClick={() => sendControl({ type: "receipt" })}>
+                  {t(lang, "receiptPrompt")}
                 </button>
               )}
-              <div className="mt-5 flex justify-center gap-2">
-                <button type="button" className="btn-quiet" onClick={() => { stopDemo(); newDeal(); }}>
-                  {t(lang, "newDeal")}
-                </button>
-                <button type="button" className="btn-quiet" onClick={() => setDemoOpen(true)}>
-                  {t(lang, "tryDemo")}
-                </button>
-              </div>
+              <Conversation entries={said} lang={lang} />
             </section>
           ) : (
             <DealsScreen
@@ -457,7 +463,25 @@ export default function App() {
           )}
         </main>
 
-        <Tabs lang={lang} screen={screen} onScreen={goScreen} />
+        <div className="sticky bottom-0 z-[5]">
+          {screen === "live" && (
+            <ListenDock
+              lang={lang}
+              listening={listening}
+              working={working}
+              level={level}
+              engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
+              onToggle={() => {
+                stopDemo();
+                if (listening) stopListening();
+                else startListening();
+              }}
+              onDetails={() => setDetailsOpen(true)}
+            />
+          )}
+          <Tabs lang={lang} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+            onDemo={() => setDemoOpen(!demoOpen)} />
+        </div>
       </div>
 
       {demoOpen && (
@@ -471,6 +495,9 @@ export default function App() {
           onReset={resetDemoData}
           onClose={() => setDemoOpen(false)}
         />
+      )}
+      {detailsOpen && (
+        <DetailsSheet lang={lang} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />
       )}
     </>
   );

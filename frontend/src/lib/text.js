@@ -13,6 +13,9 @@ export function normWord(word) {
   return w.replace(/^[^\p{L}\p{M}\p{N}₹%]+|[^\p{L}\p{M}\p{N}₹%]+$/gu, "");
 }
 
+/** 840 -> "840 ms", 1530 -> "1.5 s" */
+export const duration = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
+
 export const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
 
 export function formatPct(x) {

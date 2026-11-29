@@ -306,6 +306,15 @@ Live coach (main screen)              My deals                     Try a demo (p
 +------------------------------+
 ```
 
+### Live screen, as built (UX pass, 29 Nov)
+
+- **First visit:** "How Birbal helps" in three numbered steps, a phrase to try saying, and "Listen to a demo first".
+- **Deal sheet** ("Is deal mein"): a passbook entry with three ruled columns, Raqam / Byaaj (or Kist) / Muddat, filled as terms are heard. A term not heard yet shows "Abhi nahi suna"; an unclear one (no period) gets a haldi "?". It explains why Birbal asks.
+- **Latest whisper card** under the sheet, with how fast it came ("840 ms itne mein bataya"). Earlier whispers move into the **conversation** (Baatcheet), interleaved with what was said; last three shown, "Poori dekhein" for all.
+- **Receipt prompt** explains itself: "Deal pakki? Rasid banao. Dono log haan bolenge."
+- **Listen dock** fixed at the thumb above the tabs: one big button, a live mic level meter, the state ("Sun raha hoon…" / "Samajh raha hoon…") and a one-line engine label that opens **Details** (speech engine, voice, AI help, last whisper time, which keys to set). Technical labels live there, not on the main screen.
+- **Tabs:** Abhi ki deal / Meri deals / Demo.
+
 ### States to design (every one, not just the happy path)
 
 - **Idle:** ear button, one line: "Deal shuru ho to dabaiye" (press when the deal starts).
