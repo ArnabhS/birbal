@@ -413,6 +413,10 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
         obs.event("ask.rules_fallback", s=s, u=u)
         reply = await asyncio.to_thread(run_live, session, text)
         reply["id"] = msg_id
+        w = reply.get("whisper") or {}
+        obs.event("rules.out", s=s, u=u, confidence=reply.get("confidence"),
+                  card=w.get("event") or w.get("type"), missing=w.get("missing"),
+                  deal=[k for k in reply.get("deal", {}) if k != "source_spans"], text=w.get("headline"))
         with_speech_ticket(reply.get("whisper"))
         await websocket.send_json(reply)
         await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,

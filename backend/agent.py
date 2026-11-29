@@ -237,15 +237,6 @@ def cost_figures(deal: dict) -> dict:
             if isinstance(cost.get(key), (int, float))}
 
 
-# Words that must be in the phrase before a period is saved ("ask, never guess").
-PERIOD_CUES = {
-    "month": ("mahin", "mahee", "maheen", "month", "महीन", "महिन", "मासिक", "মাস", "maas", "mash"),
-    "year": ("saal", "sal ", "salana", "year", "annual", "साल", "वर्ष", "বছর", "bochor", "bachhar"),
-    "quarter": ("quarter", "timahi", "timaahi", "traimasik", "तिमाही", "त्रैमासिक", "क्वार्टर",
-                "ত্রৈমাসিক", "কোয়ার্টার", "teen mahine", "तीन महीने", "তিন মাস"),
-    "week": ("hafta", "hafte", "week", "हफ्त", "हफ़्त", "सप्ताह", "সপ্তাহ", "shoptah"),
-    "day": ("din", "roz", "daily", "day", "दिन", "रोज़", "रोज", "দিন", "roj"),
-}
 # "What if" words: terms in such a phrase are a question, not the deal.
 HYPOTHETICAL_CUES = ("agar", "if ", "suppose", "अगर", "यदि", "যদি", "jodi")
 # Words that mean the deal is being closed. When one is heard, the deal is complete
@@ -253,8 +244,8 @@ HYPOTHETICAL_CUES = ("agar", "if ", "suppose", "अगर", "यदि", "যদ
 # (it still needs the lender's yes).
 FINAL_CUES = ("final", "pakki", "pakka", "pakke", "deal done", "tay hua", "tay ho", "फाइनल",
               "फ़ाइनल", "पक्की", "पक्का", "तय", "ফাইনাল", "পাকা")
-NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "duration_months",
-                 "deduction", "total_repayable")
+NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "deduction",
+                 "total_repayable")  # not duration: periods and durations are the model's call
 
 
 def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
@@ -265,8 +256,9 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
 
     A number may come from this phrase or the recent conversation (`earlier`):
     "20,000 chahiye" then "le lo, de dunga" agrees to an amount said a phrase ago.
-    A period must be said in this phrase."""
-    from .memory import amounts
+    Periods and durations ("chhe mahine ka 10%", "do quarter", "dedh saal") are the
+    model's to understand: they are not checked against the words."""
+    from .memory import amounts, is_refusal, refused_counter
     from .parser import lexicon
     from .parser.terms import parse_terms
 
@@ -276,15 +268,10 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
     kept, notes = dict(terms), []
     if not lexicon.for_lang(lang):  # a language our rules can't read: trust the model
         return kept, notes
-    for key in ("rate_period", "instalment_period"):
-        value = kept.get(key)
-        if value in PERIOD_CUES and value != deal.get(key) and not any(
-                cue in text for cue in PERIOD_CUES[value]):
-            if key == "rate_period" and deal.get(key, "unknown") == "unknown":
-                kept[key] = "unknown"
-            else:
-                kept.pop(key)
-            notes.append(f"{key} not said in this phrase: ask, don't guess")
+    if is_refusal(phrase, lang) and refused_counter(kept.get("rate_value"), deal):
+        # "2% pe nahi maan raha": Birbal's counter-offer was refused; the deal's rate stands.
+        kept.pop("rate_value")
+        notes.append("the lender refused that rate: the deal keeps its rate")
     # The numbers, against the words (our rules read Tier 1 number words too).
     rules = parse_terms(phrase, lang) or {}
     heard = set(amounts(phrase, lang)) | (set(amounts(earlier, lang)) if earlier else set())
@@ -292,8 +279,7 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
         value = kept.get(key)
         if value is None or value == 0 or value == deal.get(key):
             continue
-        if any(abs(value - h) < 1e-6 or (key == "duration_months" and abs(value - h * 12) < 1e-6)
-               for h in heard):
+        if any(abs(value - h) < 1e-6 for h in heard):
             continue  # said: "1% nahi, 3% final" keeps the 3 the model chose
         if key in rules:
             kept[key] = rules[key]
@@ -338,7 +324,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         principal: float | None = None,
         rate_value: float | None = None,
         rate_basis: Literal["per_hundred", "percent"] | None = None,
-        rate_period: Literal["month", "quarter", "year", "week", "day", "unknown"] | None = None,
+        rate_period: Literal["day", "week", "month", "quarter", "half_year", "year", "unknown"] | None = None,
         instalment: float | None = None,
         instalment_period: Literal["day", "week", "month"] | None = None,
         instalment_count: int | None = None,
@@ -350,7 +336,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         borrower asked for once the lender agrees ("20,000 chahiye" then "le lo"). Not a
         counter-offer still being argued, a figure someone rejects, or a what-if. Pass
         only terms that are new or changed. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
-        rate_period: unknown unless the period was said (quarter = every three months). deduction: rupees cut
+        rate_period: the period the rate is for ("chhe mahine ka 10%" = half_year;
+        "do quarter ka" = half_year), unknown if it wasn't said. deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
         the rate. Shows the cost, or the question to ask, on screen. When the deal is
         complete, returns the cost as {placeholders}."""
@@ -394,7 +381,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     @tool
     def loan_cost(principal: float | None = None, rate_value: float | None = None,
-                  rate_period: Literal["month", "quarter", "year"] | None = None,
+                  rate_period: Literal["month", "quarter", "half_year", "year"] | None = None,
                   months: float | None = None) -> dict:
         """Cost at a simple interest rate; missing values come from the deal. For what-if
         questions. Results: {principal} {annual_rate} {months} {interest} {total}
@@ -408,7 +395,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         months = months or d.get("duration_months") or 12
         if not principal:
             return {"unknown": "amount"}
-        if not rate_value or rate_period not in ("month", "quarter", "year"):
+        if not rate_value or rate_period not in ("month", "quarter", "half_year", "year"):
             return {"unknown": "per month or per year"}
         annual = calculator.annual_rate(rate_value, rate_period)
         interest = calculator.simple_interest(principal, annual, months)
@@ -477,6 +464,18 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         return {"saved": True, "notes": len(saved)}
 
     return [record_terms, loan_cost, repayment_plan, deal_book, remember]
+
+
+def caution_if_refused(session: dict, phrase: str, cards: dict) -> None:
+    """The lender won't come down from 15% a month or more: say plainly to avoid the
+    loan if possible, whatever the model did (same card as the rules path)."""
+    from .graph import caution_for
+
+    if "terms" in cards or any(k.startswith("book:") for k in cards):
+        return
+    card = caution_for(session.get("deal") or {}, phrase, session["lang"])
+    if card:
+        cards["caution"] = card
 
 
 def receipt_if_closing(session: dict, store, phrase: str, cards: dict) -> None:
@@ -649,6 +648,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                 obs.event("ask.fallback", s=s, u=u, provider=provider, reason=type(err).__name__)
                 continue
         receipt_if_closing(session, store, text, cards)
+        caution_if_refused(session, text, cards)
         delta, sentences = out.finish()
         answer = out.display.strip() if _HAS_LETTER.search(out.display) else ""
         held += delta

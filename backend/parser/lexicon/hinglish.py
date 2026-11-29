@@ -61,6 +61,7 @@ CONCEPTS = {
     "WEEK": ["hafta", "hafte", "hafton", "haftaa", "saptah", "saptahik"],
     "DAY": ["din", "dino", "dinon", "roz", "roj", "rozana", "rojana", "rozaana"],
     "QUARTER": ["timahi", "timaahi", "timahee", "traimasik", "quarterly", "kwarterli"],
+    "HALF_YEAR": ["chhamahi", "chhamaahi", "chamahi", "ardhvarshik"],
     "INTEREST": ["byaj", "byaaj", "byaz", "byaaz", "sood", "sud", "biyaj", "biaj"],
     "INSTAL": ["kist", "kisht", "kishte", "kiston", "kishton", "qist", "kisten"],
     "EVERY": ["har", "prati"],

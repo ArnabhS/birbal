@@ -26,6 +26,7 @@ CONCEPTS = {
     "WEEK": ["week", "weeks", "weekly"],
     "DAY": ["day", "days", "daily"],
     "QUARTER": ["quarter", "quarters", "quarterly"],
+    "HALF_YEAR": ["halfyearly", "biannual", "semiannual", "semiannually"],
     "INTEREST": ["interest"],
     "INSTAL": ["installment", "installments", "instalment", "instalments", "emi", "emis"],
     "EVERY": ["every", "each", "per"],

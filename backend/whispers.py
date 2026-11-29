@@ -32,6 +32,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "below_bank": "Yeh bank ke {bank}% se kam hai. Theek lage to boliye: deal pakki.",
         "above_bank": "Bank ke {bank}% se {times} guna.",
         "close_deal": "Theek lage to boliye: deal pakki.",
+        "too_high": "Saal ka {annual}%: bahut zyada. Woh kam nahi kar rahe. Ho sake to yeh loan mat lo; bank ya self-help group se poochho.",
         "received": "Haath mein {received} hi aayenge.",
         "instalment": "{count} kist mein {total} lautana. {extra} zyada.",
         "effective": "Saal ka lagbhag {effective}% padta hai.",
@@ -62,6 +63,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "below_bank": "यह बैंक के {bank}% से कम है। ठीक लगे तो बोलिए: डील पक्की।",
         "above_bank": "बैंक के {bank}% का {times} गुना।",
         "close_deal": "ठीक लगे तो बोलिए: डील पक्की।",
+        "too_high": "साल का {annual}%: बहुत ज़्यादा। वो कम नहीं कर रहे। हो सके तो यह लोन मत लो; बैंक या स्वयं सहायता समूह से पूछो।",
         "received": "हाथ में {received} ही आएंगे।",
         "instalment": "{count} किस्त में {total} लौटाना। {extra} ज़्यादा।",
         "effective": "साल का लगभग {effective}% पड़ता है।",
@@ -92,6 +94,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "below_bank": "That's below the bank's {bank}%. If it suits you, say: deal done.",
         "above_bank": "{times} times the bank's {bank}%.",
         "close_deal": "If it suits you, say: deal done.",
+        "too_high": "{annual}% a year: far too high, and they won't come down. If you can, don't take this loan; ask a bank or a self-help group.",
         "received": "You only get {received} in hand.",
         "instalment": "{count} payments, {total} in all. {extra} extra.",
         "effective": "That's about {effective}% a year.",
@@ -122,6 +125,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "below_bank": "এটা ব্যাংকের {bank}% এর চেয়ে কম। ঠিক মনে হলে বলুন: ডিল পাকা।",
         "above_bank": "ব্যাংকের {bank}% এর {times} গুণ।",
         "close_deal": "ঠিক মনে হলে বলুন: ডিল পাকা।",
+        "too_high": "বছরে {annual}%: অনেক বেশি। ওরা কমাচ্ছে না। পারলে এই ঋণ নেবেন না; ব্যাংক বা স্বনির্ভর গোষ্ঠীতে জিজ্ঞেস করুন।",
         "received": "হাতে পাবেন মাত্র {received}।",
         "instalment": "{count}টা কিস্তিতে {total}। {extra} বেশি।",
         "effective": "বছরে প্রায় {effective}% পড়ে।",
@@ -328,6 +332,17 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
     return card
 
 
+def compose_caution(result: dict, deal: dict, lang: str) -> dict:
+    """The whisper card, with the line to say replaced by plain advice: at 15% a month
+    or more and the lender won't come down, avoid the loan if possible."""
+    card = compose_whisper(result, deal, lang)
+    card.pop("counter_annual", None)
+    annual = result.get("effective_annual_rate") or result.get("annual_rate")
+    display, spoken = _fill(template_lang(lang), "too_high", {}, {"annual": fmt_pct(annual)})
+    card.update(say=display, speak=spoken, caution=True)
+    return card
+
+
 def _first_sentence(text: str) -> str:
     """'Yeh saal ka 36% hai. 12 mahine mein ...' -> 'Yeh saal ka 36% hai.'"""
     for i, ch in enumerate(text):
@@ -381,6 +396,7 @@ _TERM_WORDS = {
 }
 # "Every three months", in each language (its own table: _TERM_WORDS is unpacked by position).
 _PER_QUARTER = {"hi-Latn": "timahi", "hi": "तिमाही", "en": "a quarter", "bn": "ত্রৈমাসিক"}
+_PER_HALF_YEAR = {"hi-Latn": "chhamahi", "hi": "छमाही", "en": "every six months", "bn": "ছয় মাসে"}
 
 MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
     "hi-Latn": {
@@ -476,7 +492,7 @@ def _terms_phrase(terms: dict, lang: str, spoken: bool) -> str:
     ph, pct, per_month, per_year, per_week, per_day, months_w, kist_w = _TERM_WORDS[lang]
     money = (lambda v: spoken_amount(v, lang)) if spoken else format_inr
     per = {"month": per_month, "year": per_year, "week": per_week, "day": per_day,
-           "quarter": _PER_QUARTER[lang]}
+           "quarter": _PER_QUARTER[lang], "half_year": _PER_HALF_YEAR[lang]}
     parts = []
     if "principal" in terms:
         parts.append(money(terms["principal"]))

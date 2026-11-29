@@ -15,8 +15,8 @@ from decimal import ROUND_HALF_UP, Decimal
 # https://www.pib.gov.in/PressReleasePage.aspx?PRID=2131989).
 BANK_REFERENCE_RATE = 7.0
 
-PERIODS_PER_YEAR = {"day": 365, "week": 52, "month": 12, "quarter": 4, "year": 1}
-MONTHS_PER_PERIOD = {"day": 12 / 365, "week": 12 / 52, "month": 1, "quarter": 3, "year": 12}
+PERIODS_PER_YEAR = {"day": 365, "week": 52, "month": 12, "quarter": 4, "half_year": 2, "year": 1}
+MONTHS_PER_PERIOD = {"day": 12 / 365, "week": 12 / 52, "month": 1, "quarter": 3, "half_year": 6, "year": 12}
 
 # Plausibility limits: above these the confidence gate confirms before computing.
 MAX_ANNUAL_RATE = 120.0          # 10 per hundred per month
@@ -84,6 +84,10 @@ def effective_annual_rate(
     r = periodic_rate(principal_received, instalment, count)
     return ((1 + r) ** PERIODS_PER_YEAR[period] - 1) * 100
 
+
+# From here (15% a month), when the lender won't come down, Birbal says plainly to avoid
+# the loan if possible (decided by the team, 29 Nov 2026; see CLAUDE.md product rules).
+CAUTION_ANNUAL_RATE = 180.0
 
 # A reachable rate to ask a moneylender for: well above the bank's 7% (a lender
 # won't match a bank), well below typical informal rates. Counter-offers aim halfway
@@ -304,7 +308,7 @@ def due_dates(start: date, period: str, count: int) -> list[date]:
     """Due date of each of the first `count` payments after `start`."""
     if period == "month":
         return [add_months(start, k) for k in range(1, count + 1)]
-    if period in ("quarter", "year"):
+    if period in ("quarter", "half_year", "year"):
         step = MONTHS_PER_PERIOD[period]
         return [add_months(start, step * k) for k in range(1, count + 1)]
     days = {"week": 7, "day": 1}.get(period)

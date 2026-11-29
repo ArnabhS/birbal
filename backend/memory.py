@@ -59,6 +59,13 @@ PHRASES: dict[str, list[str]] = {
         "हां", "ठीक है", "सही है", "मिला", "मिल गया", "হ্যাঁ", "হ্যা", "ঠিক আছে", "পেয়েছি",
         "পেলাম", "hya", "thik ache",
     ],
+    # With a "no", these make a refusal to come down: "2% pe nahi maan raha".
+    "budge": [
+        "maan", "maanta", "maanti", "manta", "manega", "maanega", "maan raha", "maan rahe",
+        "man raha", "kam", "agree", "agreeing", "agrees", "accept", "budge", "lower",
+        "मान", "मानता", "मानेगा", "मान रहा", "मान रहे", "मानते", "कम", "মানছে", "মানবে",
+        "মানছেন", "মানছে না", "রাজি", "কম",
+    ],
     "reject": [
         "nahi", "nahin", "galat", "galat hai", "no", "wrong", "not received", "नहीं", "नही",
         "गलत", "না", "ভুল", "nai",
@@ -84,8 +91,27 @@ def amounts(text: str, lang: str) -> list[float]:
     return [s.value for s in find_numbers(tokens, lex)]
 
 
-def detect_intent(text: str, lang: str, memory: dict) -> str | None:
-    """A deal-memory intent, or None for the live path."""
+def is_refusal(text: str, lang: str) -> bool:
+    """The lender won't come down: a "no" with "maan", "kam", "agree"... ("2% pe nahi
+    maan raha", "kam nahi karega", "দু শতাংশে মানছে না")."""
+    tokens = tokenize(normalize(text))
+    return _has(tokens, "reject") and _has(tokens, "budge")
+
+
+def refused_counter(rate_value: float | None, deal: dict) -> bool:
+    """Is this rate the counter-offer Birbal suggested (and the lender just refused)?"""
+    from .calculator import PERIODS_PER_YEAR
+
+    offered, period = deal.get("counter_annual"), deal.get("rate_period")
+    if rate_value is None or offered is None or period not in PERIODS_PER_YEAR:
+        return False
+    return abs(rate_value * PERIODS_PER_YEAR[period] - offered) < 1e-6
+
+
+def detect_intent(text: str, lang: str, memory: dict, live_terms: bool = False) -> str | None:
+    """A deal-memory intent, or None for the live path. `live_terms`: a deal is being
+    negotiated right now, so "woh 3 rupaye bol raha hai" is the lender's offer, not a
+    claim against a saved receipt."""
     tokens = tokenize(normalize(text))
     if memory.get("flow"):
         return "receipt_confirming"
@@ -96,7 +122,7 @@ def detect_intent(text: str, lang: str, memory: dict) -> str | None:
     if _has(tokens, "show_record"):
         return "show_record"
     has_number = bool(amounts(text, lang))
-    if _has(tokens, "claim") and has_number:
+    if _has(tokens, "claim") and has_number and not (live_terms and not memory.get("receipt_deal_id")):
         return "check_claim"
     if _has(tokens, "paid") and has_number:
         return "log_payment"

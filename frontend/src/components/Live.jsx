@@ -16,7 +16,7 @@ function rateText(deal, lang) {
   if (deal.rate_value === undefined) return null;
   // The number in poster type; "rupaye sainkda mahina" in italic beneath it.
   const perHundred = deal.rate_basis === "per_hundred";
-  const periods = { month: "perMonth", quarter: "perQuarter", year: "perYear", week: "perWeek", day: "perDay" };
+  const periods = { month: "perMonth", quarter: "perQuarter", half_year: "perHalfYear", year: "perYear", week: "perWeek", day: "perDay" };
   const period = periods[deal.rate_period];
   const extra = [perHundred && t(lang, "perHundred"), period && t(lang, period)].filter(Boolean).join(" ");
   return { value: `${num(deal.rate_value)}${perHundred ? "" : "%"}`, missing: period ? null : "?", extra: extra || null };

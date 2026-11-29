@@ -157,7 +157,8 @@ def _normalize(state: LiveState) -> dict:
 
 
 def _detect_intent(state: LiveState) -> dict:
-    return {"intent": memory.detect_intent(state["transcript"], state["lang"], state["memory"])}
+    live = any(k in (state.get("deal") or {}) for k in ("principal", "rate_value", "instalment"))
+    return {"intent": memory.detect_intent(state["transcript"], state["lang"], state["memory"], live)}
 
 
 def _memory(state: LiveState) -> dict:
@@ -183,7 +184,12 @@ def _extract_terms(state: LiveState) -> dict:
 
 def _merge(state: LiveState) -> dict:
     old = state.get("deal") or {}
-    deal, changed = merge_terms(old, state.get("terms", {}))
+    terms = dict(state.get("terms", {}))
+    if memory.is_refusal(state["transcript"], state["lang"]) and memory.refused_counter(terms.get("rate_value"), old):
+        # "2% pe nahi maan raha": Birbal's counter-offer was refused; the deal keeps its rate.
+        for key in ("rate_value", "rate_basis", "rate_period"):
+            terms.pop(key, None)
+    deal, changed = merge_terms(old, terms)
     flagged = {_FLAG_KEYS[f] for f in calculator.implausible(old)}
     newly = [k for k in deal["confirmed"] if k not in old.get("confirmed", []) and k in flagged]
     return {"deal": deal, "new_keys": changed, "newly_confirmed": newly}
@@ -283,17 +289,34 @@ def run_live(session: dict, text: str) -> dict:
     else:
         session["memory"].pop("pending_payment", None)  # the lender's reply didn't come
     terms = state.get("terms", {})
+    whisper, confidence = state.get("whisper"), state.get("confidence")
+    if whisper is None and not state.get("intent"):
+        card = caution_for(session["deal"], text, session["lang"])
+        if card:
+            whisper, confidence = card, "sure"
     return {
         "type": "result",
         "transcript": text,
         "highlights": highlight_words(terms),
         "deal": public_deal(session["deal"]),
         "heard": whispers.heard_summary(session["deal"], session["lang"]),
-        "confidence": state.get("confidence"),
-        "whisper": state.get("whisper"),
+        "confidence": confidence,
+        "whisper": whisper,
         "timings": state.get("timings", {}),
         "server_ms": round((time.perf_counter() - start) * 1000, 2),
     }
+
+
+def caution_for(deal: dict, text: str, lang: str) -> dict | None:
+    """At 15% a month or more, when the lender won't come down ("kam nahi karega"),
+    the card that says plainly to avoid the loan if possible. None otherwise."""
+    if not memory.is_refusal(text, lang) or missing_terms(deal):
+        return None
+    result = compute_result(deal)
+    annual = result and (result.get("effective_annual_rate") or result.get("annual_rate"))
+    if not annual or annual < calculator.CAUTION_ANNUAL_RATE:
+        return None
+    return whispers.compose_caution(result, deal, lang)
 
 
 def highlight_words(terms: dict) -> list[str]:

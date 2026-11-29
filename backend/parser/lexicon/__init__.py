@@ -25,6 +25,7 @@ YEAR = "YEAR"
 WEEK = "WEEK"
 DAY = "DAY"
 QUARTER = "QUARTER"    # quarterly, timahi, traimasik
+HALF_YEAR = "HALF_YEAR"  # half-yearly, chhamahi
 INTEREST = "INTEREST"  # byaj, sood
 INSTAL = "INSTAL"      # kist, EMI
 EVERY = "EVERY"        # har, every, per
@@ -32,7 +33,8 @@ DEDUCT = "DEDUCT"      # kaat ke, katega, fee
 GRAM = "GRAM"
 TOTAL = "TOTAL"
 
-PERIOD_TAGS = {MONTH: "month", YEAR: "year", WEEK: "week", DAY: "day", QUARTER: "quarter"}
+PERIOD_TAGS = {MONTH: "month", YEAR: "year", WEEK: "week", DAY: "day", QUARTER: "quarter",
+               HALF_YEAR: "half_year"}
 
 TIER1 = ("hi", "hi-Latn", "en", "bn")
 

@@ -133,10 +133,52 @@ def test_timings_cover_every_node_that_ran():
     assert out["server_ms"] < 200
 
 
+# The one exception to "facts, not advice" (decided by the team, 29 Nov 2026): at 15% a
+# month or more, when the lender won't come down, Birbal says to avoid the loan if possible.
+ADVICE_ALLOWED = {"too_high"}
+
+
 def test_no_whisper_template_gives_advice():
     for lang, templates in TEMPLATES.items():
         for key, text in templates.items():
+            if key in ADVICE_ALLOWED:
+                continue
             assert not ADVICE_WORDS.search(text), (lang, key, text)
+
+
+# --- 29 Nov: very high rates, refused counter-offers, "bol raha hai" mid-deal ------------------
+
+
+def test_too_high_and_they_wont_come_down_says_avoid_it():
+    s = session()
+    w = say(s, "Bees hazaar le lo, bees rupaye sainkda mahina, ek saal")["whisper"]   # 240% a year
+    assert w["type"] == "question"  # that high, Birbal first asks to confirm the rate
+    w = say(s, "haan, bees rupaye sainkda mahina")["whisper"]
+    assert w["say"].startswith("Bolo")
+    w = say(s, "woh kam nahi kar raha, nahi maan raha")["whisper"]
+    assert w["caution"] is True and "loan mat lo" in w["say"] and "240%" in w["say"]
+    assert "loan mat lo" in w["speak"]
+
+
+def test_no_caution_below_fifteen_a_month():
+    s = session()
+    say(s, "Bees hazaar le lo, teen rupaye sainkda mahina, ek saal")              # 36% a year
+    assert say(s, "woh kam nahi kar raha, nahi maan raha")["whisper"] is None
+
+
+def test_refused_counter_offer_does_not_become_the_rate():
+    s = session()
+    w = say(s, "Bees hazaar le lo, teen rupaye sainkda mahina, ek saal")["whisper"]
+    assert w["say"] == "Bolo 2 rupaye sainkda."
+    say(s, "do rupaye sainkda pe nahi maan raha")
+    assert s["deal"]["rate_value"] == 3
+
+
+def test_bol_raha_hai_mid_deal_is_the_lenders_offer_not_a_claim():
+    s = session()
+    say(s, "Tees hazaar chahiye, do saal ke liye")
+    out = say(s, "Woh bol raha hai teen rupaye sainkda mahina")
+    assert out["confidence"] != "memory" and s["deal"]["rate_value"] == 3
 
 
 # --- merging ------------------------------------------------------------------

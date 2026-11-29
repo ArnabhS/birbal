@@ -518,14 +518,14 @@ def test_dots_alone_are_not_an_answer(fresh_store, monkeypatch):
 
 
 @pytest.mark.parametrize("phrase,terms,deal,expected", [
-    # "12 mahina" is the duration; nobody said the rate is per year
+    # Periods and durations are the model's call (decided 29 Nov 2026): not checked.
     ("12 महीना।", {"rate_value": 3.0, "rate_period": "year", "duration_months": 12.0},
-     {"rate_value": 3.0, "rate_period": "unknown"}, {"rate_value": 3.0, "rate_period": "unknown",
+     {"rate_value": 3.0, "rate_period": "unknown"}, {"rate_value": 3.0, "rate_period": "year",
                                                     "duration_months": 12.0}),
     ("साल का, साल का।", {"rate_period": "year"}, {"rate_value": 3.0, "rate_period": "unknown"},
      {"rate_period": "year"}),
-    # a duration remembered from an earlier what-if is not in this phrase
-    ("Bank से कितना लगता है?", {"duration_months": 6.0}, {"principal": 20000.0}, {}),
+    ("बोल रहा है कि छह महीने का 10%.", {"rate_value": 10.0, "rate_period": "half_year"}, {},
+     {"rate_value": 10.0, "rate_period": "half_year"}),
     # the words say 3; the model said 2
     ("teen rupaye sainkda mahina", {"rate_value": 2.0, "rate_period": "month"}, {},
      {"rate_value": 3.0, "rate_period": "month"}),

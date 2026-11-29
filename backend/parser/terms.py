@@ -35,7 +35,7 @@ class Terms(TypedDict, total=False):
     source_spans: dict         # which words produced which term
 
 
-_MONTHS_PER = {"month": 1.0, "quarter": 3.0, "year": 12.0, "week": 12 / 52, "day": 1 / 30}
+_MONTHS_PER = {"month": 1.0, "quarter": 3.0, "half_year": 6.0, "year": 12.0, "week": 12 / 52, "day": 1 / 30}
 _FEE_WORDS = {"fee", "fees", "charge", "charges"}
 # "100 din" is a duration; "roz 100" or "100 rupaye roz" is a daily instalment.
 _PLAIN_DAY_WORDS = {"din", "dino", "dinon", "day", "days", "दिन", "दिनों", "দিন"}
@@ -307,7 +307,7 @@ def _free_period(u: _Utterance, terms: Terms, out: dict, is_question: bool) -> N
     free = {
         i: u.free_period(i)
         for i in range(len(u.tokens))
-        if i not in u.used_tokens and u.free_period(i) in ("month", "quarter", "year")
+        if i not in u.used_tokens and u.free_period(i) in ("month", "quarter", "half_year", "year")
     }
     if len(set(free.values())) != 1:  # none, or "mahine ka ya saal ka?"
         return

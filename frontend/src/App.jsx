@@ -222,6 +222,11 @@ export default function App() {
       });
     } else if (msg.type === "ask_end") {
       setWorking(false);
+      // The AI didn't answer (free limit reached, outage): say so once, calmly.
+      if (msg.error === "ai unavailable" && !io.current.aiBusyShown) {
+        io.current.aiBusyShown = true;
+        showNotice(t(now.current.ui, "aiBusy"), null, "ai");
+      }
       if (msg.text) {
         updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
         setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: msg.text }]);
