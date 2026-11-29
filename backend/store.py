@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS receipts (
     created_at TEXT NOT NULL,
     UNIQUE (deal_id, version)
 );
+-- The deal being heard right now, per browser, so a reload or reconnect keeps it.
+-- Extracted terms and receipt-flow state only; never audio or what was said.
+CREATE TABLE IF NOT EXISTS live_sessions (
+    owner TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY,
     deal_id INTEGER NOT NULL REFERENCES deals(id) ON DELETE CASCADE,
@@ -181,6 +188,31 @@ class Store:
              "confirmed_by_lender": bool(r["confirmed_by_lender"])}
             for r in rows
         ]
+
+    # --- the live deal, kept across reconnects -----------------------------------------
+
+    def save_live(self, owner: str, state: dict) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO live_sessions (owner, state_json, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(owner) DO UPDATE SET state_json = excluded.state_json, "
+                "updated_at = excluded.updated_at",
+                (owner, json.dumps(state, ensure_ascii=False), now_iso()))
+
+    def load_live(self, owner: str, max_age: timedelta) -> dict | None:
+        """The live deal saved for this owner, if it was touched within max_age."""
+        with self.lock:
+            row = self.conn.execute("SELECT state_json, updated_at FROM live_sessions WHERE owner = ?",
+                                    (owner,)).fetchone()
+        if row is None:
+            return None
+        if datetime.now(timezone.utc) - datetime.fromisoformat(row["updated_at"]) > max_age:
+            return None
+        try:
+            state = json.loads(row["state_json"])
+        except ValueError:
+            return None
+        return state if isinstance(state, dict) else None
 
     # --- demo data --------------------------------------------------------------------
 

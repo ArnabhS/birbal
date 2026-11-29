@@ -64,7 +64,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 - **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Whisper on Groq (each phrase goes through our server to Groq, in the US; Groq says it doesn't keep inputs by default but may log them for up to 30 days), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
-- **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
+- **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks. The deal you are in the middle of (its terms, not your words) is kept there for 6 hours, so reloading the page doesn't lose it; *New deal* clears it.
 - Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
 ## How it works

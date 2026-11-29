@@ -14,6 +14,7 @@ import re
 import secrets
 import time
 import uuid
+from datetime import timedelta
 from urllib.parse import urlparse
 from pathlib import Path
 
@@ -38,6 +39,10 @@ _CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 OWNER_COOKIE = "birbal_owner"
+# A deal being heard survives a reload or reconnect for this long.
+LIVE_DEAL_KEPT = timedelta(hours=6)
+# Turns of conversation the AI sees (in memory only, per connection; never saved).
+HISTORY_TURNS = 6
 
 
 def owner_for(value: str) -> str | None:
@@ -284,6 +289,42 @@ async def scribe_token(request: Request) -> JSONResponse:
     return JSONResponse(token, headers={"Cache-Control": "no-store"})
 
 
+def new_session(owner: str | None) -> dict:
+    """A live session; with an owner cookie, the deal heard so far is restored."""
+    sid = uuid.uuid4().hex
+    session = {"id": sid, "owner": owner or sid, "has_owner_cookie": bool(owner),
+               "lang": "hi-Latn", "deal": {}, "memory": {}, "history": []}
+    saved = get_store().load_live(owner, LIVE_DEAL_KEPT) if owner else None
+    if saved:
+        session["deal"] = saved.get("deal") if isinstance(saved.get("deal"), dict) else {}
+        session["memory"] = saved.get("memory") if isinstance(saved.get("memory"), dict) else {}
+    return session
+
+
+def save_session(session: dict) -> None:
+    """Keep the deal heard so far (terms and receipt-flow state, never words)."""
+    if session.get("has_owner_cookie"):
+        deal = {k: v for k, v in (session.get("deal") or {}).items() if k != "source_spans"}
+        get_store().save_live(session["owner"], {"deal": deal, "memory": session.get("memory") or {}})
+
+
+def handle_and_save(session: dict, msg: dict) -> dict | None:
+    """Handle a message, and save the deal before the reply goes out, so a reload
+    straight after a whisper still finds it."""
+    reply = handle_message(session, msg)
+    if msg.get("type") not in ("hello", "lang", "interim"):
+        save_session(session)
+    return reply
+
+
+def remember(session: dict, role: str, text: str | None) -> None:
+    """Recent turns for the AI, so it doesn't ask what was already answered."""
+    if text and text.strip():
+        history = session.setdefault("history", [])
+        history.append((role, text.strip()[:MAX_UTTERANCE_CHARS]))
+        del history[:-2 * HISTORY_TURNS]
+
+
 def handle_message(session: dict, msg: dict) -> dict | None:
     """One client message -> one reply (or None). Kept free of I/O for testing.
 
@@ -302,10 +343,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
             session["lang"] = lang
         if kind == "hello" and session.get("has_owner_cookie"):
             ensure_demo_deals(session["owner"])
-        return {"type": "ready", "lang": session["lang"], "session_id": session["id"]}
+        ready = {"type": "ready", "lang": session["lang"], "session_id": session["id"]}
+        if kind == "hello" and session.get("deal"):  # a deal restored after a reload
+            ready["deal"] = public_deal(session["deal"])
+            ready["heard"] = whisper_heard(session)
+        return ready
     if kind == "reset":
         session["deal"] = {}
         session["memory"] = {}
+        session["history"] = []
         return {"type": "reset"}
     if kind in ("receipt", "confirm"):
         intent = "make_receipt" if kind == "receipt" else (
@@ -357,22 +403,27 @@ def whisper_heard(session: dict) -> str | None:
     return whispers.heard_summary(session["deal"], session["lang"])
 
 
-async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> None:
-    """Stream the AI's answer token by token, then the whisper if it recorded terms."""
+async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> str:
+    """Stream the AI's answer token by token, then the whisper if it recorded terms.
+    Returns what Birbal said."""
     ip = websocket.client.host if websocket.client else "unknown"
     if not _ask_limiter.allow(stt_wispr.client_key(ip)):
         obs.event("ask.limited", s=obs.short(session["id"]), u=obs.safe_id(msg_id))
         await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
                                    "error": "rate limited", "recorded": []})
-        return
+        return ""
+    said = ""
     async for event in agent.stream_answer(session, text, get_store(),
                                            log_id=(obs.short(session["id"]), obs.safe_id(msg_id))):
         if event["type"] == "ask_sentence":
             event = with_speech_ticket({**event, "lang": session["lang"]})
         await websocket.send_json({**event, "id": msg_id})
+        if event["type"] == "ask_end":
+            said = event.get("text") or ""
         if event["type"] == "ask_end" and event.get("recorded"):
             card = whisper_for_deal(session["deal"], session["lang"])
             if card:
+                said = " ".join(x for x in (said, card.get("speak")) if x)
                 await websocket.send_json({
                     "type": "result", "id": msg_id, "transcript": "", "highlights": [],
                     "deal": public_deal(session["deal"]), "confidence": "sure",
@@ -380,6 +431,7 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
                     "heard": whisper_heard(session),
                     "timings": {}, "server_ms": event.get("ms", 0),
                 })
+    return said
 
 
 @app.websocket("/ws")
@@ -389,12 +441,11 @@ async def live_socket(websocket: WebSocket) -> None:
         await websocket.close(code=1008)  # another site's page can't drive this socket
         return
     await websocket.accept()
-    sid = uuid.uuid4().hex
     owner = owner_for(websocket.cookies.get(OWNER_COOKIE, ""))
-    session = {"id": sid, "owner": owner or sid, "has_owner_cookie": bool(owner),
-               "lang": "hi-Latn", "deal": {}, "memory": {}}
-    s = obs.short(sid)
-    obs.event("ws.connect", s=s, returning=bool(owner))
+    session = await asyncio.to_thread(new_session, owner)
+    s = obs.short(session["id"])
+    obs.event("ws.connect", s=s, returning=bool(owner),
+              restored=[k for k in session["deal"] if k != "source_spans"])
     count = 0
     try:
         while True:
@@ -421,7 +472,7 @@ async def live_socket(websocket: WebSocket) -> None:
                           intent=obs.one_of(msg.get("intent"), {"get_balance", "play_receipt"}),
                           who=obs.one_of(msg.get("who"), {"lender", "user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.
-            reply = await asyncio.to_thread(handle_message, session, msg)
+            reply = await asyncio.to_thread(handle_and_save, session, msg)
             if reply is not None and reply.get("whisper"):
                 with_speech_ticket(reply["whisper"])
             if reply is not None:
@@ -433,8 +484,16 @@ async def live_socket(websocket: WebSocket) -> None:
                           deal=[k for k in reply.get("deal", {}) if k != "source_spans"],
                           voice_ticket=bool(w.get("speak_id")), ms=reply.get("server_ms"),
                           text=w.get("headline"))
+            said = None
             if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":
-                await stream_ask(websocket, session, reply["transcript"], reply.get("id"))
+                said = await stream_ask(websocket, session, reply["transcript"], reply.get("id"))
+            elif reply and reply.get("type") == "result":
+                said = (reply.get("whisper") or {}).get("speak")
+            if kind == "utterance" and reply and reply.get("type") == "result":
+                remember(session, "user", reply.get("transcript"))
+                remember(session, "assistant", said)
+            if reply and reply.get("confidence") == "ask":  # the AI may have recorded terms
+                await asyncio.to_thread(save_session, session)
     except WebSocketDisconnect:
         obs.event("ws.close", s=s, utterances=count)
 

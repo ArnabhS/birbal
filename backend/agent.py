@@ -303,11 +303,21 @@ def system_prompt(session: dict) -> str:
         "If a tool says something is not known, reply with one short question for the user "
         "to ask the lender.\n"
         "If the phrase is not about the loan or money, reply with nothing at all.\n"
+        "Earlier turns of this conversation come before the latest phrase. Never ask again "
+        "for something the user or the lender already answered there.\n"
         f"The deal so far (terms already heard): {json.dumps(deal, ensure_ascii=False)}"
     )
 
 
 # --- streaming with provider fallback --------------------------------------------------------
+
+
+def conversation(session: dict, text: str) -> list[tuple[str, str]]:
+    """Recent turns (kept in memory for this connection only), then the new phrase."""
+    history = [(role, t) for role, t in session.get("history") or []
+               if role in ("user", "assistant") and t]
+    return history + [("user", text)]
+
 
 
 def _chunk_text(chunk) -> str:
@@ -350,7 +360,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         try:
             agent = create_react_agent(model, make_tools(session, store, values, recorded),
                                        state_modifier=system_prompt(session))
-            events = agent.astream({"messages": [("user", text)]}, stream_mode="messages",
+            events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
             deadline = started + MAX_ANSWER_SECONDS
             try:

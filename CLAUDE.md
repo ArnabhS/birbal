@@ -66,7 +66,7 @@ Dockerfile rules:
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
 - **Say plainly where speech goes.** Every speech engine we use (Whisper on Groq, Wispr Flow, the browser's recognition) sends audio to a cloud service to turn it into text; with ElevenLabs, whisper text (not the user's speech) goes to ElevenLabs. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
 - **Say plainly what goes to the AI.** With an AI key set, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter as backup). Never audio, never the counterparty's name.
-- **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device.
+- **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device. The deal being heard right now (its terms, not the words) is also saved there for 6 hours (`live_sessions`), so a reload or reconnect keeps it. The AI sees the last 6 turns of the conversation, held in memory for that connection only, never saved.
 - **Listening is user-started.** No listening until the user presses start.
 - **Latency target:** under 2 seconds from end of phrase to start of whisper. The live path makes no network calls by default.
 

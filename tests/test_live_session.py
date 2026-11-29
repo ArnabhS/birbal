@@ -1,0 +1,117 @@
+"""Context: the deal being heard survives a reload, and the AI sees earlier turns,
+so Birbal doesn't ask again for what was already answered."""
+
+from datetime import timedelta
+
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+
+from backend import main
+from backend.adapters import llm
+from backend.main import app
+
+from test_agent import ScriptedModel
+
+OWNER = "owner-live-session-1"
+
+
+def say(ws, text, msg_id=1):
+    ws.send_json({"type": "utterance", "id": msg_id, "text": text})
+    return ws.receive_json()
+
+
+def hello(ws, lang="hi-Latn"):
+    ws.send_json({"type": "hello", "lang": lang})
+    return ws.receive_json()
+
+
+def test_deal_survives_a_reload():
+    client = TestClient(app, cookies={main.OWNER_COOKIE: OWNER})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        first = say(ws, "Bees hazaar le lo, teen rupaye sainkda")
+        assert first["whisper"]["missing"] == "period"
+
+    # The page reloads (or the server restarts): a new socket, the same browser.
+    with client.websocket_connect("/ws") as ws:
+        ready = hello(ws)
+        assert ready["deal"]["principal"] == 20000 and ready["deal"]["rate_value"] == 3
+        assert ready["heard"]
+        # Answering the question it asked before the reload completes the deal.
+        reply = say(ws, "mahine ka")
+        assert reply["confidence"] == "sure"
+        assert "36%" in reply["whisper"]["headline"]
+
+
+def test_new_deal_clears_the_saved_deal():
+    client = TestClient(app, cookies={main.OWNER_COOKIE: OWNER})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        say(ws, "Bees hazaar le lo, teen rupaye sainkda")
+        ws.send_json({"type": "reset"})
+        ws.receive_json()
+    with client.websocket_connect("/ws") as ws:
+        assert "deal" not in hello(ws)
+
+
+def test_no_cookie_no_restore():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        say(ws, "Bees hazaar le lo, teen rupaye sainkda")
+    with client.websocket_connect("/ws") as ws:
+        assert "deal" not in hello(ws)
+
+
+def test_saved_deal_expires_and_holds_no_words(fresh_store):
+    fresh_store.save_live(OWNER, {"deal": {"principal": 20000}, "memory": {}})
+    assert fresh_store.load_live(OWNER, timedelta(hours=6)) == {"deal": {"principal": 20000}, "memory": {}}
+    assert fresh_store.load_live(OWNER, timedelta(seconds=-1)) is None
+    assert fresh_store.load_live("someone-else", timedelta(hours=6)) is None
+
+
+def test_what_was_said_is_not_saved(fresh_store):
+    client = TestClient(app, cookies={main.OWNER_COOKIE: OWNER})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        say(ws, "Bees hazaar le lo, teen rupaye sainkda")
+    row = fresh_store.conn.execute("SELECT state_json FROM live_sessions").fetchone()
+    assert "hazaar" not in row["state_json"] and "Poochho" not in row["state_json"]
+
+
+class RecordingModel(ScriptedModel):
+    seen: list = []
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        self.seen.append([(m.type, m.content) for m in messages])
+        async for chunk in super()._astream(messages, stop, run_manager, **kwargs):
+            yield chunk
+
+
+def test_ai_sees_earlier_turns(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_MODEL", "test-model")
+    model = RecordingModel(script=[AIMessage(content="Theek hai.")], seen=[])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        first = say(ws, "Bees hazaar le lo, teen rupaye sainkda")
+        question = first["whisper"]["speak"]
+        reply = say(ws, "Agar chhe mahine mein lautaun to kitna?", 2)
+        assert reply["confidence"] == "ask"
+        while ws.receive_json()["type"] != "ask_end":
+            pass
+    turns = model.seen[0]
+    assert turns[0][0] == "system"
+    assert [t for t, _ in turns[1:]] == ["human", "ai", "human"]
+    assert "hazaar" in turns[1][1] and turns[2][1] == question
+    assert "chhe mahine" in turns[3][1]
+
+
+def test_history_is_capped():
+    session = {"history": []}
+    for i in range(40):
+        main.remember(session, "user", f"phrase {i}")
+    assert len(session["history"]) == 2 * main.HISTORY_TURNS
+    assert session["history"][-1] == ("user", "phrase 39")
