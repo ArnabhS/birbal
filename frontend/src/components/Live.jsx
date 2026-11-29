@@ -14,7 +14,7 @@ const num = (x) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) 
 function rateText(deal, lang) {
   if (deal.rate_value === undefined) return null;
   const basis = deal.rate_basis === "per_hundred" ? ` ${t(lang, "perHundred")}` : "%";
-  const periods = { month: "perMonth", year: "perYear", week: "perWeek", day: "perDay" };
+  const periods = { month: "perMonth", quarter: "perQuarter", year: "perYear", week: "perWeek", day: "perDay" };
   const period = periods[deal.rate_period];
   return { value: `${num(deal.rate_value)}${basis}`, missing: period ? null : "?", extra: period ? t(lang, period) : null };
 }

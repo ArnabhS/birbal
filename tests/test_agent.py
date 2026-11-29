@@ -648,3 +648,9 @@ def test_only_answers_to_a_waiting_question_skip_the_ai():
     assert not memory.answers_waiting_question("chai piyoge?", "hi-Latn", flow)
     assert not memory.answers_waiting_question("haan", "hi-Latn", {})  # nothing waiting
     assert memory.answers_waiting_question("haan mil gaya", "hi-Latn", {"pending_payment": {"id": 1}})
+
+
+def test_quarter_is_a_period_the_ai_can_save():
+    kept, notes_ = agent.check_terms({"rate_period": "quarter"}, "Quarterly বলছে।", "bn",
+                                     {"rate_value": 3.0, "rate_period": "unknown"})
+    assert kept == {"rate_period": "quarter"} and not notes_

@@ -25,6 +25,7 @@ CONCEPTS = {
     "YEAR": ["year", "years", "yearly", "annual", "annually"],
     "WEEK": ["week", "weeks", "weekly"],
     "DAY": ["day", "days", "daily"],
+    "QUARTER": ["quarter", "quarters", "quarterly"],
     "INTEREST": ["interest"],
     "INSTAL": ["installment", "installments", "instalment", "instalments", "emi", "emis"],
     "EVERY": ["every", "each", "per"],

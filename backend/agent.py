@@ -241,6 +241,8 @@ def cost_figures(deal: dict) -> dict:
 PERIOD_CUES = {
     "month": ("mahin", "mahee", "maheen", "month", "महीन", "महिन", "मासिक", "মাস", "maas", "mash"),
     "year": ("saal", "sal ", "salana", "year", "annual", "साल", "वर्ष", "বছর", "bochor", "bachhar"),
+    "quarter": ("quarter", "timahi", "timaahi", "traimasik", "तिमाही", "त्रैमासिक", "क्वार्टर",
+                "ত্রৈমাসিক", "কোয়ার্টার", "teen mahine", "तीन महीने", "তিন মাস"),
     "week": ("hafta", "hafte", "week", "हफ्त", "हफ़्त", "सप्ताह", "সপ্তাহ", "shoptah"),
     "day": ("din", "roz", "daily", "day", "दिन", "रोज़", "रोज", "দিন", "roj"),
 }
@@ -336,7 +338,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         principal: float | None = None,
         rate_value: float | None = None,
         rate_basis: Literal["per_hundred", "percent"] | None = None,
-        rate_period: Literal["month", "year", "week", "day", "unknown"] | None = None,
+        rate_period: Literal["month", "quarter", "year", "week", "day", "unknown"] | None = None,
         instalment: float | None = None,
         instalment_period: Literal["day", "week", "month"] | None = None,
         instalment_count: int | None = None,
@@ -348,7 +350,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         borrower asked for once the lender agrees ("20,000 chahiye" then "le lo"). Not a
         counter-offer still being argued, a figure someone rejects, or a what-if. Pass
         only terms that are new or changed. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
-        rate_period: unknown unless per month or per year was said. deduction: rupees cut
+        rate_period: unknown unless the period was said (quarter = every three months). deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
         the rate. Shows the cost, or the question to ask, on screen. When the deal is
         complete, returns the cost as {placeholders}."""
@@ -392,7 +394,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     @tool
     def loan_cost(principal: float | None = None, rate_value: float | None = None,
-                  rate_period: Literal["month", "year"] | None = None,
+                  rate_period: Literal["month", "quarter", "year"] | None = None,
                   months: float | None = None) -> dict:
         """Cost at a simple interest rate; missing values come from the deal. For what-if
         questions. Results: {principal} {annual_rate} {months} {interest} {total}
@@ -406,7 +408,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         months = months or d.get("duration_months") or 12
         if not principal:
             return {"unknown": "amount"}
-        if not rate_value or rate_period not in ("month", "year"):
+        if not rate_value or rate_period not in ("month", "quarter", "year"):
             return {"unknown": "per month or per year"}
         annual = calculator.annual_rate(rate_value, rate_period)
         interest = calculator.simple_interest(principal, annual, months)

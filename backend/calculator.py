@@ -15,8 +15,8 @@ from decimal import ROUND_HALF_UP, Decimal
 # https://www.pib.gov.in/PressReleasePage.aspx?PRID=2131989).
 BANK_REFERENCE_RATE = 7.0
 
-PERIODS_PER_YEAR = {"day": 365, "week": 52, "month": 12, "year": 1}
-MONTHS_PER_PERIOD = {"day": 12 / 365, "week": 12 / 52, "month": 1, "year": 12}
+PERIODS_PER_YEAR = {"day": 365, "week": 52, "month": 12, "quarter": 4, "year": 1}
+MONTHS_PER_PERIOD = {"day": 12 / 365, "week": 12 / 52, "month": 1, "quarter": 3, "year": 12}
 
 # Plausibility limits: above these the confidence gate confirms before computing.
 MAX_ANNUAL_RATE = 120.0          # 10 per hundred per month
@@ -291,8 +291,9 @@ def due_dates(start: date, period: str, count: int) -> list[date]:
     """Due date of each of the first `count` payments after `start`."""
     if period == "month":
         return [add_months(start, k) for k in range(1, count + 1)]
-    if period == "year":
-        return [add_months(start, 12 * k) for k in range(1, count + 1)]
+    if period in ("quarter", "year"):
+        step = MONTHS_PER_PERIOD[period]
+        return [add_months(start, step * k) for k in range(1, count + 1)]
     days = {"week": 7, "day": 1}.get(period)
     if days is None:
         return []

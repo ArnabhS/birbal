@@ -401,12 +401,13 @@ Rate phrases:
 
 - "teen rupaye sainkda", "3 rupaye saikda", "3 ka byaj", "3 rupaye per hundred" → `rate_value=3, rate_basis=per_hundred`. The period defaults to `unknown` unless the phrase says mahina/month/mahine or saal/year/salana. **Unknown period → ask.** Do not assume per month even though it is common.
 - "3 percent", "3 pratishat" → `rate_basis=percent`.
+- Periods: month, year, week, day and **quarter** ("quarterly", "timahi", "traimasik", "तिमाही", "ত্রৈমাসিক"); a quarterly rate is ×4 a year.
 
 Instalment and deduction phrases: "har hafte 1,500", "1,500 mahina", "das hafte", "advance kaat ke", "15% katega".
 
 ## Calculator spec (`calculator.py`, pure functions, fully tested)
 
-- `annual_rate(rate_value, rate_period)`: per month → x12 (simple, not compounded); per year → as is.
+- `annual_rate(rate_value, rate_period)`: per month → x12, per quarter → x4 (simple, not compounded); per year → as is.
 - `simple_interest(principal, annual_rate, months)`.
 - `flat_instalment_cost(principal_received, instalment, count)`: total repaid, extra paid.
 - `effective_annual_rate(principal_received, instalment, count, period)`: solve for the periodic rate by bisection on the annuity equation, annualise as `(1 + r) ** periods_per_year - 1`. No numpy.

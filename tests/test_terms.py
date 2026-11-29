@@ -347,3 +347,32 @@ def test_source_spans_point_at_the_words():
 ])
 def test_mixed_and_transliterated(text, lang, expected):
     check(text, lang, expected)
+
+
+# --- quarterly rates (29 Nov: "Quarterly বলছে" was read as per month) ---------------------
+
+
+import pytest  # noqa: E402
+
+from backend.parser.terms import parse_terms as _parse  # noqa: E402
+
+
+@pytest.mark.parametrize("text,lang", [
+    ("bees hazaar, teen percent quarterly", "hi-Latn"),
+    ("bees hazaar, teen percent timahi", "hi-Latn"),
+    ("बीस हज़ार, तीन प्रतिशत तिमाही", "hi"),
+    ("twenty thousand at three percent a quarter", "en"),
+    ("কুড়ি হাজার টাকা, তিন শতাংশ ত্রৈমাসিক", "bn"),
+])
+def test_quarterly_rate(text, lang):
+    terms = _parse(text, lang)
+    assert terms["rate_value"] == 3 and terms["rate_period"] == "quarter"
+
+
+def test_quarterly_answers_the_period_question():
+    from backend.graph import run_live
+
+    s = {"id": "s", "owner": "o", "lang": "bn", "deal": {}, "memory": {}}
+    assert run_live(s, "২০,০০০ টাকা loan নিচ্ছি, 3% rate.")["whisper"]["missing"] == "period"
+    w = run_live(s, "Quarterly বলছে।")["whisper"]
+    assert s["deal"]["rate_period"] == "quarter" and w["headline"] == "বছরে 12%"

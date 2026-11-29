@@ -231,3 +231,12 @@ def test_due_dates_and_on_time():
                 {"amount": 1500, "paid_on": date(2026, 1, 26)}]  # second is 2 days late
     assert calc.on_time(payments, start, "week") == (1, 2)
     assert calc.on_time(payments, start, None) == (0, 0)
+
+
+def test_quarterly_rate_is_four_times_a_year():
+    from backend import calculator
+
+    assert calculator.annual_rate(3, "quarter") == 12
+    cost = calculator.deal_cost({"principal": 20000, "rate_value": 3, "rate_basis": "percent",
+                                 "rate_period": "quarter", "duration_months": 12})
+    assert cost["annual_rate"] == 12 and cost["interest"] == 2400

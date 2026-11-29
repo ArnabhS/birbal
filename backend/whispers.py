@@ -336,6 +336,8 @@ _TERM_WORDS = {
     "en": ("per hundred", "percent", "a month", "a year", "every week", "a day", "months", "payments"),
     "bn": ("টাকা শতকরা", "শতাংশ", "মাসে", "বছরে", "প্রতি সপ্তাহে", "রোজ", "মাস", "কিস্তি"),
 }
+# "Every three months", in each language (its own table: _TERM_WORDS is unpacked by position).
+_PER_QUARTER = {"hi-Latn": "timahi", "hi": "तिमाही", "en": "a quarter", "bn": "ত্রৈমাসিক"}
 
 MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
     "hi-Latn": {
@@ -430,7 +432,8 @@ def _terms_phrase(terms: dict, lang: str, spoken: bool) -> str:
     lang = template_lang(lang)
     ph, pct, per_month, per_year, per_week, per_day, months_w, kist_w = _TERM_WORDS[lang]
     money = (lambda v: spoken_amount(v, lang)) if spoken else format_inr
-    per = {"month": per_month, "year": per_year, "week": per_week, "day": per_day}
+    per = {"month": per_month, "year": per_year, "week": per_week, "day": per_day,
+           "quarter": _PER_QUARTER[lang]}
     parts = []
     if "principal" in terms:
         parts.append(money(terms["principal"]))
