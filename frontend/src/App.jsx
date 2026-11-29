@@ -128,6 +128,8 @@ export default function App() {
       serverMs: msg.server_ms, nodes: msg.timings,
     });
     setWorking(false);
+    // The server heard another language (a Bengali phrase with Hinglish picked): follow it.
+    if (msg.lang && msg.lang !== now.current.lang) changeLanguage(msg.lang);
     if (msg.deal) setDeal(msg.deal);
     if (msg.transcript) {
       const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";

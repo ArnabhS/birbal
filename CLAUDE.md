@@ -361,7 +361,7 @@ Responsive from 360 px wide, visible keyboard focus, tap targets 48 px or larger
 
 ## Languages
 
-The user picks a language once at setup. Wispr Flow detects one language per dictation, requires Hinglish to be selected explicitly, and can't identify Tamil or Bengali from speech alone, so always pass the selected language.
+The user picks a language once at setup, and Birbal follows what is actually spoken: each phrase's script (`parser.text.script_language`) sets the reply language, so a Bengali phrase gets a Bengali reply and voice even with Hinglish picked, and the picker follows. Devanagari never moves between Hindi and Hinglish; Latin and Urdu script never switch (speech engines sometimes write short Hindi in Urdu script). Wispr Flow detects one language per dictation, requires Hinglish to be selected explicitly, and can't identify Tamil or Bengali from speech alone, so always pass the selected language.
 
 | Tier | Languages | Parser | Whisper templates |
 |---|---|---|---|

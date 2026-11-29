@@ -49,3 +49,39 @@ def tokenize(normalized: str) -> list[str]:
 
 def is_digit_token(tok: str) -> bool:
     return bool(tok) and tok[0].isdigit()
+
+
+# Indian scripts and the language Birbal replies in when a phrase is written in one.
+# Devanagari covers Hindi and Hinglish (and Marathi), so it never moves between them;
+# Latin text could be English or Hinglish, and Urdu script is what speech engines
+# sometimes produce for short Hindi phrases, so neither switches the language.
+_SCRIPTS = (
+    ((0x0980, 0x09FF), "bn"), ((0x0B80, 0x0BFF), "ta"), ((0x0C00, 0x0C7F), "te"),
+    ((0x0C80, 0x0CFF), "kn"), ((0x0D00, 0x0D7F), "ml"), ((0x0A80, 0x0AFF), "gu"),
+    ((0x0A00, 0x0A7F), "pa"), ((0x0900, 0x097F), "deva"),
+)
+_DEVANAGARI_LANGS = {"hi", "hi-Latn", "mr"}
+
+
+def script_language(text: str, current: str) -> str:
+    """The language to reply in, from the script of what was heard: a Bengali phrase
+    gets a Bengali reply even if the picker says Hinglish."""
+    counts: dict[str, int] = {}
+    letters = 0
+    for ch in text:
+        if not ch.isalpha():
+            continue
+        letters += 1
+        code = ord(ch)
+        for (lo, hi), lang in _SCRIPTS:
+            if lo <= code <= hi:
+                counts[lang] = counts.get(lang, 0) + 1
+                break
+    if not counts:
+        return current
+    lang, n = max(counts.items(), key=lambda kv: kv[1])
+    if n < 3 or n * 2 < letters:  # mostly Latin, or a stray word: keep the language
+        return current
+    if lang == "deva":
+        return current if current in _DEVANAGARI_LANGS else "hi"
+    return lang

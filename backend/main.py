@@ -26,6 +26,7 @@ from . import agent, memory, notes, obs, whispers
 from .adapters import llm
 from .adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
+from .parser.text import script_language
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
 
@@ -358,9 +359,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         # With an AI key the agent hears every phrase (main.py streams its answer);
         # without one, the rules and templates do the job. A yes or no to what Birbal
         # is waiting for (receipt read-back, payment received?) always goes to the rules.
+        # Reply in the language that was spoken (by its script), whatever the picker says.
+        heard_lang = script_language(text, session["lang"])
+        switched = heard_lang != session["lang"]
+        session["lang"] = heard_lang
         waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
         reply = ai_turn(session, text) if agent.available() and not waiting else run_live(session, text)
         reply["id"] = msg.get("id")
+        if switched:
+            reply["lang"] = heard_lang  # the browser switches its picker and voice too
         return reply
     return None
 
