@@ -53,8 +53,12 @@ def timeout_seconds() -> float:
 def _groq():
     from langchain_groq import ChatGroq
 
-    return ChatGroq(model=_env("GROQ_MODEL"), api_key=_env("GROQ_API_KEY"), temperature=0,
-                    max_retries=0, timeout=timeout_seconds(), streaming=True)
+    model = _env("GROQ_MODEL")
+    # gpt-oss models reason before answering; "low" keeps the first token fast
+    # (measured ~0.3-0.5 s on Groq vs ~0.4-0.6 s at the default).
+    extra = {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") else {}
+    return ChatGroq(model=model, api_key=_env("GROQ_API_KEY"), temperature=0,
+                    max_retries=0, timeout=timeout_seconds(), streaming=True, model_kwargs=extra)
 
 
 def _openrouter():

@@ -3,6 +3,18 @@ import pytest
 from backend import store
 
 
+PROVIDER_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY",
+                 "OPENROUTER_MODEL", "LLM_TIMEOUT_SECONDS"]
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys(monkeypatch):
+    """Tests never see real keys from .env, so they never call a real service.
+    Tests that need a provider set fake values themselves."""
+    for var in PROVIDER_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def fresh_store(tmp_path, monkeypatch):
     """Every test gets its own empty SQLite file; nothing touches /data."""

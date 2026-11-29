@@ -240,7 +240,7 @@ All optional. The app runs fully without any of them. `.env.example` is the sour
   - whichever one is set when only one is,
   - `None` when neither is, and the ask path and Tier 2/3 extraction show "AI key not set".
 - Fall back on timeout (`LLM_TIMEOUT_SECONDS`), rate limit (429) or server error from Groq. Log which provider answered, never the prompt contents with personal details.
-- Both models must support tool calling, because the ReAct ask path uses tools. Model names stay in env vars; don't hard-code them.
+- Both models must support tool calling, because the ReAct ask path uses tools. Model names stay in env vars; don't hard-code them in code. `docker-compose.yml` and `.env.example` default them to free-tier models with tool calling, checked on 29 Nov 2026: `openai/gpt-oss-120b` (Groq: production, free-plan limits about 30 requests and 8K tokens a minute) and `google/gemma-4-31b-it:free` (OpenRouter). Recheck before the deadline: free model lists change.
 - The LLM only extracts terms or chooses tools. It never computes or states a number (see product rules).
 
 ## UI and design

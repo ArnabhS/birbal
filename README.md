@@ -29,9 +29,11 @@ The key stays on the server: the browser gets a 10-minute Wispr Flow token from 
 Birbal understands deals with fast offline rules. When the rules can't follow a phrase, it can hand it to an AI model, if you set one up in `.env`:
 
 ```sh
-GROQ_API_KEY=...        GROQ_MODEL=...         # a Groq model that supports tool calling
-OPENROUTER_API_KEY=...  OPENROUTER_MODEL=...   # backup if Groq fails or is slow
+GROQ_API_KEY=...         # free tier at console.groq.com
+OPENROUTER_API_KEY=...   # backup if Groq fails or is slow; free models at openrouter.ai
 ```
+
+The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `google/gemma-4-31b-it:free` on OpenRouter. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when Groq's limit is hit, OpenRouter answers instead.
 
 The AI is used for what-if questions (*"Agar chhe mahine mein lautaun to?"*), phrasing the rules don't catch, and languages without offline rules (Tamil, Telugu, Marathi and others). Its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same question goes to OpenRouter.
 

@@ -105,6 +105,18 @@ def test_digits_written_by_the_model_are_removed():
     assert not re.search(r"[0-9०-९]", d)
 
 
+def test_currency_word_after_a_money_placeholder_is_dropped():
+    out = agent.AnswerStream({"interest": ("₹3,600", "3 hazaar 600 rupaye")})
+    display = ""
+    sentences = []
+    for piece in ["Byaaj {interest}", " ", "rupee", " hoga."]:
+        d, s = out.feed(piece)
+        display += d
+        sentences += s
+    assert display == "Byaaj ₹3,600  hoga."
+    assert sentences == ["Byaaj 3 hazaar 600 rupaye  hoga."]
+
+
 def test_unknown_placeholder_is_dropped():
     out = agent.AnswerStream({})
     d, _ = out.feed("Byaaj {made_up} hai.")

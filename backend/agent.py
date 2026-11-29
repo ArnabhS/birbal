@@ -56,6 +56,8 @@ QUESTION_CUES = {
 HYPOTHETICAL_CUES = {"agar", "if", "अगर", "যদি", "jodi", "suppose"}
 
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
+# A money placeholder already says "rupaye"; drop a currency word the model adds after it.
+_CURRENCY_AFTER = re.compile(r"^(\s*)(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
 _SENTENCE_END = re.compile(r"[.!?।]")
 
 
@@ -114,6 +116,7 @@ class AnswerStream:
         self.pending = ""
         self.display = ""
         self.spoken_sentence = ""
+        self.after_money = False
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         self.pending += chunk
@@ -138,6 +141,7 @@ class AnswerStream:
             d, s = self.values.get(name, ("", ""))
             display += d
             self.spoken_sentence += s
+            self.after_money = name in MONEY_KEYS
         self.display += display
         return display, sentences
 
@@ -151,7 +155,14 @@ class AnswerStream:
         return display, sentences + ([rest] if rest else [])
 
     def _model_text(self, text: str) -> tuple[str, list[str]]:
-        text = _MODEL_DIGITS.sub("", text)
+        if self.after_money:
+            if not text.strip():  # only whitespace so far: keep watching
+                return self._split(text)
+            text = _CURRENCY_AFTER.sub(r"\1", text)
+            self.after_money = False
+        return self._split(_MODEL_DIGITS.sub("", text))
+
+    def _split(self, text: str) -> tuple[str, list[str]]:
         sentences = []
         start = 0
         for m in _SENTENCE_END.finditer(text):
@@ -285,7 +296,8 @@ def system_prompt(session: dict) -> str:
         "Facts and questions only. Never tell the user to accept, reject, take or refuse a loan.\n"
         "Never write a digit or a number word yourself. For every amount, rate, count or "
         "date, call a tool and refer to its result with a {placeholder} named exactly like a "
-        "key in the tool's result, for example {interest} or {annual_rate}.\n"
+        "key in the tool's result, for example {interest} or {annual_rate}. Money "
+        "placeholders already include the currency: never write rupee, rupaye or ₹ after them.\n"
         "If the user just stated loan terms, call record_terms with what was said and then "
         "reply with nothing at all.\n"
         "If a tool says something is not known, reply with one short question for the user "
