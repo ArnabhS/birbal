@@ -29,8 +29,8 @@ export function TranscriptLine({ line }) {
 function Bar({ label, value, max, tone }) {
   const pct = Math.max(2, Math.min(100, (value / max) * 100));
   return (
-    <div className="grid grid-cols-[8.5em_1fr_3.6em] items-center gap-2.5">
-      <span className="text-sm leading-tight text-ink-soft">{label}</span>
+    <div className="grid grid-cols-[6.5em_1fr_3.2em] items-center gap-2 lg:grid-cols-[8.5em_1fr_3.6em] lg:gap-2.5">
+      <span className="text-[13px] leading-tight text-ink-soft lg:text-sm">{label}</span>
       <span className="h-2.5 overflow-hidden rounded-full bg-paper">
         <span
           className={cx("block h-full origin-left rounded-full motion-safe:animate-bar-grow", tone === "their" ? "bg-sindoor" : "bg-bank")}
@@ -60,24 +60,24 @@ export function WhisperCard({ whisper: w, lang, latency }) {
     const question = rest.length ? rest.join(": ") : w.headline;
     return (
       <section aria-live="assertive" aria-atomic="true"
-        className="mt-5 rounded border-2 border-ink bg-haldi px-5 pb-5 pt-4 shadow-pin motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
+        className="mt-5 rounded border-2 border-ink bg-haldi px-4 pb-4 pt-3 lg:px-5 lg:pb-5 lg:pt-4 shadow-pin motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
         <p className="label text-ink">{rest.length ? cue : t(lang, "askLabel")}</p>
-        {w.heard && <p className="m-0 mt-1 font-serif text-xl italic leading-tight">“{w.heard}”</p>}
-        <p className="poster m-0 mt-2 text-2xl motion-safe:animate-figure-in">{question}</p>
+        {w.heard && <p className="m-0 mt-1 font-serif text-lg italic leading-tight lg:text-xl">“{w.heard}”</p>}
+        <p className="poster m-0 mt-2 text-[30px] motion-safe:animate-figure-in lg:text-2xl">{question}</p>
       </section>
     );
   }
   const [figure, unit] = splitFigure(w.headline);
   return (
     <section aria-live="assertive" aria-atomic="true"
-      className="pinned mt-5 px-5 pb-5 pt-4 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
+      className="pinned mt-5 px-4 pb-4 pt-3 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)] lg:px-5 lg:pb-5 lg:pt-4">
       <p className="label">{t(lang, "heardLabel")}</p>
       {w.heard && (
-        <p className="m-0 mt-1 font-serif text-[28px] italic leading-[1.1] motion-safe:animate-heard-in">“{w.heard}.”</p>
+        <p className="m-0 mt-1 font-serif text-[22px] italic leading-[1.1] motion-safe:animate-heard-in lg:text-[28px]">“{w.heard}.”</p>
       )}
       <div className="mt-1 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
-        <span className="poster text-[88px] text-sindoor tabular-nums">{figure}</span>
-        {unit && <span className="pb-3 font-serif text-[26px] italic leading-none">{unit}.</span>}
+        <span className="poster text-[64px] text-sindoor tabular-nums lg:text-[88px]">{figure}</span>
+        {unit && <span className="pb-2 font-serif text-[20px] italic leading-none lg:pb-3 lg:text-[26px]">{unit}.</span>}
       </div>
       {w.bars && (
         <div className="mt-3 grid gap-2">
@@ -91,7 +91,7 @@ export function WhisperCard({ whisper: w, lang, latency }) {
         </ul>
       )}
       {w.say && (
-        <p className="poster m-0 mt-4 text-[26px] leading-[1.15]"><span className="bar">{w.say}</span></p>
+        <p className="poster m-0 mt-3 text-[21px] leading-[1.2] lg:mt-4 lg:text-[26px] lg:leading-[1.15]"><span className="bar">{w.say}</span></p>
       )}
       {latency !== null && latency !== undefined && (
         <p className="label m-0 mt-3 text-right normal-case tracking-[0.06em] tabular-nums">
@@ -120,13 +120,13 @@ function Stamp({ label, done, tapLabel, onTap }) {
 /** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
 export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay }) {
   return (
-    <section aria-live="polite" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
+    <section aria-live="polite" className="pinned mt-5 px-4 pb-4 pt-3 motion-safe:animate-card-in lg:px-5 lg:pb-5 lg:pt-4">
       {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
       <div className="mb-3 flex items-baseline justify-between gap-2 border-b-[3px] border-double border-ink pb-1.5">
-        <span className="poster text-2xl">{t(lang, "receipt")}</span>
+        <span className="poster text-[28px] lg:text-2xl">{t(lang, "receipt")}</span>
         {saved && <span className="label tabular-nums text-ink">{r.date_text}</span>}
       </div>
-      <p className="m-0 font-serif text-[26px] italic leading-[1.2]">{r.readback}</p>
+      <p className="m-0 font-serif text-[21px] italic leading-[1.2] lg:text-[26px]">{r.readback}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
         <Stamp label={t(lang, "youYes")} done={saved || r.user} tapLabel={t(lang, "tapYou")}
           onTap={onTap && (() => onTap("user"))} />
@@ -203,7 +203,7 @@ export function AskCard({ ask, lang }) {
   return (
     <section aria-live="polite" className="pinned mt-5 px-5 pb-4 pt-4">
       <p className="label m-0 mb-1.5">{label}</p>
-      <p className="m-0 min-h-[1.3em] font-serif text-[24px] italic leading-snug">
+      <p className="m-0 min-h-[1.3em] font-serif text-[20px] italic leading-snug lg:text-[24px]">
         {ask.text}
         {!ask.done && <span aria-hidden="true" className="ml-1 inline-block h-[0.9em] w-[3px] translate-y-[2px] bg-sindoor motion-safe:animate-pulse" />}
       </p>

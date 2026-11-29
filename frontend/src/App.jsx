@@ -9,7 +9,7 @@ import {
 } from "./components/Live.jsx";
 import { Icon } from "./components/Chrome.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
-import { DemoPanel } from "./components/DemoPanel.jsx";
+import { DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pauseSpeaking, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, resumeSpeaking,
@@ -632,6 +632,7 @@ export default function App() {
             />
           )}
           */}
+          {playing && <DemoBar lang={ui} paused={paused} onPause={togglePause} onStop={stopDemo} />}
           <div className="px-2 pt-2"><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
             onNewDeal={() => { stopDemo(); newDeal(); goScreen("live"); }}
             onDemo={() => setDemoOpen(!demoOpen)} /></div>
