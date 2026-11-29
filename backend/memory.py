@@ -314,13 +314,14 @@ def _start_receipt(session: dict) -> dict:
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
     session["memory"]["flow"] = {
         "terms": terms, "readback": display, "counterparty": deal.get("counterparty", ""),
-        "lender_at": None, "user_at": None,
+        # Asking for the receipt is the borrower's yes; only the lender's is awaited.
+        "lender_at": None, "user_at": now_iso(),
     }
     return _card(
         "receipt_readback", lang, display,
-        f"{templates['announce']} {spoken_readback} {templates['ask_both']}",
-        receipt={"terms": terms, "readback": display, "lender": False, "user": False},
-        lines=[templates["announce"], templates["ask_both"]],
+        f"{templates['announce']} {spoken_readback} {templates['ask_lender']}",
+        receipt={"terms": terms, "readback": display, "lender": False, "user": True},
+        lines=[templates["announce"], templates["ask_lender"]],
     )
 
 

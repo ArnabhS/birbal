@@ -194,8 +194,7 @@ def test_receipt_and_payment_through_the_ai(fresh_store, monkeypatch):
     session = session_with_deal()
     turns = [
         ("deal pakki, likh lo", "make_receipt", {}, "receipt_readback"),
-        ("haan theek hai", "yes", {}, "receipt_confirm"),
-        ("haan", "yes", {}, "receipt_saved"),
+        ("haan theek hai", "yes", {}, "receipt_saved"),
         ("aaj do hazaar diye", "log_payment", {"amount": 2000}, "payment_logged"),
         ("haan mil gaya", "yes", {}, "payment_confirmed"),
         ("woh pandrah hazaar bol raha hai", "check_claim", {"amount": 15000}, "mismatch"),
@@ -222,7 +221,7 @@ def test_prompt_is_short_and_says_what_is_awaited():
     prompt = agent.system_prompt(session)
     assert len(prompt) < 1000 and "Waiting" not in prompt
     session["memory"]["flow"] = {"lender_at": None, "user_at": None}
-    assert "Waiting for: lender and user" in agent.system_prompt(session)
+    assert "Waiting for: the lender to say yes" in agent.system_prompt(session)
 
 
 def test_provider_needs_key_and_model(no_llm, monkeypatch):

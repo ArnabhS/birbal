@@ -131,8 +131,6 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
       <div className="mt-3.5 flex flex-wrap items-center gap-3 border-t border-dashed border-ink-soft pt-3">
         <Stamp label={t(lang, "lenderYes")} done={saved || r.lender} tapLabel={t(lang, "tapLender")}
           onTap={onTap && (() => onTap("lender"))} />
-        <Stamp label={t(lang, "youYes")} done={saved || r.user} tapLabel={t(lang, "tapYou")}
-          onTap={onTap && (() => onTap("user"))} />
       </div>
       {saved && (
         <>

@@ -56,7 +56,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 - **Maths is fixed code.** Every number comes from `backend/calculator.py`, never from an AI model.
 - **It asks when unsure.** A missing or ambiguous term (per month or per year?) or an implausible one becomes a question for you to ask the lender, never a guess.
 - **Facts, not advice.** It states the real cost and comparisons and suggests what to ask for. It never says "accept" or "reject".
-- **The receipt is a record both people heard and confirmed**, with a SHA-256 fingerprint and a WhatsApp share link. It is not a legal contract.
+- **The receipt is a record both people heard: the borrower asked for it and the lender said yes**, with a SHA-256 fingerprint and a WhatsApp share link. It is not a legal contract.
 
 ## Privacy
 

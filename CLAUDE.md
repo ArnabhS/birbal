@@ -138,13 +138,13 @@ Graph state (TypedDict): `session_id, lang, mode ("live" | "ask" | "memory"), tr
 
 ### The spoken receipt (headline feature)
 
-Every agreed deal gets a receipt that both people hear and confirm.
+Every agreed deal gets a receipt that both people hear and the lender confirms (decided 29 Nov 2026: the borrower asking for the receipt is their yes).
 
 1. Trigger: the user says "deal pakki" / "save karo", or presses "Make receipt".
 2. Birbal announces the record aloud first: "Main yeh deal record kar raha hoon." Then it reads the terms back: "Toh tay hua: 20,000, 2 rupaye sainkda mahina, 10 mahine."
-3. It listens for two confirmations, the lender's and the user's ("haan", "theek hai", "hā̃" in Bengali). The prototype marks each one with a button tap if speaker separation isn't reliable; label it honestly in the UI ("Lender confirmed", "You confirmed").
+3. It asks the lender to confirm ("Lender ji, sahi hai to haan boliye") and listens for one "haan" ("theek hai", "hā̃" in Bengali). The borrower's request ("deal pakki", the button) is recorded as their confirmation, time-stamped when they asked. A "Lender said yes" tap works when speech can't tell who spoke; label it honestly.
 4. Any "nahi" or a changed number goes back to editing the terms, then reads them again.
-5. On two confirmations, save a `receipt`: terms, the read-back text, both confirmations, timestamp, language, and a SHA-256 fingerprint of all of those. Any later edit creates a new receipt version; the old one is kept.
+5. On the lender's yes, save a `receipt`: terms, the read-back text, both confirmation times (the borrower's request and the lender's yes), timestamp, language, and a SHA-256 fingerprint of all of those. Any later edit creates a new receipt version; the old one is kept.
 6. "Send to lender": a `https://wa.me/?text=...` link with the receipt text in the deal's language. No WhatsApp API or key needed.
 7. Playback: "Receipt sunao" reads the receipt aloud with its date.
 
@@ -313,7 +313,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **First visit:** "How Birbal helps" in three numbered steps, a phrase to try saying, and "Listen to a demo first".
 - **Deal sheet** ("Is deal mein"): a passbook entry with three ruled columns, Raqam / Byaaj (or Kist) / Muddat, filled as terms are heard. A term not heard yet shows "Abhi nahi suna"; an unclear one (no period) gets a haldi "?". It explains why Birbal asks.
 - **Latest whisper card** under the sheet, with how fast it came ("840 ms itne mein bataya"). Earlier whispers move into the **conversation** (Baatcheet), interleaved with what was said; last three shown, "Poori dekhein" for all.
-- **Receipt prompt** explains itself: "Deal pakki? Rasid banao. Dono log haan bolenge."
+- **Receipt prompt** explains itself: "Deal pakki? Rasid banao. Lender haan bolega to pakki."
 - **Listen dock** fixed at the thumb above the tabs: one big button, a live mic level meter, the state ("Sun raha hoon…" / "Samajh raha hoon…") and a one-line engine label that opens **Details** (speech engine, voice, AI help, last whisper time, which keys to set). Technical labels live there, not on the main screen.
 - **Tabs:** Abhi ki deal / Meri deals / Demo.
 
@@ -325,7 +325,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Whisper:** the whisper card appears with one short reveal.
 - **Ask when unsure:** the card turns `--haldi` with the question in large type: "Poochho: mahine ka ya saal ka?" No number is shown.
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
-- **Receipt:** styled like a stamped passbook entry: terms in large type, two confirmation marks ("Lender: haan", "Aap: haan") that stamp in as each confirmation arrives, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
+- **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Lender: haan") that stamps in when the lender says yes, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
 - **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI fallback: Groq (backup OpenRouter)" or "AI key not set: rules only".
 - **AI answer:** a quiet card labelled "AI se jawab (Groq)" whose text fills in as it streams, with a cursor until it ends.
@@ -438,7 +438,7 @@ At least four scripted conversations in the JSON format from "Demo data", playab
 3. Gold loan, Hinglish: "per gram 5,000, dedh percent mahina".
 4. Moneylender loan, Bengali.
 
-Plus a deal-memory script: spoken receipt with both confirmations, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
+Plus a deal-memory script: spoken receipt confirmed by the lender, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
 
 ## Testing
 
@@ -464,7 +464,7 @@ Plus a deal-memory script: spoken receipt with both confirmations, two payments 
 4. Live graph and `/ws`; frontend start button, transcript, whisper text, speechSynthesis, latency counter. Use Web Speech API first so the pipeline works end to end.
 5. Wispr Flow speech-to-text: `/api/wispr-token` and the browser WebSocket client, switched on when the key is set. Do this before deal memory; it is the sponsor's tool and the demo's speech engine.
 6. Sample conversation buttons and text box.
-7. Deal memory: spoken receipt (announce, read back, two confirmations, fingerprint, WhatsApp link), payments with lender confirmation, balance, mismatch against the receipt, "My record" view. The receipt is the second demo highlight after the whisper card; give it the same design care.
+7. Deal memory: spoken receipt (announce, read back, the lender's confirmation, fingerprint, WhatsApp link), payments with lender confirmation, balance, mismatch against the receipt, "My record" view. The receipt is the second demo highlight after the whisper card; give it the same design care.
 8. Optional: LLM ReAct AI path on Groq, with OpenRouter fallback. Test with scripted fake models; the user tests the real providers.
 9. UI pass against "UI and design": tokens, fonts, whisper card, every state, screenshots at 390 px and 1440 px. Budget real time for this; presentation is scored through the video.
 10. README, deploy the live link over https, final clean-machine check (with and without `WISPR_API_KEY`).

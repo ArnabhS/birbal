@@ -323,7 +323,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         rate: float | None = None,
     ) -> dict:
         """The user's saved deals. make_receipt: when both sides agree ("deal pakki", "final",
-        "done", "save karo"), read back the terms for both to confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
+        "done", "save karo"), read back the terms for the lender to confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
         Shows the result on screen."""
@@ -351,7 +351,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 def waiting_for(session: dict) -> str:
     mem = session.get("memory") or {}
     if mem.get("flow"):
-        return "Waiting for: lender and user to say yes to the receipt read back.\n"
+        return "Waiting for: the lender to say yes to the receipt read back.\n"
     if mem.get("pending_payment"):
         return "Waiting for: the lender to confirm the payment was received.\n"
     return ""

@@ -72,7 +72,7 @@ def test_live_phrases_are_not_memory_intents(text):
 # --- the spoken receipt -------------------------------------------------------------
 
 
-def test_receipt_announce_read_back_two_confirmations_and_save(fresh_store):
+def test_receipt_announce_read_back_lender_confirms_and_save(fresh_store):
     s = session()
     agree_deal(s)
     w = say(s, "Theek hai, deal pakki.")
@@ -80,15 +80,16 @@ def test_receipt_announce_read_back_two_confirmations_and_save(fresh_store):
     assert w["headline"] == "Toh tay hua: ₹20,000, 2 rupaye sainkda mahina, 10 mahine."
     assert w["speak"].startswith("Main yeh deal record kar raha hoon.")
     assert "20 hazaar rupaye" in w["speak"]
-    w = say(s, "Haan.")
-    assert w["event"] == "receipt_confirm"
-    assert w["receipt"]["lender"] is True and w["receipt"]["user"] is False
+    assert w["speak"].endswith("Lender ji, sahi hai to haan boliye.")
+    # Asking for the receipt is the borrower's yes; the lender's "haan" saves it.
+    assert w["receipt"]["lender"] is False and w["receipt"]["user"] is True
     w = say(s, "Haan.")
     assert w["event"] == "receipt_saved"
     r = w["receipt"]
     assert r["version"] == 1 and len(r["fingerprint"]) == 64
     assert r["whatsapp_url"].startswith("https://wa.me/?text=")
-    assert "Lender: haan. Aap: haan." in r["share_text"]
+    assert "Lender ne haan kaha." in r["share_text"]
+    assert r["lender_confirmed_at"] and r["user_confirmed_at"]
     assert "contract" not in r["share_text"].lower()
     deals = fresh_store.deals("owner-test-1")
     assert [d["counterparty"] for d in deals] == ["Ramesh"]
@@ -112,22 +113,20 @@ def test_nahi_goes_back_to_editing():
     assert "flow" not in s["memory"]
 
 
-def test_changed_number_reads_the_terms_again_and_resets_confirmations():
+def test_changed_number_reads_the_terms_again():
     s = session()
     agree_deal(s)
     say(s, "deal pakki")
-    say(s, "Haan.")  # lender
     w = say(s, "Nahi, pachchis hazaar.")
     assert w["event"] == "receipt_readback"
     assert "₹25,000" in w["headline"]
     assert w["receipt"]["lender"] is False
 
 
-def test_tapped_confirmations_save_too(fresh_store):
+def test_tapping_lender_said_yes_saves_too(fresh_store):
     s = session()
     agree_deal(s)
     say(s, "deal pakki")
-    assert memory.handle("tap_user", "", s, fresh_store)["receipt"]["user"] is True
     assert memory.handle("tap_lender", "", s, fresh_store)["event"] == "receipt_saved"
 
 
@@ -143,10 +142,10 @@ def test_receipt_needs_complete_terms():
 def test_receipt_again_in_same_session_adds_a_version(fresh_store):
     s = session()
     agree_deal(s)
-    for text in ("deal pakki", "haan", "haan"):
+    for text in ("deal pakki", "haan"):
         say(s, text)
     say(s, "teen rupaye sainkda mahina")
-    for text in ("deal pakki", "haan", "haan"):
+    for text in ("deal pakki", "haan"):
         w = say(s, text)
     assert w["receipt"]["version"] == 2
     (deal,) = fresh_store.deals("owner-test-1")
@@ -159,7 +158,7 @@ def test_receipt_again_in_same_session_adds_a_version(fresh_store):
 def saved_deal_session():
     s = session()
     agree_deal(s)
-    for text in ("deal pakki", "haan", "haan"):
+    for text in ("deal pakki", "haan"):
         say(s, text)
     return s
 
@@ -224,7 +223,7 @@ def test_spoken_receipt_demo_script():
     for turn in script["turns"]:
         w = run_live(s, turn["text"])["whisper"]
         events.append(w and (w.get("event") or w["type"]))
-    assert events == [None, "whisper", "receipt_readback", "receipt_confirm", "receipt_saved",
+    assert events == [None, "whisper", "receipt_readback", "receipt_saved",
                       "payment_logged", "payment_confirmed", "payment_logged", "balance", "mismatch"]
 
 
@@ -307,6 +306,4 @@ def test_receipt_button_and_taps_over_websocket():
         ws.send_json({"type": "receipt"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
         ws.send_json({"type": "confirm", "who": "lender"})
-        assert ws.receive_json()["whisper"]["receipt"]["lender"] is True
-        ws.send_json({"type": "confirm", "who": "user"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_saved"
