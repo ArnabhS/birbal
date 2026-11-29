@@ -91,22 +91,20 @@ class RecordingModel(ScriptedModel):
 def test_ai_sees_earlier_turns(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     monkeypatch.setenv("GROQ_MODEL", "test-model")
-    model = RecordingModel(script=[AIMessage(content="Theek hai.")], seen=[])
+    model = RecordingModel(script=[AIMessage(content="Poochho: mahine ka ya saal ka?")], seen=[])
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
     client = TestClient(app)
     with client.websocket_connect("/ws") as ws:
         hello(ws)
-        first = say(ws, "Bees hazaar le lo, teen rupaye sainkda")
-        question = first["whisper"]["speak"]
-        reply = say(ws, "Agar chhe mahine mein lautaun to kitna?", 2)
-        assert reply["confidence"] == "ask"
-        while ws.receive_json()["type"] != "ask_end":
-            pass
-    turns = model.seen[0]
+        for i, text in enumerate(["Bees hazaar le lo, teen rupaye sainkda", "Mahine ka"]):
+            ws.send_json({"type": "utterance", "id": i, "text": text})
+            while ws.receive_json()["type"] != "ask_end":
+                pass
+    turns = model.seen[1]
     assert turns[0][0] == "system"
     assert [t for t, _ in turns[1:]] == ["human", "ai", "human"]
-    assert "hazaar" in turns[1][1] and turns[2][1] == question
-    assert "chhe mahine" in turns[3][1]
+    assert "hazaar" in turns[1][1] and turns[2][1] == "Poochho: mahine ka ya saal ka?"
+    assert turns[3][1] == "Mahine ka"
 
 
 def test_history_is_capped():

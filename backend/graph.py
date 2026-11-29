@@ -15,8 +15,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import agent, calculator, memory, whispers
-from .adapters import llm
+from . import calculator, memory, whispers
 from .parser.text import normalize
 from .parser.terms import parse_terms
 
@@ -38,9 +37,8 @@ class LiveState(TypedDict, total=False):
     deal: dict                 # running terms for this session
     new_keys: list[str]
     newly_confirmed: list[str] # implausible values the lender has now restated
-    hypothetical: bool         # "agar ..." with an AI key: answer it, don't change the deal
     missing: list[str]
-    confidence: str            # "sure" | "unsure" | "nothing" | "unsupported" | "ask"
+    confidence: str            # "sure" | "unsure" | "nothing" | "unsupported" | "memory"
     result: dict | None
     whisper: dict | None
     timings: dict[str, float]  # ms per node
@@ -173,16 +171,13 @@ def _route_intent(state: LiveState) -> str:
 
 def _extract_terms(state: LiveState) -> dict:
     terms = parse_terms(state["transcript"], state["lang"])
-    if terms is None:  # Tier 2/3 language: LLM extraction comes with an AI key (step 8)
+    if terms is None:  # Tier 2/3 language: only the AI path (with a key) understands it
         return {"terms": {}, "confidence": "unsupported"}
     return {"terms": terms}
 
 
 def _merge(state: LiveState) -> dict:
     old = state.get("deal") or {}
-    if llm.llm_available() and agent.is_hypothetical(state["transcript"]):
-        # A what-if question: the AI answers it with loan_cost; the deal stays as agreed.
-        return {"deal": old, "new_keys": [], "newly_confirmed": [], "hypothetical": True}
     deal, changed = merge_terms(old, state.get("terms", {}))
     flagged = {_FLAG_KEYS[f] for f in calculator.implausible(old)}
     newly = [k for k in deal["confirmed"] if k not in old.get("confirmed", []) and k in flagged]
@@ -190,19 +185,9 @@ def _merge(state: LiveState) -> dict:
 
 
 def _gate(state: LiveState) -> dict:
-    # When the rules can't understand, the AI ask path takes over (if a key is set);
-    # main.py streams its answer. The rules stay first: they are instant and offline.
     if state.get("confidence") == "unsupported":
-        if llm.llm_available():
-            return {"confidence": "ask", "missing": []}
         return {"confidence": "unsupported", "missing": ["language"]}
-    if state.get("hypothetical"):
-        return {"confidence": "ask", "missing": []}
     if not state.get("new_keys") and not state.get("newly_confirmed"):
-        if llm.llm_available() and agent.needs_ask(
-            state["transcript"], state["lang"], state.get("terms", {})
-        ):
-            return {"confidence": "ask", "missing": []}
         return {"confidence": "nothing", "missing": []}
     deal = state["deal"]
     missing = missing_terms(deal)
@@ -254,7 +239,7 @@ def build_live_graph():
         "confidence_gate",
         _route,
         {"sure": "compute", "unsure": "compose_question",
-         "unsupported": "compose_question", "nothing": END, "ask": END},
+         "unsupported": "compose_question", "nothing": END},
     )
     g.add_edge("compute", "compose_whisper")
     g.add_edge("compose_whisper", END)

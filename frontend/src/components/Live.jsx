@@ -210,12 +210,11 @@ export function engineSummary(config, failedEngines, voiceFailed) {
   let speech = "speechBrowserShort";
   if (s?.wispr && !failedEngines.includes("wispr")) speech = "speechWisprShort";
   else if (s?.elevenlabs && !failedEngines.includes("elevenlabs")) speech = "speechScribeShort";
-  else if (s?.groq && !failedEngines.includes("groq")) speech = "speechGroqShort";
   const voice = config?.voice?.elevenlabs && !voiceFailed ? "voiceElevenShort" : "voiceBrowserShort";
   const providers = { "groq+openrouter": "Groq (OpenRouter backup)", groq: "Groq", openrouter: "OpenRouter" };
-  const short = { speechScribeShort: "ElevenLabs Scribe", speechGroqShort: "Groq Whisper", speechWisprShort: "Wispr Flow", speechBrowserShort: "browser" };
+  const short = { speechScribeShort: "ElevenLabs Scribe", speechWisprShort: "Wispr Flow", speechBrowserShort: "browser" };
   return { speech, speechShort: short[speech], voice, ai: providers[config?.llm?.provider] || null,
-    keysMissing: !s?.groq && !s?.wispr && !s?.elevenlabs };
+    keysMissing: !s?.wispr && !s?.elevenlabs };
 }
 
 export function DetailsSheet({ lang, summary, latency, onClose }) {

@@ -1,4 +1,4 @@
-"""The AI ask path, tested offline with scripted fake chat models."""
+"""The AI path, tested offline with scripted fake chat models (never a real provider)."""
 
 import asyncio
 import json
@@ -12,7 +12,6 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 
 from backend import agent
 from backend.adapters import llm
-from backend.graph import run_live
 from backend.main import app
 
 LLM_VARS = ["GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_MODEL"]
@@ -66,6 +65,8 @@ class ScriptedModel(BaseChatModel):
                 {"name": tc["name"], "args": json.dumps(tc["args"]), "id": tc["id"], "index": i}
                 for i, tc in enumerate(msg.tool_calls)]))
             return
+        if not msg.content:  # an empty reply still arrives as one (empty) chunk
+            yield ChatGenerationChunk(message=AIMessageChunk(content=""))
         for piece in re.findall(r"\S+|\s+", msg.content):
             yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
 
@@ -123,46 +124,103 @@ def test_unknown_placeholder_is_dropped():
     assert d == "Byaaj  hai."
 
 
-# --- when the AI is asked ------------------------------------------------------------
+# --- who answers: the AI with a key, the rules without -----------------------------------
 
 
-@pytest.mark.parametrize("text,expected", [
-    ("Agar chhe mahine mein lautaun to?", True),
-    ("अगर छह महीने में लौटाऊँ तो कितना?", True),
-    ("what if I repay early", True),
-    ("woh bol raha tha pachas", True),           # a number the rules couldn't place
-    ("Mahine ka?", False),                        # short reply: rules path
-    ("theek hai bhai chalo", False),             # no question, no number
-])
-def test_needs_ask(text, expected):
-    assert agent.needs_ask(text, "hi-Latn", {}) is expected
+def say(ws, text, msg_id=1):
+    """Send a phrase; collect every message until the answer ends (or a rules reply)."""
+    ws.send_json({"type": "utterance", "id": msg_id, "text": text})
+    out = [ws.receive_json()]
+    if out[0].get("confidence") == "ask":
+        while out[-1]["type"] != "ask_end":
+            out.append(ws.receive_json())
+    return out
 
 
-def test_needs_ask_never_when_rules_found_terms():
-    assert agent.needs_ask("agar bees hazaar mile to?", "hi-Latn", {"principal": 20000}) is False
+def test_without_a_key_the_rules_answer(no_llm):
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        out = say(ws, "Bees hazaar, teen rupaye sainkda mahina")
+    assert len(out) == 1 and out[0]["confidence"] == "sure"
 
 
-def test_graph_routes_to_ask_only_with_a_key(no_llm, monkeypatch):
-    s = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
-    assert run_live(s, "Agar chhe mahine mein lautaun to kitna?")["confidence"] == "nothing"
-    monkeypatch.setenv("GROQ_API_KEY", "k")
-    monkeypatch.setenv("GROQ_MODEL", "m")
-    assert run_live(s, "Agar chhe mahine mein lautaun to kitna?")["confidence"] == "ask"
-    # Rules still come first: a phrase they understand never goes to the AI.
-    assert run_live(s, "Bees hazaar, teen rupaye sainkda mahina")["confidence"] == "sure"
+def test_with_a_key_every_phrase_goes_to_the_ai(with_llm, monkeypatch):
+    model = ScriptedModel(script=[
+        tool_call("record_terms", {"principal": 20000, "rate_value": 3,
+                                   "rate_basis": "per_hundred", "rate_period": "month"}),
+        AIMessage(content=""),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        out = say(ws, "Bees hazaar, teen rupaye sainkda mahina")
+    assert out[0]["confidence"] == "ask" and out[0]["transcript"]
+    # The tool's card goes out before the answer ends, like a rules whisper.
+    card = next(m for m in out if m["type"] == "result" and m.get("whisper"))
+    assert card["whisper"]["headline"] == "36% saal" and card["deal"]["principal"] == 20000
+    assert out[-1]["type"] == "ask_end" and out[-1]["text"] == "" and "cards" not in out[-1]
+    assert out.index(card) < len(out) - 1
 
 
-def test_what_if_question_does_not_change_the_deal(with_llm):
-    s = {"id": "s", "owner": "o", "lang": "hi-Latn", "memory": {},
-         "deal": {"principal": 20000, "rate_value": 3, "rate_period": "month", "duration_months": 12}}
-    out = run_live(s, "Agar chhe mahine mein lautaun to?")
-    assert out["confidence"] == "ask"
-    assert s["deal"]["duration_months"] == 12
+def test_irrelevant_talk_gets_no_reply(with_llm, monkeypatch):
+    model = ScriptedModel(script=[AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        out = say(ws, "chai piyoge bhai?")
+    assert [m["type"] for m in out if m["type"] in ("result", "ask_end", "ask_delta")] == [
+        "result", "ask_end"]
+    assert out[-1]["text"] == "" and model.calls == 1
 
 
-def test_unsupported_language_goes_to_ask_with_a_key(with_llm):
-    s = {"id": "s", "owner": "o", "lang": "ta", "deal": {}, "memory": {}}
-    assert run_live(s, "இருபதாயிரம் ரூபாய்")["confidence"] == "ask"
+def test_when_the_ai_fails_the_rules_answer(with_llm, monkeypatch):
+    broken = ScriptedModel(script=[AIMessage(content="x")], fail=True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", broken)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        out = say(ws, "Bees hazaar, teen rupaye sainkda mahina")
+    rules = [m for m in out[1:] if m["type"] == "result"]
+    assert rules and rules[0]["confidence"] == "sure" and rules[0]["whisper"]["headline"] == "36% saal"
+    assert out[-1]["error"] == "ai unavailable"
+
+
+def test_receipt_and_payment_through_the_ai(fresh_store, monkeypatch):
+    session = session_with_deal()
+    turns = [
+        ("deal pakki, likh lo", "make_receipt", {}, "receipt_readback"),
+        ("haan theek hai", "yes", {}, "receipt_confirm"),
+        ("haan", "yes", {}, "receipt_saved"),
+        ("aaj do hazaar diye", "log_payment", {"amount": 2000}, "payment_logged"),
+        ("haan mil gaya", "yes", {}, "payment_confirmed"),
+        ("woh pandrah hazaar bol raha hai", "check_claim", {"amount": 15000}, "mismatch"),
+    ]
+    for text, action, extra, event in turns:
+        model = ScriptedModel(script=[tool_call("deal_book", {"action": action, **extra}),
+                                      AIMessage(content="")])
+        monkeypatch.setattr(llm, "chat_models", lambda m=model: [("groq", m)])
+        end = collect(session, text, fresh_store)[-1]
+        assert [c["event"] for c in end["cards"]] == [event], text
+    deal = fresh_store.latest_deal(session["owner"])
+    assert fresh_store.latest_receipt(deal["id"])
+    assert [p["confirmed_by_lender"] for p in fresh_store.payments(deal["id"])] == [True]
+
+
+def test_yes_with_nothing_waiting_shows_nothing(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[tool_call("deal_book", {"action": "yes"}), AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    assert collect(session_with_deal(), "haan", fresh_store)[-1]["cards"] == []
+
+
+def test_prompt_is_short_and_says_what_is_awaited():
+    session = session_with_deal()
+    prompt = agent.system_prompt(session)
+    assert len(prompt) < 1000 and "Waiting" not in prompt
+    session["memory"]["flow"] = {"lender_at": None, "user_at": None}
+    assert "Waiting for: lender and user" in agent.system_prompt(session)
 
 
 def test_provider_needs_key_and_model(no_llm, monkeypatch):
@@ -242,10 +300,8 @@ def test_record_terms_then_the_rules_whisper(monkeypatch, fresh_store):
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
     session = {"id": "s", "owner": "o", "lang": "ta", "deal": {}, "memory": {}}
     events = collect(session, "இருபதாயிரம், மாதம் மூன்று சதவீதம்", fresh_store)
-    assert events[-1]["recorded"] and session["deal"]["principal"] == 20000
-
-    from backend.graph import whisper_for_deal
-    card = whisper_for_deal(session["deal"], session["lang"])
+    assert session["deal"]["principal"] == 20000
+    card = events[-1]["cards"][0]
     assert card["type"] == "whisper" and card["headline"] == "36% a year"
 
 
@@ -256,14 +312,14 @@ def test_all_providers_failing_ends_cleanly(monkeypatch, fresh_store):
     before = dict(session["deal"])
     events = collect(session, "kya hoga agar late hua?", fresh_store)
     assert events[-1] == {"type": "ask_end", "text": "", "provider": None,
-                          "error": "ai unavailable", "recorded": []}
+                          "error": "ai unavailable", "cards": []}
     assert session["deal"] == before
 
 
 def test_no_key_says_so(no_llm, fresh_store):
     events = collect(session_with_deal(), "kya hoga?", fresh_store)
     assert events == [{"type": "ask_end", "text": "", "provider": None,
-                       "error": "key not set", "recorded": []}]
+                       "error": "key not set", "cards": []}]
 
 
 def test_websocket_streams_the_answer(with_llm, monkeypatch):
@@ -290,24 +346,18 @@ def test_websocket_streams_the_answer(with_llm, monkeypatch):
         assert events[-1]["text"] == "6 mahine mein ₹3,600 byaaj."
 
 
-def test_ask_path_is_rate_limited(with_llm, monkeypatch):
+def test_ai_path_is_rate_limited_and_the_rules_step_in(with_llm, monkeypatch):
     from backend import main
     from backend.adapters import stt_wispr
 
     model = ScriptedModel(script=[AIMessage(content="Poochho: mahine ka ya saal ka?")])
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
     monkeypatch.setattr(main, "_ask_limiter", stt_wispr.RateLimiter(limit=1, global_limit=10))
-    client = TestClient(app)
-    with client.websocket_connect("/ws") as ws:
+    with TestClient(app).websocket_connect("/ws") as ws:
         ws.send_json({"type": "hello", "lang": "hi-Latn"})
         ws.receive_json()
-        ends = []
-        for i in (1, 2):
-            ws.send_json({"type": "utterance", "id": i, "text": "kya yeh rate sahi hai bhai?"})
-            while True:
-                e = ws.receive_json()
-                if e["type"] == "ask_end":
-                    ends.append(e)
-                    break
-        assert ends[0]["provider"] == "groq"
-        assert ends[1]["error"] == "rate limited" and model.calls == 1
+        first = say(ws, "kya yeh rate sahi hai bhai?", 1)
+        second = say(ws, "Bees hazaar, teen rupaye sainkda", 2)
+    assert first[-1]["provider"] == "groq"
+    assert second[-1]["error"] == "ai unavailable" and model.calls == 1
+    assert any(m["type"] == "result" and m.get("whisper") for m in second)

@@ -17,18 +17,17 @@ Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are ne
 Birbal picks the best speech engine it has a key for, and always falls back to the next:
 
 1. **ElevenLabs Scribe** (set `ELEVENLABS_API_KEY`, free plan, non-commercial use; the key needs *Speech to Text* access). Streams your speech to ElevenLabs as you talk, shows the words as they come, and gives the final text about a tenth of a second after you pause. Detects Hindi, Bengali, English and more by itself.
-2. **Whisper on Groq** (set `GROQ_API_KEY`, free plan). Detects the language by itself; each phrase is transcribed when you pause (about half a second). Less reliable on very short Hindi phrases.
-3. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
+2. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
 
 Wispr Flow is supported too (`WISPR_API_KEY`) and takes first place when set; its API needs an approved account.
 
 The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use; it shares the monthly credits with Scribe, so spoken characters are capped per day by `ELEVENLABS_DAILY_CHARS`), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
 
-The status line shows what's live: *ElevenLabs Scribe*, *Whisper on Groq* or *browser*, and the voice. Without keys: *Browser speech: add an ElevenLabs or Groq key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
+The status line shows what's live: *ElevenLabs Scribe* or *browser*, and the voice. Without keys: *Browser speech: add an ElevenLabs key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
 
-## AI fallback (optional)
+## AI (optional)
 
-Birbal understands deals with fast offline rules. When the rules can't follow a phrase, it can hand it to an AI model, if you set one up in `.env`:
+With an AI key in `.env`, an AI agent hears every phrase and decides what it needs: save the terms, work out a cost, keep the receipt and payments, answer a question, or stay quiet. Without a key, Birbal uses fast offline rules instead, and it falls back to them whenever the AI is unavailable.
 
 ```sh
 GROQ_API_KEY=...         # free tier at console.groq.com
@@ -37,7 +36,7 @@ OPENROUTER_API_KEY=...   # backup if Groq fails or is slow; free models at openr
 
 The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `openrouter/free` on OpenRouter (it routes each request to one of OpenRouter's free models). Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when Groq's limit is hit, OpenRouter answers instead.
 
-The AI is used for what-if questions (*"Agar chhe mahine mein lautaun to?"*), phrasing the rules don't catch, and languages without offline rules (Tamil, Telugu, Marathi and others). Its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same question goes to OpenRouter.
+The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to OpenRouter; if that fails too, the rules answer.
 
 The AI never produces a number. It calls our calculator through tools and writes placeholders such as `{interest}`, which the server fills in as the answer streams.
 
@@ -61,9 +60,9 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 
 ## Privacy
 
-- **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Whisper on Groq (each phrase goes through our server to Groq, in the US; Groq says it doesn't keep inputs by default but may log them for up to 30 days), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
+- **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
-- **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
+- **With an AI key set**, the text of every phrase Birbal hears, the last few turns and the deal terms heard so far are sent to Groq (or OpenRouter). Never audio.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks. The deal you are in the middle of (its terms, not your words) is kept there for 6 hours, so reloading the page doesn't lose it; *New deal* clears it.
 - Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
@@ -72,14 +71,15 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket API.
 
 ```
-Browser: Whisper on Groq (or browser speech) -> transcript -> WebSocket /ws
+Browser: ElevenLabs Scribe (or browser speech) -> transcript -> WebSocket /ws
          whisper text -> ElevenLabs voice (or the browser voice)
-FastAPI: LangGraph graph of plain Python nodes (no AI call, no network on the live path)
+FastAPI, with an AI key: ReAct agent (Groq, then OpenRouter), streamed; tools do the maths
+         and show the cards: record_terms, loan_cost, repayment_plan, deal_book
+FastAPI, without one (or when the AI fails): LangGraph graph of plain Python nodes
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory
                              --(live)--> extract_terms -> merge -> confidence_gate
                                            -> compute -> whisper   (sure)
                                            -> question             (unsure)
-                                           -> AI ask path, streamed (rules didn't understand)
 SQLite: deals, versioned receipts, payments
 ```
 
@@ -96,7 +96,7 @@ SQLite: deals, versioned receipts, payments
 
 ## Languages
 
-Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI fallback; without an AI key the app says so.
+Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI; without an AI key the app says so.
 
 ## Tests
 
@@ -108,7 +108,7 @@ Over 400 tests: 50+ phrases per language for the parser, hand-checked calculator
 
 ## Following a request
 
-`docker compose logs -f app` shows one line per step, tagged with a session id (`s=`) and the phrase number (`u=`): the phrase arriving, the graph's decision (sure, unsure and what's missing, memory, or AI), the AI's provider, first output, tools and fallback, the Groq transcription and the ElevenLabs voice, each with timings. Set `LOG_TRANSCRIPTS=1` in `.env` to see the words too (local only).
+`docker compose logs -f app` shows one line per step, tagged with a session id (`s=`) and the phrase number (`u=`): the phrase arriving, the graph's decision (sure, unsure and what's missing, memory, or AI), the AI's provider, first output, tools and fallback, the ElevenLabs speech token and voice, each with timings. Set `LOG_TRANSCRIPTS=1` in `.env` to see the words too (local only).
 
 In the browser, open the app with `?debug` (or run `localStorage.setItem("birbal.debug", "1")` in the console) to see each phrase's journey and a one-line breakdown: speech to text, Birbal, voice start, total.
 

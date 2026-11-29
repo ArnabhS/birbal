@@ -15,7 +15,6 @@ import {
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
-import { GroqSTT } from "./lib/groq_stt.js";
 import { ScribeSTT } from "./lib/scribe_stt.js";
 import { speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
@@ -137,9 +136,8 @@ export default function App() {
       }]);
     }
     if (asking) {
-      setReply({ whisper: { type: "ask", id: msg.id, text: "", provider: null, done: false },
-        screen: now.current.screen });
-      setReceiptButton(false);
+      // The AI is thinking: its card appears only if it has something to say.
+      setWorking(true);
       return;
     }
     const w = msg.whisper;
@@ -193,7 +191,11 @@ export default function App() {
       ? { provider: msg.provider, ms: msg.ms, error: msg.error, text: msg.text } : msg.speak ? { speak: msg.speak } : undefined);
     if (msg.type === "ask_delta") {
       if (now.current.muted || !canSpeak()) firstOutput(msg.id, performance.now());
-      updateAsk(msg.id, (a) => ({ text: a.text + msg.text }));
+      setReply((r) => (r?.whisper.type === "ask" && r.whisper.id === msg.id
+        ? { ...r, whisper: { ...r.whisper, text: r.whisper.text + msg.text } }
+        : { whisper: { type: "ask", id: msg.id, text: msg.text, provider: null, done: false },
+            screen: now.current.screen }));
+      setReceiptButton(false);
     } else if (msg.type === "ask_sentence") {
       // Speak each sentence as soon as it is complete, in order.
       if (now.current.muted || !canSpeak()) return;
@@ -205,9 +207,8 @@ export default function App() {
         if (io.current.stt) io.current.stt.paused = false;
       });
     } else if (msg.type === "ask_end") {
-      const empty = !msg.text;
-      if (empty) setReply((r) => (r?.whisper.type === "ask" && r.whisper.id === msg.id ? null : r));
-      else {
+      setWorking(false);
+      if (msg.text) {
         updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
         setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: msg.text }]);
       }
@@ -295,7 +296,7 @@ export default function App() {
       onWorking: (busy) => setWorking(busy),
       onError: (kind) => {
         setListening(false);
-        const failed = { "wispr-failed": "wispr", "scribe-failed": "elevenlabs", "groq-failed": "groq" }[kind];
+        const failed = { "wispr-failed": "wispr", "scribe-failed": "elevenlabs" }[kind];
         if (failed) {
           // A cloud engine is unreachable or over its limit: try the next one.
           now.current.failedEngines = [...(now.current.failedEngines || []), failed];
@@ -306,7 +307,7 @@ export default function App() {
         showNotice(t(now.current.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
       },
     };
-    // Speech engines in order: Wispr Flow, ElevenLabs Scribe, Whisper on Groq, the browser's own.
+    // Speech engines in order: Wispr Flow, ElevenLabs Scribe, the browser's own.
     const failed = now.current.failedEngines || [];
     const speech = now.current.config?.speech;
     let stt;
@@ -315,8 +316,6 @@ export default function App() {
       stt = new WisprSTT({ languages: info.wispr, getToken: io.current.getToken, ...handlers });
     } else if (speech?.elevenlabs && !failed.includes("elevenlabs")) {
       stt = new ScribeSTT(handlers);
-    } else if (speech?.groq && !failed.includes("groq")) {
-      stt = new GroqSTT(handlers);
     } else if (browserSpeechSupported()) {
       stt = new BrowserSTT({ locale: info.locale, ...handlers });
     } else {

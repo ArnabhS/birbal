@@ -1,15 +1,16 @@
-"""The ask path: a LangGraph ReAct agent, used only when the rules don't understand.
+"""The AI path: a LangGraph ReAct agent that hears every phrase when an AI key is set
+(Groq first, OpenRouter as backup). Without a key, graph.py's rules do the job.
 
-When it runs: the live graph found no terms in a phrase that looks like a question
-or carries numbers ("agar chhe mahine mein lautaun?"), or the language has no
-offline rules (Tamil, Telugu, ...). Built only if a Groq or OpenRouter key and
-model are set.
+The agent decides what each phrase needs: record the terms someone stated, work
+out a cost, keep the receipt and payments, answer a question, or say nothing at all
+(small talk, a repeat, something a card already shows), which also saves tokens.
 
-Numbers never come from the model. Its tools wrap calculator.py and the deal
-store; it refers to their results with placeholders like {interest}, which the
-server fills in as the answer streams. Any digit the model writes itself is
-removed. Tokens stream to the browser over the WebSocket as they arrive, and each
-finished sentence is sent for speaking straight away.
+Numbers never come from the model. Its tools wrap calculator.py, memory.py and the
+deal store, and each tool shows its own card (the same cards the rules path shows).
+The model refers to tool results with placeholders like {interest}, which the
+server fills in as the answer streams; any digit it writes itself is removed.
+Tokens stream to the browser over the WebSocket as they arrive, and each finished
+sentence is sent for speaking straight away.
 """
 
 from __future__ import annotations
@@ -24,18 +25,17 @@ from typing import Literal
 
 from . import calculator, obs, whispers
 from .adapters import llm
-from .parser.text import normalize, tokenize
 
 log = logging.getLogger("birbal.agent")
 
 MAX_ANSWER_SECONDS = 20.0  # hard cap on one streamed answer
-RECURSION_LIMIT = 8        # agent steps per question: at most a few model calls
+RECURSION_LIMIT = 8        # agent steps per phrase: at most a few model calls
 
 LANGUAGE_NAMES = {
-    "hi-Latn": "Hinglish (Hindi written in Latin letters, mixed with English)",
-    "hi": "Hindi in Devanagari script", "en": "Indian English", "bn": "Bengali in Bengali script",
-    "ta": "Tamil", "te": "Telugu", "mr": "Marathi", "gu": "Gujarati", "kn": "Kannada",
-    "ml": "Malayalam", "pa": "Punjabi", "ur": "Urdu",
+    "hi-Latn": "Hinglish (Hindi in Latin letters)", "hi": "Hindi (Devanagari)",
+    "en": "Indian English", "bn": "Bengali (Bengali script)", "ta": "Tamil", "te": "Telugu",
+    "mr": "Marathi", "gu": "Gujarati", "kn": "Kannada", "ml": "Malayalam", "pa": "Punjabi",
+    "ur": "Urdu",
 }
 
 # How each placeholder is shown and spoken.
@@ -45,46 +45,15 @@ RATE_KEYS = {"annual_rate", "effective_rate", "bank_rate", "rate_value"}
 COUNT_KEYS = {"months", "count"}
 TEXT_KEYS = {"receipt_date"}
 
-QUESTION_CUES = {
-    "agar", "kya", "kitna", "kitni", "kitne", "kab", "kaise", "kyun", "kyon", "kaun", "kahan",
-    "what", "how", "if", "when", "which", "why", "can", "should",
-    "अगर", "क्या", "कितना", "कितनी", "कितने", "कब", "कैसे", "क्यों", "कौन",
-    "যদি", "কত", "কী", "কি", "কবে", "কেমন", "কেন", "jodi", "koto", "kobe", "keno",
-}
-
-# "What if" words: the terms in such a phrase are hypothetical, not the deal.
-HYPOTHETICAL_CUES = {"agar", "if", "अगर", "যদি", "jodi", "suppose"}
-
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
 # A money placeholder already says "rupaye"; drop a currency word the model adds after it.
 _CURRENCY_AFTER = re.compile(r"^(\s*)(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
 _SENTENCE_END = re.compile(r"[.!?।]")
 
 
-def needs_ask(text: str, lang: str, terms: dict) -> bool:
-    """Should a phrase the rules couldn't use go to the AI? Only if the rules found
-    no terms at all, and it looks like a question or carries a number. Short
-    replies ("Mahine ka?", "Theek hai") stay on the rules path."""
-    if any(k for k in terms if k != "source_spans"):
-        return False
-    words = [t for t in tokenize(normalize(text)) if t != ","]
-    if len(words) < 3:
-        return False
-    has_cue = "?" in text or any(w in QUESTION_CUES for w in words)
-    has_number = any(w[:1].isdigit() for w in words) or _has_number_word(text, lang)
-    return has_cue or has_number
-
-
-def is_hypothetical(text: str) -> bool:
-    """'Agar chhe mahine mein lautaun?' asks about a different deal; it must not
-    overwrite the one being negotiated."""
-    return any(w in HYPOTHETICAL_CUES for w in tokenize(normalize(text)))
-
-
-def _has_number_word(text: str, lang: str) -> bool:
-    from .memory import amounts
-
-    return bool(amounts(text, lang))
+def available() -> bool:
+    """With an AI provider set up, every phrase goes to the agent."""
+    return llm.llm_available()
 
 
 # --- placeholders ---------------------------------------------------------------------
@@ -177,11 +146,21 @@ class AnswerStream:
 
 # --- tools: thin wrappers over our own code ---------------------------------------------
 
+SHOWN = {"shown": True}  # the tool put a card on screen; the model needn't repeat it
 
-def make_tools(session: dict, store, values: dict, recorded: list):
+BOOK_ACTIONS = {
+    "make_receipt": "make_receipt", "balance": "get_balance", "log_payment": "log_payment",
+    "check_claim": "check_claim", "play_receipt": "play_receipt", "show_record": "show_record",
+}
+
+
+def make_tools(session: dict, store, values: dict, cards: dict):
+    """The agent's tools. `values` collects placeholder values; `cards` collects the
+    cards the tools put on screen (sent after the answer, before it ends)."""
     from langchain_core.tools import tool
 
-    from .graph import merge_terms, missing_terms
+    from . import memory
+    from .graph import merge_terms, missing_terms, whisper_for_deal
 
     lang = whispers.template_lang(session["lang"])
 
@@ -207,11 +186,10 @@ def make_tools(session: dict, store, values: dict, recorded: list):
         deduction: float | None = None,
         total_repayable: float | None = None,
     ) -> dict:
-        """Record loan terms someone just stated: the amount lent (principal, rupees), the
-        interest rate as spoken (rate_value; per_hundred for "rupaye sainkda", percent for
-        "percent") and whether it is per month or per year (unknown if not said), an
-        instalment and how often, the number of instalments, the duration in months, any
-        amount cut upfront, or the total to repay. Pass only what was actually said."""
+        """Save loan terms someone actually stated for this deal (not a what-if). Amounts in
+        rupees. rate_basis: per_hundred for "rupaye sainkda", else percent. rate_period:
+        unknown unless per month or per year was said. Shows the cost, or the question
+        to ask, on screen."""
         terms = {k: v for k, v in {
             "principal": principal, "rate_value": rate_value, "rate_basis": rate_basis,
             "rate_period": rate_period, "instalment": instalment,
@@ -224,17 +202,17 @@ def make_tools(session: dict, store, values: dict, recorded: list):
             terms.setdefault("rate_period", "unknown")
         merged, changed = merge_terms(deal(), terms)
         session["deal"] = merged
-        recorded.extend(changed)
-        return {"recorded": changed, "still_unknown": missing_terms(merged),
-                "note": "Birbal will whisper the cost itself. Reply with nothing."}
+        card = whisper_for_deal(merged, session["lang"])
+        if card:
+            cards["terms"] = card
+        return {**SHOWN, "saved": changed, "still_unknown": missing_terms(merged)}
 
     @tool
     def loan_cost(principal: float | None = None, rate_value: float | None = None,
                   rate_period: Literal["month", "year"] | None = None,
                   months: float | None = None) -> dict:
-        """Cost of a loan at a simple interest rate. Missing values come from the deal
-        being discussed. Use it for what-if questions (repay in 6 months, a lower rate).
-        Refer to results as {principal} {annual_rate} {months} {interest} {total}
+        """Cost at a simple interest rate; missing values come from the deal. For what-if
+        questions. Results: {principal} {annual_rate} {months} {interest} {total}
         {bank_interest}."""
         d = deal()
         principal = principal or calculator.principal_of(d)
@@ -242,9 +220,9 @@ def make_tools(session: dict, store, values: dict, recorded: list):
         rate_period = rate_period or d.get("rate_period")
         months = months or d.get("duration_months") or 12
         if not principal:
-            return {"error": "The amount is not known. Ask the lender how much."}
+            return {"unknown": "amount"}
         if not rate_value or rate_period not in ("month", "year"):
-            return {"error": "Per month or per year is not known. Ask the lender."}
+            return {"unknown": "per month or per year"}
         annual = calculator.annual_rate(rate_value, rate_period)
         interest = calculator.simple_interest(principal, annual, months)
         return publish({
@@ -256,10 +234,10 @@ def make_tools(session: dict, store, values: dict, recorded: list):
     @tool
     def repayment_plan(principal_received: float, instalment: float,
                        instalment_period: Literal["day", "week", "month"], count: int) -> dict:
-        """Real cost of repaying a fixed instalment a number of times for money received
-        now. Refer to results as {total} {extra} {effective_rate} {count}."""
+        """Real cost of a fixed instalment paid `count` times for money received now.
+        Results: {total} {extra} {effective_rate} {count}."""
         if principal_received <= 0 or instalment <= 0 or count <= 0:
-            return {"error": "Amounts and count must be positive."}
+            return {"error": "amounts and count must be positive"}
         cost = calculator.flat_instalment_cost(principal_received, instalment, count)
         return publish({
             "count": count, "total": cost["total_repaid"], "extra": cost["extra_paid"],
@@ -268,44 +246,62 @@ def make_tools(session: dict, store, values: dict, recorded: list):
         })
 
     @tool
-    def my_balance() -> dict:
-        """What is still owed on the user's saved deal, and the date of its receipt.
-        Refer to results as {balance} {paid} {receipt_date}."""
-        from .memory import _active_deal, deal_view, today_ist
+    def deal_book(
+        action: Literal["make_receipt", "yes", "no", "log_payment", "balance", "check_claim",
+                        "play_receipt", "show_record"],
+        amount: float | None = None,
+        rate: float | None = None,
+    ) -> dict:
+        """The user's saved deals. make_receipt: read back the agreed terms for both to
+        confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
+        paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
+        claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
+        Shows the result on screen."""
+        mem = session.setdefault("memory", {})
+        if action in ("yes", "no"):
+            if mem.get("flow"):
+                intent = "receipt_answer"
+            elif mem.get("pending_payment"):
+                intent = "payment_reply"
+            else:
+                return {"note": "nothing is waiting for an answer"}
+        else:
+            intent = BOOK_ACTIONS[action]
+        card = memory.handle(intent, "", session, store, amount=amount, rate=rate,
+                             yes=action == "yes" if action in ("yes", "no") else None)
+        if card is None:
+            return {"note": "nothing to show; check what was asked"}
+        cards[f"book:{action}"] = card
+        return dict(SHOWN)
 
-        found = _active_deal(store, session)
-        if found is None:
-            return {"error": "No saved deal yet."}
-        view = deal_view(store, found, today_ist())
-        receipt = view["receipt"]
-        return publish({"balance": view["balance"] or 0, "paid": view["paid"],
-                        "receipt_date": receipt["date_text"] if receipt else ""})
+    return [record_terms, loan_cost, repayment_plan, deal_book]
 
-    return [record_terms, loan_cost, repayment_plan, my_balance]
+
+def waiting_for(session: dict) -> str:
+    mem = session.get("memory") or {}
+    if mem.get("flow"):
+        return "Waiting for: lender and user to say yes to the receipt read back.\n"
+    if mem.get("pending_payment"):
+        return "Waiting for: the lender to confirm the payment was received.\n"
+    return ""
 
 
 def system_prompt(session: dict) -> str:
-    lang = session["lang"]
+    """Kept short and generic: the tools carry the specifics."""
     deal = {k: v for k, v in (session.get("deal") or {}).items()
             if k not in ("source_spans", "confirmed", "counterparty")}
+    language = LANGUAGE_NAMES.get(session["lang"], "the language the user speaks")
     return (
-        "You are Birbal, a voice coach whispering to a borrower in India while a loan is "
-        "being negotiated out loud.\n"
-        f"Reply in {LANGUAGE_NAMES.get(lang, 'the language the user spoke')}, the way the "
-        "user speaks. At most two short sentences, under 25 words in all.\n"
-        "Facts and questions only. Never tell the user to accept, reject, take or refuse a loan.\n"
-        "Never write a digit or a number word yourself. For every amount, rate, count or "
-        "date, call a tool and refer to its result with a {placeholder} named exactly like a "
-        "key in the tool's result, for example {interest} or {annual_rate}. Money "
-        "placeholders already include the currency: never write rupee, rupaye or ₹ after them.\n"
-        "If the user just stated loan terms, call record_terms with what was said and then "
-        "reply with nothing at all.\n"
-        "If a tool says something is not known, reply with one short question for the user "
-        "to ask the lender.\n"
-        "If the phrase is not about the loan or money, reply with nothing at all.\n"
-        "Earlier turns of this conversation come before the latest phrase. Never ask again "
-        "for something the user or the lender already answered there.\n"
-        f"The deal so far (terms already heard): {json.dumps(deal, ensure_ascii=False)}"
+        "You are Birbal, a quiet coach in a borrower's ear during a spoken loan deal in India. "
+        "You hear both sides, one phrase at a time.\n"
+        "Use tools for anything about the deal; they show results on screen.\n"
+        "Reply only if it helps the borrower and the screen doesn't already say it: at most "
+        f"two short sentences in {language}, facts or a question to ask the lender. "
+        "Never advise taking or refusing the loan.\n"
+        "Never write numbers; use {placeholders} from tool results.\n"
+        "Otherwise reply with nothing.\n"
+        f"{waiting_for(session)}"
+        f"Deal so far: {json.dumps(deal, ensure_ascii=False)}"
     )
 
 
@@ -334,7 +330,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         {"type": "ask_start"}
         {"type": "ask_delta", "text": "..."}        display text, numbers filled in
         {"type": "ask_sentence", "speak": "..."}     a finished sentence to speak
-        {"type": "ask_end", "text", "provider", "ms", "recorded": [...]}
+        {"type": "ask_end", "text", "provider", "ms", "cards": [...]}   cards the tools showed
     Tries Groq, then OpenRouter, moving on if a provider fails before any output
     (timeout on the first token, rate limit, server error)."""
     from langchain_core.messages import AIMessageChunk
@@ -345,7 +341,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
     models = llm.chat_models()
     obs.event("ask.start", s=s, u=u, providers=[name for name, _ in models], lang=session["lang"])
     if not models:
-        yield {"type": "ask_end", "text": "", "provider": None, "error": "key not set", "recorded": []}
+        yield {"type": "ask_end", "text": "", "provider": None, "error": "key not set", "cards": []}
         return
     yield {"type": "ask_start"}
 
@@ -353,12 +349,12 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
     deal_before = dict(session.get("deal") or {})
     for provider, model in models:
         values: dict[str, tuple[str, str]] = {}
-        recorded: list[str] = []
+        cards: dict[str, dict] = {}
         session["deal"] = dict(deal_before)
         out = AnswerStream(values)
         got_output = False
         try:
-            agent = create_react_agent(model, make_tools(session, store, values, recorded),
+            agent = create_react_agent(model, make_tools(session, store, values, cards),
                                        state_modifier=system_prompt(session))
             events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
@@ -405,12 +401,12 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         for sentence in sentences:
             yield {"type": "ask_sentence", "speak": sentence}
         ms = round((time.perf_counter() - started) * 1000)
-        obs.event("ask.end", s=s, u=u, provider=provider, ms=ms, recorded=recorded,
+        obs.event("ask.end", s=s, u=u, provider=provider, ms=ms, cards=list(cards),
                   chars=len(out.display), text=out.display.strip())
         yield {"type": "ask_end", "text": out.display.strip(), "provider": provider, "ms": ms,
-               "recorded": recorded}
+               "cards": list(cards.values())}
         return
 
     session["deal"] = deal_before
     obs.event("ask.failed", s=s, u=u, reason="every provider failed")
-    yield {"type": "ask_end", "text": "", "provider": None, "error": "ai unavailable", "recorded": []}
+    yield {"type": "ask_end", "text": "", "provider": None, "error": "ai unavailable", "cards": []}

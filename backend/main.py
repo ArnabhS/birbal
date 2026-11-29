@@ -24,8 +24,8 @@ from fastapi.staticfiles import StaticFiles
 
 from . import agent, memory, obs, whispers
 from .adapters import llm
-from .adapters import stt_elevenlabs, stt_groq, stt_wispr, tts_elevenlabs
-from .graph import interim_highlights, public_deal, run_live, whisper_for_deal
+from .adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
+from .graph import interim_highlights, public_deal, run_live
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
 
@@ -69,11 +69,10 @@ def has_key(name: str) -> bool:
 def feature_config() -> dict:
     wispr = has_key("WISPR_API_KEY")
     scribe = stt_elevenlabs.configured()
-    groq_stt = stt_groq.configured()
-    engine = "wispr" if wispr else "elevenlabs" if scribe else "groq" if groq_stt else "browser"
+    engine = "wispr" if wispr else "elevenlabs" if scribe else "browser"
     return {
         # Speech engines in the order the browser tries them; browser speech is last.
-        "speech": {"engine": engine, "wispr": wispr, "elevenlabs": scribe, "groq": groq_stt},
+        "speech": {"engine": engine, "wispr": wispr, "elevenlabs": scribe},
         "voice": {"elevenlabs": tts_elevenlabs.configured()},
         # A provider counts only when both its key and its model name are set.
         "llm": {
@@ -138,9 +137,6 @@ def samples() -> list[dict]:
 _token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
 # One Scribe token per connection; the browser reconnects after a quiet spell.
 _scribe_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=60)
-# Groq's free plan allows 20 speech requests a minute for the whole account; stay
-# under it so the browser falls back to its own speech instead of erroring.
-_stt_limiter = stt_wispr.RateLimiter(limit=12, window=60, global_limit=18)
 # ElevenLabs free credits are small: cap whispers per address, in total, and per day.
 _tts_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=90)
 _tts_budget = tts_elevenlabs.DailyBudget()
@@ -165,49 +161,6 @@ def with_speech_ticket(payload: dict | None) -> dict | None:
     if payload and payload.get("speak") and tts_elevenlabs.configured():
         payload["speak_id"] = _speech_tickets.issue(payload["speak"], payload.get("lang") or "")
     return payload
-
-
-@app.post("/api/transcribe")
-async def transcribe(request: Request) -> JSONResponse:
-    """One spoken phrase (WAV) to text with Whisper on Groq. The audio is held in
-    memory for this request only; it is never saved or logged."""
-    if not stt_groq.configured():
-        return JSONResponse({"error": "key not set"}, status_code=503)
-    if not _same_origin(request):
-        return JSONResponse({"error": "cross-site request"}, status_code=403)
-    # audio/wav is not a "simple" type: another site's page can't send it without CORS.
-    if request.headers.get("content-type", "").split(";")[0].strip() != "audio/wav":
-        return JSONResponse({"error": "expected audio/wav"}, status_code=415)
-    try:
-        declared = int(request.headers.get("content-length") or 0)
-    except ValueError:
-        declared = 0
-    if declared > stt_groq.MAX_AUDIO_BYTES:
-        return JSONResponse({"error": "too long"}, status_code=413)
-    if not _stt_limiter.allow(_client_key(request)):  # before reading the body
-        obs.event("stt.refused", reason="rate limited")
-        return JSONResponse({"error": "rate limited"}, status_code=429)
-    audio = bytearray()
-    async for piece in request.stream():
-        audio += piece
-        if len(audio) > stt_groq.MAX_AUDIO_BYTES:
-            return JSONResponse({"error": "too long"}, status_code=413)
-    audio = bytes(audio)
-    if len(audio) < stt_groq.MIN_AUDIO_BYTES or not audio.startswith(b"RIFF"):
-        return JSONResponse({"error": "expected a WAV phrase"}, status_code=400)
-    started = time.perf_counter()
-    obs.event("stt.in", bytes=len(audio), seconds=round((len(audio) - 44) / 32000, 1))
-    try:
-        result = await asyncio.to_thread(stt_groq.transcribe, audio)
-    except stt_groq.RateLimited:
-        obs.event("stt.refused", reason="groq rate limit")
-        return JSONResponse({"error": "rate limited"}, status_code=429)
-    except stt_groq.Unavailable as err:
-        obs.event("stt.error", reason=str(err))
-        return JSONResponse({"error": "speech service unavailable"}, status_code=502)
-    obs.event("stt.out", ms=round((time.perf_counter() - started) * 1000), lang=result.get("language"),
-              chars=len(result.get("text", "")), text=result.get("text"))
-    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/tts")
@@ -308,6 +261,14 @@ def save_session(session: dict) -> None:
         get_store().save_live(session["owner"], {"deal": deal, "memory": session.get("memory") or {}})
 
 
+def ai_turn(session: dict, text: str) -> dict:
+    """The phrase as heard; the agent's answer and cards follow over the socket."""
+    return {"type": "result", "transcript": text,
+            "highlights": interim_highlights(text, session["lang"]),
+            "deal": public_deal(session.get("deal") or {}), "confidence": "ask",
+            "whisper": None, "timings": {}, "server_ms": 0}
+
+
 def handle_and_save(session: dict, msg: dict) -> dict | None:
     """Handle a message, and save the deal before the reply goes out, so a reload
     straight after a whisper still finds it."""
@@ -389,7 +350,9 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         return {"type": "highlight", "highlights": interim_highlights(text, session["lang"])} \
             if text else None
     if kind == "utterance" and text:
-        reply = run_live(session, text)
+        # With an AI key the agent hears every phrase (main.py streams its answer);
+        # without one, the rules and templates do the job.
+        reply = ai_turn(session, text) if agent.available() else run_live(session, text)
         reply["id"] = msg.get("id")
         return reply
     return None
@@ -404,34 +367,48 @@ def whisper_heard(session: dict) -> str | None:
 
 
 async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> str:
-    """Stream the AI's answer token by token, then the whisper if it recorded terms.
-    Returns what Birbal said."""
+    """Stream the agent's answer token by token. The cards its tools showed go out
+    just before the answer ends. If no AI provider answers (rate limit, outage), the
+    rules handle the phrase instead, so Birbal never goes silent. Returns what it said."""
+    s, u = obs.short(session["id"]), obs.safe_id(msg_id)
     ip = websocket.client.host if websocket.client else "unknown"
-    if not _ask_limiter.allow(stt_wispr.client_key(ip)):
-        obs.event("ask.limited", s=obs.short(session["id"]), u=obs.safe_id(msg_id))
+    said, failed = "", True
+    if _ask_limiter.allow(stt_wispr.client_key(ip)):
+        async for event in agent.stream_answer(session, text, get_store(), log_id=(s, u)):
+            if event["type"] == "ask_sentence":
+                event = with_speech_ticket({**event, "lang": session["lang"]})
+            if event["type"] != "ask_end":
+                await websocket.send_json({**event, "id": msg_id})
+                continue
+            if event.get("error"):
+                break
+            failed = False
+            spoken = [event.get("text") or ""]
+            for card in event.pop("cards", []):
+                spoken.append(card.get("speak") or "")
+                await websocket.send_json(card_result(session, card, msg_id, event.get("ms", 0)))
+            said = " ".join(x for x in spoken if x)
+            await websocket.send_json({**event, "id": msg_id})
+    else:
+        obs.event("ask.limited", s=s, u=u)
+    if failed:
+        obs.event("ask.rules_fallback", s=s, u=u)
+        reply = await asyncio.to_thread(run_live, session, text)
+        reply["id"] = msg_id
+        with_speech_ticket(reply.get("whisper"))
+        await websocket.send_json(reply)
         await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
-                                   "error": "rate limited", "recorded": []})
-        return ""
-    said = ""
-    async for event in agent.stream_answer(session, text, get_store(),
-                                           log_id=(obs.short(session["id"]), obs.safe_id(msg_id))):
-        if event["type"] == "ask_sentence":
-            event = with_speech_ticket({**event, "lang": session["lang"]})
-        await websocket.send_json({**event, "id": msg_id})
-        if event["type"] == "ask_end":
-            said = event.get("text") or ""
-        if event["type"] == "ask_end" and event.get("recorded"):
-            card = whisper_for_deal(session["deal"], session["lang"])
-            if card:
-                said = " ".join(x for x in (said, card.get("speak")) if x)
-                await websocket.send_json({
-                    "type": "result", "id": msg_id, "transcript": "", "highlights": [],
-                    "deal": public_deal(session["deal"]), "confidence": "sure",
-                    "whisper": with_speech_ticket(card),
-                    "heard": whisper_heard(session),
-                    "timings": {}, "server_ms": event.get("ms", 0),
-                })
+                                   "error": "ai unavailable", "cards": []})
+        said = (reply.get("whisper") or {}).get("speak") or ""
     return said
+
+
+def card_result(session: dict, card: dict, msg_id, ms) -> dict:
+    """A card a tool showed, sent like a rules-path result."""
+    return {"type": "result", "id": msg_id, "transcript": "", "highlights": [],
+            "deal": public_deal(session.get("deal") or {}), "confidence": "sure",
+            "whisper": with_speech_ticket(card), "heard": whisper_heard(session),
+            "timings": {}, "server_ms": ms}
 
 
 @app.websocket("/ws")

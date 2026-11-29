@@ -1,20 +1,13 @@
-"""Whisper on Groq (speech-to-text) and ElevenLabs (whisper voice), against fake servers."""
+"""ElevenLabs Scribe (speech-to-text) and the ElevenLabs whisper voice, against fake servers."""
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
-from backend.adapters import stt_elevenlabs, stt_groq, stt_wispr, tts_elevenlabs
+from backend.adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
 from backend.main import app
 
-WAV = b"RIFF" + b"\x00" * 4000  # enough to pass the size check
-
-
-@pytest.fixture
-def groq_env(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "fake-groq")
-    monkeypatch.setenv("GROQ_STT_MODEL", "whisper-large-v3")
 
 
 @pytest.fixture
@@ -26,86 +19,6 @@ def eleven_env(monkeypatch):
 
 def fake_client(handler):
     return httpx.Client(transport=httpx.MockTransport(handler))
-
-
-# --- Groq Whisper adapter ---------------------------------------------------------
-
-
-def test_transcribe_sends_audio_with_key_and_model(groq_env):
-    seen = {}
-
-    def handler(request):
-        seen["url"] = str(request.url)
-        seen["auth"] = request.headers["authorization"]
-        seen["body"] = request.content
-        return httpx.Response(200, json={"text": " Bees hazaar le lo ", "language": "hindi",
-                                         "segments": [{"no_speech_prob": 0.01}]})
-
-    out = stt_groq.transcribe(WAV, client=fake_client(handler))
-    assert out == {"text": "Bees hazaar le lo", "language": "hindi"}
-    assert seen["url"] == stt_groq.TRANSCRIBE_URL
-    assert seen["auth"] == "Bearer fake-groq"
-    assert b"whisper-large-v3" in seen["body"] and b"verbose_json" in seen["body"]
-
-
-@pytest.mark.parametrize("payload", [
-    {"text": "Thank you.", "language": "english"},                              # silence hallucination
-    {"text": "something", "segments": [{"no_speech_prob": 0.9}, {"no_speech_prob": 0.8}]},
-])
-def test_transcribe_drops_what_whisper_hears_in_silence(groq_env, payload):
-    out = stt_groq.transcribe(WAV, client=fake_client(lambda r: httpx.Response(200, json=payload)))
-    assert out["text"] == ""
-
-
-def test_transcribe_errors(groq_env):
-    with pytest.raises(stt_groq.RateLimited):
-        stt_groq.transcribe(WAV, client=fake_client(lambda r: httpx.Response(429)))
-    with pytest.raises(stt_groq.Unavailable):
-        stt_groq.transcribe(WAV, client=fake_client(lambda r: httpx.Response(500)))
-
-
-def test_transcribe_needs_key():
-    with pytest.raises(stt_groq.KeyNotSet):
-        stt_groq.transcribe(WAV)
-
-
-# --- /api/transcribe -------------------------------------------------------------------
-
-
-def test_transcribe_endpoint(groq_env, monkeypatch):
-    monkeypatch.setattr(main, "_stt_limiter", stt_wispr.RateLimiter(limit=100, global_limit=100))
-    monkeypatch.setattr(stt_groq, "transcribe", lambda audio: {"text": "teen percent", "language": "english"})
-    client = TestClient(app)
-    res = client.post("/api/transcribe", content=WAV, headers={"Content-Type": "audio/wav"})
-    assert res.status_code == 200 and res.json()["text"] == "teen percent"
-    wav = {"Content-Type": "audio/wav"}
-    assert client.post("/api/transcribe", content=b"not audio" * 200, headers=wav).status_code == 400
-    assert client.post("/api/transcribe", content=b"RIFF" + b"0" * 2_000_000, headers=wav).status_code == 413
-    assert client.post("/api/transcribe", content=WAV, headers={"Content-Type": "text/plain"}).status_code == 415
-    assert client.post("/api/transcribe", content=WAV,
-                       headers={**wav, "Origin": "https://evil.example"}).status_code == 403
-
-
-def test_transcribe_endpoint_without_key():
-    assert TestClient(app).post("/api/transcribe", content=WAV,
-                                headers={"Content-Type": "audio/wav"}).status_code == 503
-
-
-def test_transcribe_endpoint_rate_limit_and_outage(groq_env, monkeypatch):
-    monkeypatch.setattr(main, "_stt_limiter", stt_wispr.RateLimiter(limit=1, global_limit=10))
-    monkeypatch.setattr(stt_groq, "transcribe", lambda audio: {"text": "x", "language": None})
-    client = TestClient(app)
-    wav = {"Content-Type": "audio/wav"}
-    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 200
-    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 429
-
-    monkeypatch.setattr(main, "_stt_limiter", stt_wispr.RateLimiter(limit=10, global_limit=10))
-
-    def down(audio):
-        raise stt_groq.Unavailable("HTTP 500")
-
-    monkeypatch.setattr(stt_groq, "transcribe", down)
-    assert client.post("/api/transcribe", content=WAV, headers=wav).status_code == 502
 
 
 # --- ElevenLabs voice ---------------------------------------------------------------------
@@ -218,15 +131,16 @@ def test_tts_endpoint_without_key_and_outage(monkeypatch):
     assert client.get("/api/tts", params={"id": "x"}).status_code == 503
 
 
-def test_config_reports_engines_and_voice(groq_env, eleven_env):
+def test_config_reports_engines_and_voice(eleven_env):
     cfg = TestClient(app).get("/api/config").json()
-    assert cfg["speech"] == {"engine": "groq", "wispr": False, "elevenlabs": False, "groq": True}
+    assert cfg["speech"] == {"engine": "browser", "wispr": False, "elevenlabs": False}
     assert cfg["voice"] == {"elevenlabs": True}
 
 
-def test_config_prefers_scribe_over_groq(groq_env, scribe_env):
+def test_config_with_scribe(scribe_env, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "fake-groq")  # Groq is only for the AI, never speech
     cfg = TestClient(app).get("/api/config").json()
-    assert cfg["speech"]["engine"] == "elevenlabs" and cfg["speech"]["groq"] is True
+    assert cfg["speech"] == {"engine": "elevenlabs", "wispr": False, "elevenlabs": True}
 
 
 def test_scribe_can_be_switched_off_by_model_name(scribe_env, monkeypatch):

@@ -1,5 +1,5 @@
 // Microphone capture and phrase detection, shared by the cloud speech engines
-// (Groq Whisper, Wispr Flow). Audio stays in memory; Birbal never saves it.
+// (ElevenLabs Scribe, Wispr Flow). Audio stays in memory; Birbal never saves it.
 //
 // mic -> 16 kHz mono -> 250 ms chunks -> a voice-activity check. When speech
 // starts, a "phrase" is opened (with the last 500 ms of pre-roll, so the first
@@ -50,28 +50,6 @@ export function pcm16Base64(float32) {
     binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   }
   return btoa(binary);
-}
-
-/** A 16 kHz mono 16-bit WAV file from Float32 chunks. */
-export function wavBlob(chunks) {
-  const pcm = chunks.map(pcm16Bytes);
-  const dataLength = pcm.reduce((n, b) => n + b.length, 0);
-  const header = new DataView(new ArrayBuffer(44));
-  const text = (offset, s) => [...s].forEach((c, i) => header.setUint8(offset + i, c.charCodeAt(0)));
-  text(0, "RIFF");
-  header.setUint32(4, 36 + dataLength, true);
-  text(8, "WAVE");
-  text(12, "fmt ");
-  header.setUint32(16, 16, true);          // fmt chunk size
-  header.setUint16(20, 1, true);           // PCM
-  header.setUint16(22, 1, true);           // mono
-  header.setUint32(24, SAMPLE_RATE, true);
-  header.setUint32(28, SAMPLE_RATE * 2, true);
-  header.setUint16(32, 2, true);
-  header.setUint16(34, 16, true);
-  text(36, "data");
-  header.setUint32(40, dataLength, true);
-  return new Blob([header.buffer, ...pcm], { type: "audio/wav" });
 }
 
 export class PhraseRecorder {

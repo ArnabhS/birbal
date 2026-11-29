@@ -230,9 +230,14 @@ def _active_deal(store: Store, session: dict) -> dict | None:
     return store.latest_deal(session["owner"])
 
 
-def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None) -> dict | None:
+def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None, *,
+           amount: float | None = None, rate: float | None = None,
+           yes: bool | None = None) -> dict | None:
     """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
-    Returns a whisper-like card (type "memory" or "question"), or None."""
+    Returns a whisper-like card (type "memory" or "question"), or None.
+
+    The rules path passes the phrase as `text`; the AI passes what it understood as
+    `amount`, `rate` and `yes` instead."""
     today = today or today_ist()
     session.setdefault("memory", {})
     mem = session["memory"]
@@ -244,6 +249,14 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         return _start_receipt(session)
     if intent == "receipt_confirming":
         return _confirming(text, session, store)
+    if intent == "receipt_answer":  # the AI heard a yes or a no to the read-back
+        flow = mem.get("flow")
+        if not flow:
+            return None
+        if not yes:
+            mem.pop("flow", None)
+            return _line_card("receipt_editing", "editing", lang)
+        return _stamp(session, store, "lender" if not flow["lender_at"] else "user")
     if intent == "tap_lender":
         return _stamp(session, store, "lender")
     if intent == "tap_user":
@@ -256,15 +269,17 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         return _line_card("no_deal", "no_deal", lang)
 
     if intent == "log_payment":
-        amount = max(amounts(text, lang))
+        amount = amount or max(amounts(text, lang), default=0)
+        if amount <= 0:
+            return None
         pid = store.add_payment(deal["id"], amount, today, confirmed_by_lender=False)
         mem["pending_payment"] = {"id": pid, "amount": amount, "deal_id": deal["id"]}
         return _line_card("payment_logged", "payment_ask", lang, {"amount": amount},
                           deal=deal_view(store, deal, today))
     if intent == "payment_reply":
         pending = mem.pop("pending_payment")
-        tokens = tokenize(normalize(text))
-        if _has(tokens, "reject"):
+        rejected = (yes is False) if yes is not None else _has(tokenize(normalize(text)), "reject")
+        if rejected:
             return _line_card("payment_unconfirmed", "payment_unconfirmed", lang,
                               deal=deal_view(store, deal, today))
         store.confirm_payment(pending["id"])
@@ -280,7 +295,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
     if intent == "play_receipt":
         return _play_receipt(receipt, lang, view)
     if intent == "check_claim":
-        return _check_claim(text, lang, view, receipt)
+        return _check_claim(text, lang, view, receipt, rate=rate, amount=amount)
     return None
 
 
@@ -363,10 +378,15 @@ def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:
     return _card("play_receipt", lang, display, spoken, receipt=rv, deal=view)
 
 
-def _check_claim(text: str, lang: str, view: dict, receipt: dict | None) -> dict:
-    claimed_terms = parse_terms(text, lang) or {}
+def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
+                 rate: float | None = None, amount: float | None = None) -> dict | None:
     receipt_rate = receipt["terms"].get("rate_value") if receipt else None
-    small = [a for a in amounts(text, lang) if a <= 10]
+    if rate is not None or amount is not None:  # from the AI
+        claimed_terms = {"rate_value": rate} if rate is not None else {}
+        small = []
+    else:
+        claimed_terms = parse_terms(text, lang) or {}
+        small = [a for a in amounts(text, lang) if a <= 10]
     if "rate_value" not in claimed_terms and receipt_rate is not None and small:
         # "3 rupaye bola tha": about a deal with a rate, a figure this small is the rate.
         claimed_terms = {"rate_value": small[0]}
@@ -383,7 +403,9 @@ def _check_claim(text: str, lang: str, view: dict, receipt: dict | None) -> dict
         return _card("mismatch", lang, display, f"{spoken} {spoken_rb}", receipt=rv,
                      theirs=whispers.fmt_num(claimed), yours=whispers.fmt_num(agreed),
                      unit="rate", deal=view)
-    claimed_amount = max(amounts(text, lang))
+    claimed_amount = amount if amount is not None else max(amounts(text, lang), default=0)
+    if not claimed_amount:
+        return None
     balance = view["balance"] or 0
     if calculator.round_rupees(claimed_amount) == calculator.round_rupees(balance):
         return _line_card("claim_matches", "claim_matches", lang, deal=view)
