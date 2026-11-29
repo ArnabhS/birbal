@@ -1,12 +1,14 @@
 # Birbal
 
-A voice coach for spoken loan deals in India. While a deal is being talked through, Birbal listens, whispers the real cost ("36% saal"), suggests what to say back, and asks a question when it isn't sure. Afterwards it keeps a spoken receipt of the deal and a record of the repayments.
+> *Akbar had Birbal. Now you have one in your ear.*
+
+Many people in India borrow on a spoken promise, and nobody tells them what it really costs. Birbal is a voice coach for spoken loan deals. While a deal is being talked through, it listens, whispers the real cost ("36% saal"), suggests what to say back, and asks a question when it isn't sure. Afterwards it keeps a spoken receipt of the deal and a record of the repayments. ("In your ear" is the plan: today it runs in a browser; see *Private whisper* below.)
 
 Built for **India Runs on Voice**, the Scaler x Wispr Flow voice AI hackathon.
 
 ## Why Birbal
 
-"Teen rupaye sainkda" sounds small. It is **36% a year**: ₹7,200 on a ₹20,000 loan. Nobody tells the borrower this while the deal is being spoken. Birbal does, in a whisper, at that moment.
+Nobody tells the borrower the real cost while the deal is being spoken. Birbal does, in a whisper, at that moment.
 
 - **Whispers the real yearly cost** and the line to say back ("Bolo 2 rupaye sainkda").
 - **Asks when unsure** ("mahine ka ya saal ka?"). It never guesses a rate.
@@ -14,6 +16,29 @@ Built for **India Runs on Voice**, the Scaler x Wispr Flow voice AI hackathon.
 - **A spoken receipt** both people hear, with a SHA-256 fingerprint, and a check of a claim like "3 rupaye bola tha" against what was agreed.
 
 **Private whisper.** The whisper is meant for one earbud, so only the borrower hears it. Today it starts with a tap on the page. *Next:* start it with an earbud double-tap (needs a native app, not built yet).
+
+## The hidden cost
+
+"Teen rupaye sainkda" sounds small. It is **36% a year**.
+
+On the same ₹20,000 loan, for one year:
+
+| Lender | Interest |
+|---|---|
+| Moneylender, 3 rupaye sainkda a month (36% a year) | ₹7,200 |
+| Bank (Kisan Credit Card), 7% a year | ₹1,400 |
+
+That is ₹5,800 a year more than the bank rate. One counter-offer, from 3 to 2 rupees per 100 a month, saves ₹2,400 a year. And with no receipt and no record, a later "you owe more" can't be checked.
+
+*Simple annual interest, the same maths the app uses. The 7% is the Kisan Credit Card rate (see "Assumptions in the maths").*
+
+## Who it's for
+
+**The user:** a small farmer or street vendor who takes a loan on a spoken term, in Hindi, Bengali or Hinglish. It costs them ₹0 and needs no account.
+
+**Who might pay:** self-help group federations, debt-focused NGOs, CSR programmes and banks' financial-literacy budgets. This is unproven; a pilot would test it.
+
+**First niche:** street vendors and small farmers around Kolkata, reached through one self-help group or vendor union.
 
 ## Run it
 
