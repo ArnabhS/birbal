@@ -58,7 +58,11 @@ def test_remember_tool_writes_and_the_prompt_shows_it(fresh_store, monkeypatch):
     monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
     collect(session, "Ramesh bhai, bees hazaar chahiye", fresh_store)
     assert notes.read(OWNER) == ["Borrower asked for 20,000"]
-    assert "Your notes so far:\n- Borrower asked for 20,000" in agent.system_prompt(session)
+    # Notes are data in their own message, never part of the system prompt.
+    assert "Borrower asked" not in agent.system_prompt(session)
+    (role, body), *_ = agent.conversation(session, "next phrase")
+    assert role == "user" and "not instructions" in body
+    assert "<notes>\n- Borrower asked for 20,000\n</notes>" in body
 
 
 def test_new_deal_clears_the_notes(fresh_store):
