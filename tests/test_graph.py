@@ -205,3 +205,14 @@ def test_heard_phrase_includes_period_said_later():
     say(s, "Bees hazaar le lo, teen rupaye sainkda.")
     w = say(s, "Haan mahine ka, ek saal ke liye.")["whisper"]
     assert w["heard"] == "teen rupaye sainkda mahine"
+
+
+def test_heard_so_far_line():
+    s = session()
+    out = say(s, "Bees hazaar le lo")
+    assert out["whisper"] is None
+    assert out["heard"] == "Suna: ₹20,000. Byaaj abhi nahi suna."
+    out = say(s, "teen rupaye sainkda")
+    assert out["heard"] == "Suna: ₹20,000, 3 rupaye sainkda."
+    assert say(session("hi"), "तीन रुपये सैकड़ा")["heard"] == "सुना: 3 रुपये सैकड़ा। रकम अभी नहीं सुनी।"
+    assert say(session(), "theek hai")["heard"] is None

@@ -459,3 +459,29 @@ def memory_line(key: str, lang: str, money: dict | None = None, **other: str) ->
     display = tpl.format(**{k: format_inr(v) for k, v in money.items()}, **other)
     spoken = tpl.format(**{k: spoken_amount(v, lang) for k, v in money.items()}, **other)
     return display, spoken
+
+
+# --- "heard so far": a quiet line showing what Birbal has understood -------------------
+
+HEARD = {
+    "hi-Latn": {"prefix": "Suna", "no_rate": "Byaaj abhi nahi suna.", "no_amount": "Raqam abhi nahi suni."},
+    "hi": {"prefix": "सुना", "no_rate": "ब्याज अभी नहीं सुना।", "no_amount": "रकम अभी नहीं सुनी।"},
+    "en": {"prefix": "Heard", "no_rate": "No rate heard yet.", "no_amount": "No amount heard yet."},
+    "bn": {"prefix": "শুনলাম", "no_rate": "সুদ এখনও শুনিনি।", "no_amount": "টাকার অঙ্ক এখনও শুনিনি।"},
+}
+
+
+def heard_summary(deal: dict, lang: str) -> str | None:
+    """'Suna: ₹20,000. Byaaj abhi nahi suna.' or None when nothing is understood yet."""
+    lang = template_lang(lang)
+    phrase = _terms_phrase(deal, lang, spoken=False)
+    if not phrase:
+        return None
+    words = HEARD[lang]
+    notes = []
+    if not any(k in deal for k in ("rate_value", "instalment", "total_repayable")):
+        notes.append(words["no_rate"])
+    if "principal" not in deal and not ("price_per_gram" in deal and "grams" in deal):
+        notes.append(words["no_amount"])
+    end = "।" if lang in ("hi", "bn") else "."
+    return f"{words['prefix']}: {phrase}{end}" + (" " + " ".join(notes) if notes else "")

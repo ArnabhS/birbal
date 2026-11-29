@@ -294,6 +294,7 @@ def run_live(session: dict, text: str) -> dict:
         "transcript": text,
         "highlights": highlight_words(terms),
         "deal": public_deal(session["deal"]),
+        "heard": whispers.heard_summary(session["deal"], session["lang"]),
         "confidence": state.get("confidence"),
         "whisper": state.get("whisper"),
         "timings": state.get("timings", {}),

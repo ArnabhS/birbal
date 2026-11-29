@@ -49,6 +49,8 @@ const EN = {
   noDealsHint: "Deals you save with a spoken receipt show up here.",
   micBlocked: "The microphone is blocked. Click the lock icon in the address bar, allow the microphone, then press start again. Or use Try a demo.",
   noSpeech: "This browser can't listen. Use Chrome, or use Try a demo.",
+  insecure: "The browser only allows the microphone on localhost or https. Open this page at localhost instead.",
+  openLocalhost: "Open on localhost",
   needsKey: "This language needs an AI key. Switch to Hinglish, Hindi, English or Bengali.",
   switchLanguage: "Switch language",
   latency: "whisper time",
@@ -261,6 +263,23 @@ export function t(lang, key) {
 // English sub-line for main actions, shown only when the UI is not English.
 export function en(lang, key) {
   return lang === "en" || !STRINGS[lang] ? "" : EN[key] ?? "";
+}
+
+/**
+ * The starting language when the user hasn't picked one: from the browser's own
+ * language settings. Browser speech can't auto-detect, so this is the next best
+ * thing. Indian English devices start in Hinglish, the most common mix.
+ */
+export function defaultLanguage(preferred = navigator.languages || [navigator.language]) {
+  for (const tag of preferred) {
+    const base = String(tag).toLowerCase().split("-")[0];
+    if (base === "bn") return "bn";
+    if (base === "hi") return "hi";
+    const tier2 = LANGUAGES.find((l) => l.code === base && l.tier > 1);
+    if (tier2) return tier2.code;
+    if (base === "en") return "hi-Latn";
+  }
+  return "hi-Latn";
 }
 
 export function languageInfo(code) {

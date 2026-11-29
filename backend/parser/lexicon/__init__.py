@@ -1,8 +1,10 @@
 """Per-language word lists, combined per user language.
 
 Each language module defines plain dicts and sets; `for_lang` normalises and
-merges them. Earlier modules win on conflicts, so the user's own language comes
-first and the code-mixed languages people actually speak come after it.
+merges them. Every Tier 1 language understands all four word lists, because
+people mix them ("bees hazaar per month") and browser speech writes English
+words in Devanagari ("पर मंथ"). Earlier modules win on conflicts, so the user's
+own language comes first.
 """
 
 from __future__ import annotations
@@ -34,10 +36,10 @@ PERIOD_TAGS = {MONTH: "month", YEAR: "year", WEEK: "week", DAY: "day"}
 TIER1 = ("hi", "hi-Latn", "en", "bn")
 
 _MODULES: dict[str, tuple[ModuleType, ...]] = {
-    "hi-Latn": (hinglish, hi, en),
-    "hi": (hi, hinglish, en),
-    "en": (en, hinglish),
-    "bn": (bn, en),
+    "hi-Latn": (hinglish, hi, en, bn),
+    "hi": (hi, hinglish, en, bn),
+    "en": (en, hinglish, hi, bn),
+    "bn": (bn, en, hinglish, hi),
 }
 
 

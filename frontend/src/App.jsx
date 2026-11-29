@@ -6,7 +6,7 @@ import { ReplyCard, Transcript } from "./components/Cards.jsx";
 import { EarButton, Header, Notice, StatusBar, Tabs } from "./components/Chrome.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
-import { languageInfo, t } from "./lib/i18n.js";
+import { defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
 } from "./lib/speech.js";
@@ -17,13 +17,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MEMORY_REFRESH = ["receipt_saved", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
 
 export default function App() {
-  const [lang, setLang] = useState(() => storageGet("birbal.lang") || "hi-Latn");
+  const [lang, setLang] = useState(() => storageGet("birbal.lang") || defaultLanguage());
   const [config, setConfig] = useState(null);
   const [listening, setListening] = useState(false);
   const [muted, setMuted] = useState(() => storageGet("birbal.muted") === "1");
   const [wisprFailed, setWisprFailed] = useState(false);
   const [lines, setLines] = useState([]);
   const [interim, setInterim] = useState(null);
+  const [heard, setHeard] = useState(null); // "Suna: ₹20,000. Byaaj abhi nahi suna."
   const [reply, setReply] = useState(null); // { whisper, screen }
   const [receiptButton, setReceiptButton] = useState(false);
   const [latency, setLatency] = useState(null);
@@ -80,6 +81,7 @@ export default function App() {
     const asking = msg.confidence === "ask";
     if (!asking) io.current.pending.delete(msg.id);
     const { endedAt, speaker, done = () => {} } = pending;
+    if (msg.heard !== undefined) setHeard(msg.heard);
     if (msg.transcript) {
       const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";
       setLines((ls) => [...ls, {
@@ -216,6 +218,12 @@ export default function App() {
   const demoAction = () => ({ label: t(now.current.lang, "tryDemo"), onClick: () => setDemoOpen(true) });
 
   const startListening = () => {
+    // Opened as http://0.0.0.0:3000 or a LAN address: the browser blocks the mic.
+    if (!window.isSecureContext) {
+      const url = `http://localhost:${location.port || 80}${location.pathname}`;
+      showNotice(t("en", "insecure"), { label: t("en", "openLocalhost"), onClick: () => location.assign(url) });
+      return;
+    }
     const info = languageInfo(now.current.lang);
     const handlers = {
       onInterim,
@@ -272,6 +280,7 @@ export default function App() {
     send({ type: "reset" });
     setLines([]);
     setInterim(null);
+    setHeard(null);
     setReply(null);
     setReceiptButton(false);
     setLatency(null);
@@ -388,6 +397,7 @@ export default function App() {
               />
               <Notice notice={notice} />
               <Transcript lines={allLines} />
+              {heard && <p className="m-0 mt-1.5 text-sm text-ink-soft" aria-live="polite">{heard}</p>}
               {replyCard("live")}
               {receiptButton && (
                 <button type="button" className="btn-primary mt-3 w-full" onClick={() => sendControl({ type: "receipt" })}>

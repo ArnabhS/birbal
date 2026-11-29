@@ -49,6 +49,12 @@ def ensure_demo_deals(owner: str) -> None:
 app = FastAPI(title="Birbal", docs_url=None, redoc_url=None, openapi_url=None)
 
 
+@app.on_event("startup")
+def say_where_to_open() -> None:
+    # uvicorn prints 0.0.0.0, but browsers only allow the microphone on localhost or https.
+    print("Birbal is ready: open http://localhost:3000 in Chrome", flush=True)
+
+
 def has_key(name: str) -> bool:
     """True when an env var holds a non-blank value. Never returns the value."""
     return bool(os.environ.get(name, "").strip())
@@ -209,6 +215,10 @@ def handle_message(session: dict, msg: dict) -> dict | None:
 _ask_limiter = stt_wispr.RateLimiter(limit=20, window=60, global_limit=120)
 
 
+def whisper_heard(session: dict) -> str | None:
+    return whispers.heard_summary(session["deal"], session["lang"])
+
+
 async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> None:
     """Stream the AI's answer token by token, then the whisper if it recorded terms."""
     ip = websocket.client.host if websocket.client else "unknown"
@@ -224,6 +234,7 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
                 await websocket.send_json({
                     "type": "result", "id": msg_id, "transcript": "", "highlights": [],
                     "deal": public_deal(session["deal"]), "confidence": "sure", "whisper": card,
+                    "heard": whisper_heard(session),
                     "timings": {}, "server_ms": event.get("ms", 0),
                 })
 

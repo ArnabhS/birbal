@@ -322,3 +322,26 @@ def test_source_spans_point_at_the_words():
     terms = parse_terms("Bees hazaar le lo, teen rupaye sainkda mahina", "hi-Latn")
     assert terms["source_spans"]["principal"] == "bees hazaar"
     assert terms["source_spans"]["rate"] == "teen rupaye sainkda mahina"
+
+
+# Browser speech writes English loan words in the picker's script, and people mix
+# languages, so every Tier 1 language understands all four word lists.
+@pytest.mark.parametrize("text,lang,expected", [
+    ("20000 पर मंथ", "hi-Latn", {"instalment": 20000, "instalment_period": "month"}),  # like "1,500 mahina"
+    ("20000 तीन परसेंट पर मंथ", "hi-Latn", {"principal": 20000, **rate(3, PCT, "month")}),
+    ("बीस हजार थ्री परसेंट", "hi", {"principal": 20000, "rate_value": ABSENT}),
+    ("3 परसेंट मंथली", "hi", rate(3, PCT, "month")),
+    ("24 परसेंट ईयरली", "hi", rate(24, PCT, "year")),
+    ("हर वीक 1500", "hi", {"instalment": 1500, "instalment_period": "week"}),
+    ("3 रुपये पर हंड्रेड", "hi", rate(3, PH)),
+    ("1500 ईएमआई", "hi", {"instalment": 1500, "instalment_period": "unknown"}),
+    ("bees hazaar per month 3 percent", "en", {"principal": 20000, **rate(3, PCT, "month")}),
+    ("twenty thousand, teen rupaye sainkda mahina", "en", {"principal": 20000, **rate(3, PH, "month")}),
+    ("बीस हज़ार, तीन रुपये सैकड़ा महीना", "hi-Latn", {"principal": 20000, **rate(3, PH, "month")}),
+    ("20,000 ले लो, 3 रूपे सैकरा महिना, एक साल के लिए.", "hi",  # as Whisper wrote it
+     {"principal": 20000, **rate(3, PH, "month"), "duration_months": 12.0}),
+    ("৩ পার্সেন্ট মান্থলি", "bn", rate(3, PCT, "month")),
+    ("কুড়ি হাজার, 3 percent per month", "bn", {"principal": 20000, **rate(3, PCT, "month")}),
+])
+def test_mixed_and_transliterated(text, lang, expected):
+    check(text, lang, expected)
