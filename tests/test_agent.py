@@ -230,8 +230,8 @@ def test_provider_needs_key_and_model(no_llm, monkeypatch):
     monkeypatch.setenv("GROQ_MODEL", "m")
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     monkeypatch.setenv("OPENROUTER_MODEL", "m")
-    assert llm.provider_name() == "groq+openrouter"
-    assert [name for name, _ in llm.chat_models()] == ["groq", "openrouter"]
+    assert llm.provider_name() == "openrouter+groq"
+    assert [name for name, _ in llm.chat_models()] == ["openrouter", "groq"]
 
 
 def test_config_never_returns_llm_keys(no_llm, monkeypatch):

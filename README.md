@@ -31,12 +31,12 @@ With an AI key in `.env`, an AI agent hears every phrase and decides what it nee
 
 ```sh
 GROQ_API_KEY=...         # free tier at console.groq.com
-OPENROUTER_API_KEY=...   # backup if Groq fails or is slow; free models at openrouter.ai
+OPENROUTER_API_KEY=...   # tried first; free models at openrouter.ai
 ```
 
-The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `openrouter/free` on OpenRouter (it routes each request to one of OpenRouter's free models). Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when Groq's limit is hit, OpenRouter answers instead.
+The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `openrouter/free` on OpenRouter (it routes each request to one of OpenRouter's free models). Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when OpenRouter fails or is slow, Groq answers instead.
 
-The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to OpenRouter; if that fails too, the rules answer.
+The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If OpenRouter doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq; if that fails too, the rules answer.
 
 The AI never produces a number. It calls our calculator through tools and writes placeholders such as `{interest}`, which the server fills in as the answer streams.
 
@@ -73,7 +73,7 @@ One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket
 ```
 Browser: ElevenLabs Scribe (or browser speech) -> transcript -> WebSocket /ws
          whisper text -> ElevenLabs voice (or the browser voice)
-FastAPI, with an AI key: ReAct agent (Groq, then OpenRouter), streamed; tools do the maths
+FastAPI, with an AI key: ReAct agent (OpenRouter, then Groq), streamed; tools do the maths
          and show the cards: record_terms, loan_cost, repayment_plan, deal_book
 FastAPI, without one (or when the AI fails): LangGraph graph of plain Python nodes
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory

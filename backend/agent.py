@@ -1,5 +1,5 @@
 """The AI path: a LangGraph ReAct agent that hears every phrase when an AI key is set
-(Groq first, OpenRouter as backup). Without a key, graph.py's rules do the job.
+(OpenRouter first, Groq as backup). Without a key, graph.py's rules do the job.
 
 The agent decides what each phrase needs: record the terms someone stated, work
 out a cost, keep the receipt and payments, answer a question, or say nothing at all
@@ -404,7 +404,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         {"type": "ask_delta", "text": "..."}        display text, numbers filled in
         {"type": "ask_sentence", "speak": "..."}     a finished sentence to speak
         {"type": "ask_end", "text", "provider", "ms", "cards": [...]}   cards the tools showed
-    Tries Groq, then OpenRouter, moving on if a provider fails before any output
+    Tries OpenRouter, then Groq, moving on if a provider fails before any output
     (timeout on the first token, rate limit, server error)."""
     from langchain_core.messages import AIMessageChunk
     from langgraph.prebuilt import create_react_agent

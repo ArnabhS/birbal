@@ -65,7 +65,7 @@ Dockerfile rules:
 - **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan".
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
 - **Say plainly where speech goes.** Every speech engine we use (ElevenLabs Scribe, Wispr Flow, the browser's recognition) sends audio to a cloud service to turn it into text; with ElevenLabs, whisper text (not the user's speech) goes to ElevenLabs. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
-- **Say plainly what goes to the AI.** With an AI key set, the text of every phrase Birbal hears, the last few turns of the conversation and the deal terms heard so far are sent to Groq (or OpenRouter as backup). Never audio. The counterparty's name is never recorded through the AI.
+- **Say plainly what goes to the AI.** With an AI key set, the text of every phrase Birbal hears, the last few turns of the conversation and the deal terms heard so far are sent to OpenRouter (or Groq as backup). Never audio. The counterparty's name is never recorded through the AI.
 - **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device. The deal being heard right now (its terms, not the words) is also saved there for 6 hours (`live_sessions`), so a reload or reconnect keeps it. The AI sees the last 6 turns of the conversation, held in memory for that connection only, never saved.
 - **Listening is user-started.** No listening until the user presses start.
 - **Latency target:** under 2 seconds from end of phrase to start of whisper. The rules path makes no network calls; the AI path streams so the first words arrive fast.
@@ -91,7 +91,7 @@ FastAPI backend
   - SQLite deal store
   - /api/wispr-token: issues a Wispr Flow client token when WISPR_API_KEY is set
     (the key never reaches the browser); returns "key not set" otherwise
-  - Optional LLM: Groq Cloud primary, OpenRouter fallback
+  - Optional LLM: OpenRouter primary, Groq fallback
 ```
 
 ### Speech engines and the whisper voice (free options first)
@@ -114,7 +114,7 @@ Decided by the user on 29 Nov 2026: when an AI provider is set up, the agent hea
 - **AI path (`backend/agent.py`):** a LangGraph ReAct agent (`create_react_agent`), built only if a Groq or OpenRouter key *and* model name are set. Tools: `record_terms` (save stated terms; shows the cost card, or the question to ask), `loan_cost` and `repayment_plan` (what-ifs), `deal_book` (receipt, yes/no answers, payments, balance, lender's claim, receipt playback, record; wraps `memory.py`). Each tool shows the same card the rules path would. The model also sees the last 6 turns (in memory only) and what Birbal is waiting for.
 - **Prompt:** minimal and generic (`system_prompt`, about 120 words): who Birbal is, use tools for the deal, reply only when it helps and the screen doesn't already say it, never advise, never write numbers, otherwise reply with nothing. Specifics belong in tool descriptions, not the prompt. Staying silent on small talk saves tokens.
 - **Rules path (`backend/graph.py`):** a LangGraph `StateGraph` of plain Python nodes, no network. Used when no AI key is set, and for a phrase whose AI call fails (rate limit, outage, every provider down), so Birbal never goes silent.
-- **Streaming:** the answer streams token by token over `/ws` (`ask_start`, `ask_delta`, `ask_sentence`, `ask_end`). The browser shows the AI card only once text arrives (an empty answer shows nothing) and speaks each sentence as soon as it is complete. Cards from tools go out as `result` messages just before `ask_end`. Groq is tried first; if it fails before any output (no first token within `LLM_TIMEOUT_SECONDS`, rate limit, server error), the same phrase goes to OpenRouter.
+- **Streaming:** the answer streams token by token over `/ws` (`ask_start`, `ask_delta`, `ask_sentence`, `ask_end`). The browser shows the AI card only once text arrives (an empty answer shows nothing) and speaks each sentence as soon as it is complete. Cards from tools go out as `result` messages just before `ask_end`. OpenRouter is tried first; if it fails before any output (no first token within `LLM_TIMEOUT_SECONDS`, rate limit, server error), the same phrase goes to Groq.
 - **Numbers in AI answers:** the model refers to tool results only through placeholders (`{interest}`, `{annual_rate}`); the server fills them in as the text streams, in display and spoken forms, and strips any digit the model writes itself.
 - **Cost:** every phrase is one or two model calls. Groq's free plan (about 8K tokens a minute) covers a few phrases a minute; OpenRouter takes over on 429, then the rules.
 
@@ -204,7 +204,7 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   │   ├── stt_elevenlabs.py # ElevenLabs Scribe realtime: single-use token issuer
 │   │   ├── tts_elevenlabs.py # ElevenLabs whisper voice, streamed
 │   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (when its key is set)
-│   │   └── llm.py           # Groq primary, OpenRouter fallback, None if no keys
+│   │   └── llm.py           # OpenRouter primary, Groq fallback, None if no keys
 │   └── samples.py           # loads demo/scripts and demo/seed_deals.json
 ├── frontend/                # React 18 + Tailwind 3, built by Vite
 │   ├── package.json         # exact versions; package-lock.json pins the rest
@@ -241,13 +241,13 @@ All optional. The app runs fully without any of them. `.env.example` is the sour
 
 ### LLM providers (`adapters/llm.py`)
 
-- **Primary: Groq Cloud**, chosen for low latency. Use `langchain-groq` (`ChatGroq`).
-- **Fallback: OpenRouter**, through its OpenAI-compatible API: `langchain-openai` `ChatOpenAI` with `base_url="https://openrouter.ai/api/v1"`.
+- **Primary: OpenRouter** (switched 29 Nov 2026: Groq's answers were weaker in testing), through its OpenAI-compatible API: `langchain-openai` `ChatOpenAI` with `base_url="https://openrouter.ai/api/v1"`.
+- **Fallback: Groq Cloud**, fast. Use `langchain-groq` (`ChatGroq`).
 - `get_chat_model()` returns:
-  - Groq with `.with_fallbacks([openrouter])` when both keys are set,
+  - OpenRouter with `.with_fallbacks([groq])` when both keys are set,
   - whichever one is set when only one is,
   - `None` when neither is: the rules path runs, and Tier 2/3 languages show "AI key not set".
-- Fall back on timeout (`LLM_TIMEOUT_SECONDS`), rate limit (429) or server error from Groq. Log which provider answered, never the prompt contents with personal details.
+- Fall back on timeout (`LLM_TIMEOUT_SECONDS`), rate limit (429) or server error from OpenRouter. Log which provider answered, never the prompt contents with personal details.
 - Groq is used only for the AI path, never for speech. Both models must support tool calling, because the agent uses tools. Model names stay in env vars; don't hard-code them in code. `docker-compose.yml` and `.env.example` default them to free-tier models with tool calling, checked on 29 Nov 2026: `openai/gpt-oss-120b` (Groq: production, free-plan limits about 30 requests and 8K tokens a minute) and `openrouter/free` (OpenRouter's router across its free models; listed as supporting tool calling). Recheck before the deadline: free model lists change.
 - The LLM only extracts terms or chooses tools. It never computes or states a number (see product rules).
 
@@ -327,7 +327,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
 - **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Lender: haan") that stamps in when the lender says yes, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
-- **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI fallback: Groq (backup OpenRouter)" or "AI key not set: rules only".
+- **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI: OpenRouter (Groq backup)" or "AI key not set: rules only".
 - **AI answer:** a quiet card labelled "AI se jawab (Groq)" whose text fills in as it streams, with a cursor until it ends.
 - **No mic or mic blocked:** explain how to allow the mic, and point to "Try a demo".
 - **Language without offline support:** "Is bhasha ke liye AI key chahiye" (this language needs an AI key), plus a switch-language button.
@@ -465,6 +465,6 @@ Plus a deal-memory script: spoken receipt confirmed by the lender, two payments 
 5. Wispr Flow speech-to-text: `/api/wispr-token` and the browser WebSocket client, switched on when the key is set. Do this before deal memory; it is the sponsor's tool and the demo's speech engine.
 6. Sample conversation buttons and text box.
 7. Deal memory: spoken receipt (announce, read back, the lender's confirmation, fingerprint, WhatsApp link), payments with lender confirmation, balance, mismatch against the receipt, "My record" view. The receipt is the second demo highlight after the whisper card; give it the same design care.
-8. Optional: LLM ReAct AI path on Groq, with OpenRouter fallback. Test with scripted fake models; the user tests the real providers.
+8. Optional: LLM ReAct AI path on OpenRouter, with Groq fallback. Test with scripted fake models; the user tests the real providers.
 9. UI pass against "UI and design": tokens, fonts, whisper card, every state, screenshots at 390 px and 1440 px. Budget real time for this; presentation is scored through the video.
 10. README, deploy the live link over https, final clean-machine check (with and without `WISPR_API_KEY`).

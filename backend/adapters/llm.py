@@ -1,4 +1,4 @@
-"""Optional LLM: Groq Cloud primary, OpenRouter fallback, None when neither is set.
+"""Optional LLM: OpenRouter primary, Groq fallback, None when neither is set.
 
 A provider counts as configured only when both its key and its model name are
 set (model names stay in env vars; nothing is hard-coded). SDKs are imported
@@ -38,8 +38,8 @@ def llm_available() -> bool:
 def provider_name() -> str | None:
     groq, openrouter = groq_configured(), openrouter_configured()
     if groq and openrouter:
-        return "groq+openrouter"
-    return "groq" if groq else "openrouter" if openrouter else None
+        return "openrouter+groq"
+    return "openrouter" if openrouter else "groq" if groq else None
 
 
 def timeout_seconds() -> float:
@@ -70,13 +70,14 @@ def _openrouter():
 
 
 def chat_models() -> list[tuple[str, object]]:
-    """Configured providers in fallback order: [("groq", model), ("openrouter", model)].
+    """Configured providers in fallback order: [("openrouter", model), ("groq", model)].
+    OpenRouter first (decided 29 Nov 2026: Groq's answers were weaker), Groq as backup.
 
     The agent tries them in turn, streaming, and moves to the next on a timeout,
     rate limit or server error before any output (see agent.stream_answer)."""
     models: list[tuple[str, object]] = []
-    for name, configured, build in (("groq", groq_configured, _groq),
-                                    ("openrouter", openrouter_configured, _openrouter)):
+    for name, configured, build in (("openrouter", openrouter_configured, _openrouter),
+                                    ("groq", groq_configured, _groq)):
         if not configured():
             continue
         try:
@@ -87,7 +88,7 @@ def chat_models() -> list[tuple[str, object]]:
 
 
 def get_chat_model():
-    """Groq with OpenRouter as fallback, whichever one is set, or None."""
+    """OpenRouter with Groq as fallback, whichever one is set, or None."""
     models = [m for _, m in chat_models()]
     if not models:
         return None

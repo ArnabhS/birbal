@@ -211,7 +211,7 @@ export function engineSummary(config, failedEngines, voiceFailed) {
   if (s?.wispr && !failedEngines.includes("wispr")) speech = "speechWisprShort";
   else if (s?.elevenlabs && !failedEngines.includes("elevenlabs")) speech = "speechScribeShort";
   const voice = config?.voice?.elevenlabs && !voiceFailed ? "voiceElevenShort" : "voiceBrowserShort";
-  const providers = { "groq+openrouter": "Groq (OpenRouter backup)", groq: "Groq", openrouter: "OpenRouter" };
+  const providers = { "openrouter+groq": "OpenRouter (Groq backup)", groq: "Groq", openrouter: "OpenRouter" };
   const short = { speechScribeShort: "ElevenLabs Scribe", speechWisprShort: "Wispr Flow", speechBrowserShort: "browser" };
   return { speech, speechShort: short[speech], voice, ai: providers[config?.llm?.provider] || null,
     keysMissing: !s?.wispr && !s?.elevenlabs };

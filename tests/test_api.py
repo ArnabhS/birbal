@@ -40,7 +40,7 @@ def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):
     res = client.get("/api/config")
     cfg = res.json()
     assert cfg["speech"]["engine"] == "wispr" and cfg["speech"]["wispr"] is True
-    assert cfg["llm"]["provider"] == "groq+openrouter"
+    assert cfg["llm"]["provider"] == "openrouter+groq"
     assert "secret" not in res.text
 
 
