@@ -276,3 +276,26 @@ def test_websocket_streams_the_answer(with_llm, monkeypatch):
                 break
         assert all(e["id"] == 9 for e in events)
         assert events[-1]["text"] == "6 mahine mein ₹3,600 byaaj."
+
+
+def test_ask_path_is_rate_limited(with_llm, monkeypatch):
+    from backend import main
+    from backend.adapters import stt_wispr
+
+    model = ScriptedModel(script=[AIMessage(content="Poochho: mahine ka ya saal ka?")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    monkeypatch.setattr(main, "_ask_limiter", stt_wispr.RateLimiter(limit=1, global_limit=10))
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ends = []
+        for i in (1, 2):
+            ws.send_json({"type": "utterance", "id": i, "text": "kya yeh rate sahi hai bhai?"})
+            while True:
+                e = ws.receive_json()
+                if e["type"] == "ask_end":
+                    ends.append(e)
+                    break
+        assert ends[0]["provider"] == "groq"
+        assert ends[1]["error"] == "rate limited" and model.calls == 1

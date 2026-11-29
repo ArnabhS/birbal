@@ -29,6 +29,7 @@ from .parser.text import normalize, tokenize
 log = logging.getLogger("birbal.agent")
 
 MAX_ANSWER_SECONDS = 20.0  # hard cap on one streamed answer
+RECURSION_LIMIT = 8        # agent steps per question: at most a few model calls
 
 LANGUAGE_NAMES = {
     "hi-Latn": "Hinglish (Hindi written in Latin letters, mixed with English)",
@@ -335,7 +336,8 @@ async def stream_answer(session: dict, text: str, store) -> AsyncIterator[dict]:
         try:
             agent = create_react_agent(model, make_tools(session, store, values, recorded),
                                        state_modifier=system_prompt(session))
-            events = agent.astream({"messages": [("user", text)]}, stream_mode="messages").__aiter__()
+            events = agent.astream({"messages": [("user", text)]}, stream_mode="messages",
+                                   config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
             deadline = started + MAX_ANSWER_SECONDS
             try:
                 while True:

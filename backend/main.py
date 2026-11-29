@@ -205,8 +205,17 @@ def handle_message(session: dict, msg: dict) -> dict | None:
     return None
 
 
+# AI questions cost money: per address and in total, like the Wispr tokens.
+_ask_limiter = stt_wispr.RateLimiter(limit=20, window=60, global_limit=120)
+
+
 async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> None:
     """Stream the AI's answer token by token, then the whisper if it recorded terms."""
+    ip = websocket.client.host if websocket.client else "unknown"
+    if not _ask_limiter.allow(stt_wispr.client_key(ip)):
+        await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
+                                   "error": "rate limited", "recorded": []})
+        return
     async for event in agent.stream_answer(session, text, get_store()):
         await websocket.send_json({**event, "id": msg_id})
         if event["type"] == "ask_end" and event.get("recorded"):
