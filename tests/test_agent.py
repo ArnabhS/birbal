@@ -449,3 +449,46 @@ def test_tool_arguments_are_logged_without_words(fresh_store, monkeypatch):
     args = next(line for line in lines if line.startswith("ask.args"))
     assert "tool=deal_book" in args and "action=log_payment" in args and "amount=2000" in args
     assert "diye" not in args
+
+
+# --- from the second 29 Nov trace: silent after "2% final", a made-up ₹3 deduction ------
+
+
+def test_complete_deal_gives_the_model_figures_to_quote(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    values, cards = {}, {}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, values, cards)}
+    out = tools["record_terms"].invoke({"principal": 20000, "rate_value": 2, "rate_basis": "percent",
+                                        "rate_period": "month", "duration_months": 12})
+    assert out["complete"] and "{interest}" in out["figures"] and "{annual_rate}" in out["figures"]
+    assert values["interest"][0] == "₹4,800" and values["annual_rate"][0] == "24%"
+    # Asked again later ("kya karun?"): no new card, but the figures are still there to answer.
+    cards.clear()
+    again = tools["record_terms"].invoke({"rate_value": 2})
+    assert again["saved"] == [] and again["shown"] is False and not cards
+    assert "{interest}" in again["figures"] and session["deal"]["rate_period"] == "month"
+
+
+def test_answer_to_a_direct_question_uses_the_figures(fresh_store, monkeypatch):
+    session = session_with_deal()
+    model = ScriptedModel(script=[
+        tool_call("record_terms", {}),
+        AIMessage(content="Saal ka {annual_rate}, {interest} byaaj. Pakka ho to rasid banwa lo."),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    end = collect(session, "kya karun?", fresh_store)[-1]
+    assert end["text"] == "Saal ka 36%, ₹7,200 byaaj. Pakka ho to rasid banwa lo."
+
+
+def test_a_wrong_deduction_can_be_cleared(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "memory": {},
+               "deal": {"principal": 20000, "deduction": 3}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {})}
+    out = tools["record_terms"].invoke({"deduction": 0})
+    assert "deduction" not in session["deal"] and out["saved"] == ["deduction"]
+
+
+def test_digits_the_model_writes_are_counted():
+    out = agent.AnswerStream({})
+    out.feed("Rate 24% hai, 4800 byaaj.")
+    assert out.digits_dropped == 2

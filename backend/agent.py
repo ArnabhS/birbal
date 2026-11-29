@@ -88,6 +88,7 @@ class AnswerStream:
         self.spoken_sentence = ""
         self.after_money = False
         self.money_tail = ""
+        self.digits_dropped = 0  # numbers the model wrote itself (removed)
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         self.pending += chunk
@@ -138,7 +139,9 @@ class AnswerStream:
             text = _CURRENCY_AFTER.sub("", self.money_tail)
             self.money_tail = ""
             self.after_money = False
-        return self._split(_MODEL_DIGITS.sub("", text))
+        cleaned, dropped = _MODEL_DIGITS.subn("", text)
+        self.digits_dropped += dropped
+        return self._split(cleaned)
 
     def _split(self, text: str) -> tuple[str, list[str]]:
         sentences = []
@@ -186,6 +189,20 @@ def still_needed(deal: dict) -> list[str]:
     return [NEEDED_WORDS.get(k, "confirm this figure") for k in keys]
 
 
+# deal_cost keys the model may quote, under their placeholder names.
+FIGURE_KEYS = {"principal": "principal", "received": "received", "annual_rate": "annual_rate",
+               "effective_annual_rate": "effective_rate", "months": "months",
+               "interest": "interest", "total": "total", "extra": "extra",
+               "bank_interest": "bank_interest", "instalment": "instalment", "count": "count"}
+
+
+def cost_figures(deal: dict) -> dict:
+    """The deal's cost from calculator.py, keyed by placeholder name."""
+    cost = calculator.deal_cost(deal) or {}
+    return {name: cost[key] for key, name in FIGURE_KEYS.items()
+            if isinstance(cost.get(key), (int, float))}
+
+
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
     cards the tools put on screen (sent after the answer, before it ends). `log`
@@ -219,10 +236,12 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         deduction: float | None = None,
         total_repayable: float | None = None,
     ) -> dict:
-        """Save loan terms someone actually stated for this deal (not a what-if). Amounts in
-        rupees. rate_basis: per_hundred for "rupaye sainkda", else percent. rate_period:
-        unknown unless per month or per year was said. Shows the cost, or the question
-        to ask, on screen."""
+        """Save loan terms stated in this phrase (not a what-if); pass only what this phrase
+        says. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
+        rate_period: unknown unless per month or per year was said. deduction: rupees cut
+        from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
+        the rate. Shows the cost, or the question to ask, on screen. When the deal is
+        complete, returns the cost as {placeholders}."""
         terms = {k: v for k, v in {
             "principal": principal, "rate_value": rate_value, "rate_basis": rate_basis,
             "rate_period": rate_period, "instalment": instalment,
@@ -234,15 +253,25 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
         log("record_terms", **terms)
-        merged, changed = merge_terms(deal(), terms)
+        current = dict(deal())
+        cleared = []
+        if terms.get("deduction") == 0:  # "nothing is cut": undo a wrong deduction
+            terms.pop("deduction")
+            if current.pop("deduction", None) is not None:
+                cleared.append("deduction")
+        merged, changed = merge_terms(current, terms)
+        changed = cleared + changed
         session["deal"] = merged
         if changed:  # a repeat of known terms shows nothing again
             card = whisper_for_deal(merged, session["lang"])
             if card:
                 cards["terms"] = card
         needed = still_needed(merged)
-        return {"shown": "terms" in cards, "saved": changed,
-                "complete": not needed, "still_needed": needed}
+        result = {"shown": "terms" in cards, "saved": changed,
+                  "complete": not needed, "still_needed": needed}
+        if not needed:
+            result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
+        return result
 
     @tool
     def loan_cost(principal: float | None = None, rate_value: float | None = None,
@@ -293,8 +322,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         amount: float | None = None,
         rate: float | None = None,
     ) -> dict:
-        """The user's saved deals. make_receipt: read back the agreed terms for both to
-        confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
+        """The user's saved deals. make_receipt: when both sides agree ("deal pakki", "final",
+        "done", "save karo"), read back the terms for both to confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
         Shows the result on screen."""
@@ -340,7 +369,7 @@ def system_prompt(session: dict) -> str:
         "Speak only when the borrower needs it and the screen doesn't show it: one short "
         f"sentence in {language}, in plain words, a fact or a question for the borrower to ask "
         "the lender. Ask only for what record_terms says is still needed. Once the deal is "
-        "complete, stay quiet unless the borrower asks something.\n"
+        "complete, stay quiet unless the borrower asks you something; then always answer.\n"
         "Never advise taking or refusing the loan. Never write numbers; use {placeholders} "
         "from tool results.\n"
         "Otherwise reply with nothing.\n"
@@ -454,7 +483,8 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
             yield {"type": "ask_sentence", "speak": sentence}
         ms = round((time.perf_counter() - started) * 1000)
         obs.event("ask.end", s=s, u=u, provider=provider, ms=ms, cards=list(cards),
-                  chars=len(out.display), text=out.display.strip())
+                  chars=len(out.display.strip()), muted=muted, digits_dropped=out.digits_dropped,
+                  text=out.display.strip())
         yield {"type": "ask_end", "text": out.display.strip(), "provider": provider, "ms": ms,
                "cards": list(cards.values())}
         return
