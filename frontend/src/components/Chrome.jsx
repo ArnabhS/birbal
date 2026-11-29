@@ -47,7 +47,7 @@ export function Header({ lang, onLang, muted, onToggleMute, canSpeak }) {
   );
 }
 
-const chip = "rounded-full border border-rule bg-card px-2.5 py-px text-sm text-ink-soft";
+const chip = "rounded border border-rule bg-card px-2.5 py-0.5 text-sm text-ink-soft";
 
 export function StatusBar({ config, wisprFailed, latency }) {
   let speech = t("en", "connecting");

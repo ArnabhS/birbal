@@ -64,6 +64,8 @@ Dockerfile rules:
 - **Ask when unsure.** If a required term is missing, ambiguous (per month or per year?) or implausible, the output is a question for the user to ask the lender, never a guess.
 - **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan".
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
+- **Say plainly where speech goes.** Both Wispr Flow and the browser's speech recognition send audio to a cloud speech service to turn it into text. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
+- **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device.
 - **Listening is user-started.** No listening until the user presses start.
 - **Latency target:** under 2 seconds from end of phrase to start of whisper. The live path makes no network calls by default.
 
@@ -92,6 +94,15 @@ FastAPI backend
 ```
 
 Wispr Flow is the primary speech engine, not an afterthought: it is the hackathon sponsor, it covers 100+ languages including Hinglish, and its streaming WebSocket API suits the 2-second target. It sits behind a fallback only because the rules require the app to run with no keys. Set `WISPR_API_KEY` for the demo video and the live link so both run on Wispr Flow.
+
+### Keep browser speech, as a backup only
+
+Keep the browser's speech recognition as the no-key fallback; don't remove it. Judges run `docker compose up` without keys, and users must give input by voice, so without it a judge can't talk to the app and the main feature looks broken. It must stay a backup that judges only see when they run without a key:
+
+- The demo video and the live link run on Wispr Flow, with the key set.
+- The screen says which engine is live: "Listening with Wispr Flow", or, without a key, a calm note: "Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
+- The README section right after "Run it" is "Use Wispr Flow", telling judges how to switch it on.
+- The deck and pitch talk only about Wispr Flow. The fallback appears once, on the dependencies slide, as the reason the app never stops working.
 
 ### Why not a single ReAct loop for everything
 
@@ -155,7 +166,7 @@ payments(id, deal_id, amount, paid_on, confirmed_by_lender BOOLEAN, created_at)
 
 ### Repayment record (the credit-history vision, prototype version)
 
-A "My record" view summarising, across all deals: number of receipts, payments made, how many were confirmed by the lender, on-time rate against the agreed schedule, and total repaid. Show plainly which payments were confirmed by the lender and which were logged by the user alone. The prototype only displays this on the device; there is no sharing with banks. In the UI call it "your repayment record", never a "credit score".
+A "My record" view summarising, across all deals: number of receipts, payments made, how many were confirmed by the lender, on-time rate against the agreed schedule, and total repaid. Show plainly which payments were confirmed by the lender and which were logged by the user alone. The prototype shows this only to the browser that made the deals (it is stored on our server, tied to that browser); there is no sharing with banks. In the UI call it "your repayment record", never a "credit score".
 
 ## Directory layout
 
@@ -297,7 +308,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
 - **Receipt:** styled like a stamped passbook entry: terms in large type, two confirmation marks ("Lender: haan", "Aap: haan") that stamp in as each confirmation arrives, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
-- **Key not set:** a small, calm chip ("Wispr Flow key not set: using browser speech"). Never an error screen.
+- **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow".
 - **No mic or mic blocked:** explain how to allow the mic, and point to "Try a demo".
 - **Language without offline support:** "Is bhasha ke liye AI key chahiye" (this language needs an AI key), plus a switch-language button.
 

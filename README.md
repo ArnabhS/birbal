@@ -1,0 +1,98 @@
+# Birbal
+
+A voice coach for spoken loan deals in India. While a deal is being talked through, Birbal listens, whispers the real cost ("36% saal"), suggests what to say back, and asks a question when it isn't sure. Afterwards it keeps a spoken receipt of the deal and a record of the repayments.
+
+Built for the Scaler x Wispr Flow voice AI hackathon.
+
+## Run it
+
+```sh
+docker compose up
+```
+
+Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are needed; the first build takes a minute or two.
+
+## Use Wispr Flow
+
+Birbal's speech engine is **Wispr Flow**: it handles Hindi, Hinglish and Bengali far better than the browser, and Hinglish has to be selected explicitly, which Birbal does from the language picker.
+
+1. Copy the example settings and add your key:
+   ```sh
+   cp .env.example .env
+   # then set WISPR_API_KEY=... in .env
+   ```
+2. Restart: `docker compose up --build`
+3. The status line now says **Listening with Wispr Flow**.
+
+The key stays on the server. The browser gets a short-lived Wispr Flow token (10 minutes) from `/api/wispr-token` and streams speech to Wispr Flow with it.
+
+Without a key, Birbal falls back to the browser's own speech recognition, so the app never stops working. The status line then says: *Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy.*
+
+## Try it (about two minutes)
+
+No microphone needed for steps 1 to 3. On a laptop, **Try a demo** is open beside the app.
+
+1. **Play "Moneylender loan" (Hinglish).** The lender offers *"Bees hazaar le lo, teen rupaye sainkda."* The period isn't said, so Birbal doesn't guess: the card turns yellow and asks **"Poochho: mahine ka ya saal ka?"** When the lender answers *"mahine ka"*, you see and hear **36% saal**, the lender's rate against the 7% bank rate, ₹7,200 interest over the year against about ₹1,400 at the bank, and the line to say back: *"Bolo 2 rupaye sainkda."*
+2. **Play "Spoken receipt and repayments".** Birbal announces the record, reads the terms back, and stamps the lender's and your "haan". Then two payments are logged (one confirmed by the lender), "Kitna baaki hai?" gets the balance, and when the lender claims *"3 rupaye bola tha"*, Birbal shows their 3/100 against the receipt's 2/100 and reads the receipt back from its date.
+3. **Open My deals.** Each deal is a passbook page with lender-confirmed stamps, and *your repayment record* shows receipts, payments, how many the lender confirmed, the on-time rate and the total repaid.
+4. **Speak yourself.** Press **Sunna shuru karein**, pick your language, and say a deal, for example *"Bees hazaar le lo, teen rupaye sainkda mahina."* The latency counter shows the time from the end of your phrase to the start of the whisper.
+
+Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once the weekly payments are counted), a gold loan, and a Bengali moneylender loan. **Reset demo data** restores the sample deals.
+
+## What Birbal will and won't do
+
+- **Maths is fixed code.** Every number comes from `backend/calculator.py`, never from an AI model.
+- **It asks when unsure.** A missing or ambiguous term (per month or per year?) or an implausible one becomes a question for you to ask the lender, never a guess.
+- **Facts, not advice.** It states the real cost and comparisons and suggests what to ask for. It never says "accept" or "reject".
+- **The receipt is a record both people heard and confirmed**, with a SHA-256 fingerprint and a WhatsApp share link. It is not a legal contract.
+
+## Privacy
+
+- **Birbal never saves audio.** Speech is sent to the speech service (Wispr Flow, or without a key the browser's own recognition service) only to be turned into text.
+- **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
+- Logs never contain keys, audio or what was said.
+
+## How it works
+
+One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket API.
+
+```
+Browser: Wispr Flow (or browser speech) -> transcript -> WebSocket /ws
+FastAPI: LangGraph graph of plain Python nodes (no AI call, no network on the live path)
+  normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory
+                             --(live)--> extract_terms -> merge -> confidence_gate
+                                           -> compute -> whisper   (sure)
+                                           -> question             (unsure)
+SQLite: deals, versioned receipts, payments
+```
+
+- **Parser** (`backend/parser/`): rules for Hinglish, Hindi, English and Bengali, including number words (*bees hazaar*, *dedh lakh*, *saade teen*), Devanagari and Bengali digits, and rate phrases (*teen rupaye sainkda*, *dedh percent mahina*).
+- **Whispers** (`backend/whispers.py`): templates in each language, with Indian digit grouping (₹1,20,000) and amounts spoken the Indian way ("1 lakh 20 hazaar rupaye").
+
+## Assumptions in the maths
+
+- A monthly rate is multiplied by 12 for the yearly rate (simple, not compounded).
+- The bank comparison uses **7% a year**, the Kisan Credit Card rate under the Modified Interest Subvention Scheme for 2025-26 (RBI circular RBI/2025-26/193).
+- For instalment loans, the effective yearly rate is solved from the payment schedule and compounded per instalment period.
+- **Balance:** simple interest accrues once a month, on each monthly anniversary of the deal, on the principal still owed. Each payment clears accrued interest first, then principal.
+- Money is rounded to whole rupees when shown or spoken.
+
+## Languages
+
+Hinglish, Hindi, English and Bengali work fully offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu can be picked for speech, and the app says they need an AI key for understanding deal terms.
+
+## Tests
+
+```sh
+docker compose run --rm app pytest -q
+```
+
+Over 400 tests: 50+ phrases per language for the parser, hand-checked calculator values, the live graph (an unknown period always asks, never shows a number), every sample conversation, deal memory and the API.
+
+## Developing the UI
+
+Run `docker compose up` for the backend, then in `frontend/`: `npm install` and `npm run dev` (hot reload on http://localhost:5173, forwarding the API to port 3000).
+
+## Credits
+
+Fonts: Baloo 2, Baloo Da 2, Hind and Hind Siliguri, under the SIL Open Font License (`frontend/public/fonts/OFL.txt`). Sample deals use fictional first names.

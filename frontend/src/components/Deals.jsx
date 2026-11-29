@@ -24,7 +24,7 @@ export function RecordPanel({ record, lang }) {
         <Stat label={t(lang, "onTime")} value={onTime} />
         <Stat label={t(lang, "totalRepaid")} value={inr(record.total_repaid)} />
       </div>
-      {/* Never a credit score: a record kept on this device. */}
+      {/* Never a credit score. Stored on our server for this browser only; never shared with banks. */}
       <p className="m-0 mt-2.5 text-sm text-ink-soft">{t(lang, "recordNote")}</p>
     </section>
   );

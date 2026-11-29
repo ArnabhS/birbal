@@ -5,7 +5,8 @@
 // When speech starts we open a Wispr session (sending the last 500 ms we
 // buffered, so the first word isn't clipped), stream chunks, and on ~0.7 s of
 // silence send "commit". Wispr then returns the final transcript and closes.
-// Each phrase is its own session. Audio goes only to Wispr; it is never stored.
+// Each phrase is its own session. Audio is sent to Wispr Flow only to be turned into
+// text; Birbal never saves it.
 
 const SAMPLE_RATE = 16000;
 const CHUNK_SECONDS = 0.25; // Wispr wants equal-length chunks
