@@ -101,15 +101,20 @@ def voice_id(client: httpx.Client) -> str:
 
 
 def pick_person_voice(voices: list[dict], gender: str, avoid: str | None) -> str | None:
-    """A voice for a person in the demo: the gender asked for (ElevenLabs labels it),
-    Indian or Hindi if there is one, and never Birbal's own voice."""
+    """A voice for a person in the demo. The gender is a must (a woman tailor never
+    speaks in a man's voice); among those, one that isn't Birbal's (Birbal's only if it's
+    the one voice of that gender), Indian or Hindi first. None if the account has none."""
+    def labels(v: dict) -> dict:
+        return {k: str(x).lower() for k, x in (v.get("labels") or {}).items()}
+
+    matching = [v for v in voices if labels(v).get("gender") == gender]
+
     def score(v: dict) -> int:
-        labels = {k: str(x).lower() for k, x in (v.get("labels") or {}).items()}
-        s = 4 if labels.get("gender") == gender else 0
-        s += 2 if any(w in " ".join(labels.values()) for w in ("indian", "hindi")) else 0
-        return s - (10 if v.get("voice_id") == avoid else 0)
-    ranked = sorted(voices, key=score, reverse=True)
-    return ranked[0]["voice_id"] if ranked and ranked[0].get("voice_id") != avoid else None
+        indian = any(w in " ".join(labels(v).values()) for w in ("indian", "hindi"))
+        # Not sounding like Birbal comes before an Indian accent; the gender is already fixed.
+        return (0 if v.get("voice_id") == avoid else 4) + (2 if indian else 0)
+    ranked = sorted(matching, key=score, reverse=True)
+    return ranked[0]["voice_id"] if ranked else None
 
 
 def voice_for(client: httpx.Client, gender: str | None = None) -> str:
@@ -119,7 +124,11 @@ def voice_for(client: httpx.Client, gender: str | None = None) -> str:
     chosen = _env(f"ELEVENLABS_VOICE_{gender.upper()}")  # a voice picked from the account
     if chosen:
         return chosen
-    return pick_person_voice(_account_voices(client), gender, voice_id(client)) or voice_id(client)
+    picked = pick_person_voice(_account_voices(client), gender, voice_id(client))
+    if not picked:  # better the browser's voice of the right gender than the wrong one here
+        log.warning("elevenlabs: no %s voice on this account", gender)
+        raise Unavailable(f"no {gender} voice")
+    return picked
 
 
 def open_stream(text: str, lang: str, gender: str | None = None) -> tuple[httpx.Client, httpx.Response]:

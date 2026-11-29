@@ -211,6 +211,15 @@ def test_person_voice_by_gender_never_birbals():
     assert tts_elevenlabs.pick_person_voice(VOICES, "male", avoid="birbal") == "man2"
 
 
+def test_gender_wins_over_avoiding_birbals_voice():
+    # 29 Nov: the only woman's voice was Birbal's, so the woman tailor got a man's voice.
+    voices = [{"voice_id": "birbal-woman", "labels": {"accent": "indian", "gender": "female"}},
+              {"voice_id": "man", "labels": {"accent": "american", "gender": "male"}}]
+    assert tts_elevenlabs.pick_person_voice(voices, "female", avoid="birbal-woman") == "birbal-woman"
+    # No woman's voice at all: none, so the browser's woman's voice is used instead.
+    assert tts_elevenlabs.pick_person_voice(voices[1:], "female", avoid=None) is None
+
+
 def test_demo_line_is_spoken_in_the_womans_voice(eleven_env, monkeypatch):
     monkeypatch.setenv("ELEVENLABS_VOICE_ID", "birbal")
     seen = []

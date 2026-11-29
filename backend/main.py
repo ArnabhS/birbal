@@ -267,7 +267,7 @@ async def tts(request: Request, id: str = ""):
         obs.event("tts.refused", reason="rate limit or daily budget", chars=len(text))
         return JSONResponse({"error": "rate limited"}, status_code=429)
     started = time.perf_counter()
-    obs.event("tts.in", chars=len(text), lang=lang, text=text)
+    obs.event("tts.in", chars=len(text), lang=lang, voice=gender or "birbal", text=text)
     try:
         client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang, gender)
     except tts_elevenlabs.Unavailable as err:
