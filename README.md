@@ -2,7 +2,7 @@
 
 A voice coach for spoken loan deals in India. While a deal is being talked through, Birbal listens, whispers the real cost ("36% saal"), suggests what to say back, and asks a question when it isn't sure. Afterwards it keeps a spoken receipt of the deal and a record of the repayments.
 
-Built for the Scaler x Wispr Flow voice AI hackathon.
+Built for **India Runs on Voice**, the Scaler x Wispr Flow voice AI hackathon.
 
 ## Run it
 
@@ -19,7 +19,7 @@ Birbal picks the best speech engine it has a key for, and always falls back to t
 1. **ElevenLabs Scribe** (set `ELEVENLABS_API_KEY`, free plan, non-commercial use; the key needs *Speech to Text* access). Streams your speech to ElevenLabs as you talk, shows the words as they come, and gives the final text about a tenth of a second after you pause. Detects Hindi, Bengali, English and more by itself.
 2. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
 
-Wispr Flow is supported too (`WISPR_API_KEY`) and takes first place when set; its API needs an approved account.
+**Wispr Flow:** a direct Wispr API path is built (`WISPR_API_KEY`, first in line when set), but it is written against Wispr's documentation and a mock and has **not been tested with a live key**, because its API needs an approved account. Birbal has not been tested with the Wispr Flow desktop app either.
 
 The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use; it shares the monthly credits with Scribe, so spoken characters are capped per day by `ELEVENLABS_DAILY_CHARS`), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
 
@@ -52,6 +52,17 @@ No microphone needed for steps 1 to 3. On a laptop, **Try a demo** is open besid
 
 Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36% a year, bargained down to 24%, then the spoken receipt), a gold loan for school fees (18%, down to 15%), a woman tailor's home business loan (weekly instalments, 115% a year, down to 61%), and the spoken receipt and repayments in Bengali. Each script says who is a woman and who is a man, and with ElevenLabs they speak in a woman's and a man's voice from your account (`ELEVENLABS_VOICE_FEMALE` / `ELEVENLABS_VOICE_MALE` pick them exactly). Demo conversations are always answered by Birbal's built-in rules, even with an AI key, so they play the same every time and use no AI quota; live speech uses the AI. **Reset demo data** restores the sample deals.
 
+## What is real and what is simulated
+
+| | |
+|---|---|
+| **Real** | Speech to text (browser or ElevenLabs Scribe), the parser, the calculator, the spoken receipt and its SHA-256 fingerprint, and the deals and payments saved in the database. |
+| **Scripted** | The demo conversations and the sample lender lines. They are played through the same pipeline as live speech, but always answered by the built-in rules, so they play the same every time, with or without keys. |
+| **Not done yet** | Automatic speaker separation, a test of the direct Wispr API with a live key, and a field study. There is no measured accuracy on recorded real speech yet: the tests below check the rules on written phrases. |
+| **Free-tier limits** | The AI path depends on free quotas. When they run out or a provider is down, Birbal falls back to its rules, and the demo conversations are unaffected. |
+
+**Two people, one microphone.** Birbal does not identify speakers yet. It hears one stream of speech and does not know whether the lender or you said a line. When a line is unclear, it asks instead of guessing. Automatic speaker separation is the next step.
+
 ## What Birbal will and won't do
 
 - **Maths is fixed code.** Every number comes from `backend/calculator.py`, never from an AI model.
@@ -61,6 +72,7 @@ Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36
 
 ## Privacy
 
+- **In short:** audio is never saved. Without keys, the only thing sent to an outside service is your speech, to be turned into text; what was heard goes to this app's own server, not to an AI.
 - **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to Gemini (or Groq, then OpenRouter, as backups). Never audio. On Gemini's free tier, Google may use what is sent to improve its products. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after an hour without a change.
@@ -116,7 +128,7 @@ Render's free plan has no disk, so saved deals reset when the service restarts; 
 docker compose run --rm app pytest -q
 ```
 
-Over 400 tests: 50+ phrases per language for the parser, hand-checked calculator values, the live graph (an unknown period always asks, never shows a number), every sample conversation, deal memory and the API.
+583 tests (the count `pytest --collect-only` reports): 50+ phrases per language for the parser, hand-checked calculator values, the live graph (an unknown period always asks, never shows a number), every sample conversation, deal memory and the API.
 
 ## Following a request
 
