@@ -72,7 +72,6 @@ def feature_config() -> dict:
             "groq": has_key("GROQ_API_KEY"),
             "openrouter": has_key("OPENROUTER_API_KEY"),
         },
-        "sarvam": has_key("SARVAM_API_KEY"),
     }
 
 

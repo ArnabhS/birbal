@@ -10,7 +10,6 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-4}
-      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       DB_PATH: ${DB_PATH:-/data/birbal.db}
     volumes:
       - birbal-data:/data

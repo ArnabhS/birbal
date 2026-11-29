@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 from backend.main import app
 
-KEY_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "SARVAM_API_KEY"]
+KEY_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"]
 
 
 def client_without_keys(monkeypatch) -> TestClient:
@@ -27,7 +27,6 @@ def test_config_with_no_keys(monkeypatch):
     cfg = client_without_keys(monkeypatch).get("/api/config").json()
     assert cfg["speech"] == {"engine": "browser", "wispr": False}
     assert cfg["llm"] == {"provider": None, "groq": False, "openrouter": False}
-    assert cfg["sarvam"] is False
 
 
 def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):
