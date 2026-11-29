@@ -33,7 +33,7 @@ GROQ_API_KEY=...         # free tier at console.groq.com
 OPENROUTER_API_KEY=...   # backup if Groq fails or is slow; free models at openrouter.ai
 ```
 
-The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `google/gemma-4-31b-it:free` on OpenRouter. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when Groq's limit is hit, OpenRouter answers instead.
+The models default to free-tier models that support tool calling: `openai/gpt-oss-120b` on Groq and `openrouter/free` on OpenRouter (it routes each request to one of OpenRouter's free models). Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when Groq's limit is hit, OpenRouter answers instead.
 
 The AI is used for what-if questions (*"Agar chhe mahine mein lautaun to?"*), phrasing the rules don't catch, and languages without offline rules (Tamil, Telugu, Marathi and others). Its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Groq doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same question goes to OpenRouter.
 
