@@ -78,7 +78,7 @@ The models default to free-tier models that support tool calling: `gemini-3.5-fl
 
 The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If Gemini doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq, then OpenRouter; if all fail, the rules answer.
 
-The AI never produces a number. It calls our calculator through tools and writes placeholders such as `{interest}`, which the server fills in as the answer streams.
+Where the AI refers to a result, it writes a placeholder such as `{interest}`, and the server fills in the number from the calculator as the answer streams.
 
 ## Try it (about two minutes)
 
@@ -116,7 +116,10 @@ Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36
 Today it starts with a tap. Next, a double-tap on your earbud starts it, so the whisper stays private and your hands stay free.
 
 Today's app is a demo of the engine: it needs a browser, a microphone and a screen, and the cards (the real cost, the question to ask, the receipt) are on the screen as well as spoken. The intended use is a private whisper in an earbud, started hands-free with a double-tap, so you don't have to look at a phone during a deal. Most people already own earbuds.
+
 The whisper is ordinary audio, so it plays wherever the device's sound is routed, but we have not tested it through earbuds.
+
+**Also planned, not built:** an optional setting that runs a web search alongside the deal and shows other lending options, such as a bank or self-help group scheme, if there are any. It would be off unless the user turns it on. Two rules would carry over: Birbal would show what it found as information, never as advice to accept or reject, and every rate or amount would be shown as found on a named source, not as a figure from Birbal's calculator. Because it sends text to a search service, the Privacy section would be updated before it ships.
 
 What is built today towards this: the spoken whisper, a receipt both people hear and the borrower confirms, saved deals and payments, and *your repayment record*.
 
