@@ -1,11 +1,11 @@
 {
   "id": "6-tailoring-business-hinglish",
   "lang": "hi-Latn",
-  "title": "Home tailoring business loan",
+  "title": "Woman tailor's home business loan",
   "turns": [
     {
       "speaker": "user",
-      "text": "Bhaiya, ghar se silai ka kaam karti hoon, ab badhana hai. Pandrah hazaar chahiye, nayi machine leni hai."
+      "text": "Bhaiya, main darzi hoon, ghar se silai ka kaam karti hoon. Kaam badhana hai, pandrah hazaar chahiye, nayi machine leni hai."
     },
     {
       "speaker": "lender",
@@ -27,5 +27,9 @@
       "speaker": "user",
       "text": "Haan, sab sahi hai."
     }
-  ]
+  ],
+  "voices": {
+    "user": "female",
+    "lender": "male"
+  }
 }

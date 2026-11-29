@@ -356,7 +356,7 @@ Responsive from 360 px wide, visible keyboard focus, tap targets 48 px or larger
      {"speaker": "lender", "text": "Haan mahine ka, ek saal ke liye."}
    ]}
   ```
-  Playback speaks the lender's lines in one browser voice, sends each line through the same `/ws` pipeline as live speech, and speaks whispers in a second voice. It must work with no mic and no keys.
+  Playback speaks each person's lines in a woman's or a man's voice as the script's optional `"voices": {"user": "female", "lender": "male"}` says (default: a woman lender, a man borrower): with ElevenLabs, real voices from the account via `/api/demo-speech` (it speaks only the scripts' own lines, never Birbal's voice; counts against `ELEVENLABS_DAILY_CHARS`), otherwise the browser's female and male voices. Each line goes through the same `/ws` pipeline as live speech, and whispers are spoken in Birbal's voice. It must work with no mic and no keys.
 - **Seed deals** (`demo/seed_deals.json`): 2–3 fictional deals, each with a confirmed receipt and a few payments (some lender-confirmed), so My deals and My record look lived-in. Loaded on first start when the DB is empty; "Reset demo data" restores them. Fictional first names only, never real people.
 - **Recordings** (`demo/recordings/`): consented role-plays recorded by the team, used only to test speech recognition with real noise. Never user audio.
 - **Parser test phrases:** written by the team, plus real wording from interviews with names removed.
@@ -446,7 +446,7 @@ At least four scripted conversations in the JSON format from "Demo data", playab
 2. Contractor advance, Hindi: 10,000 advance, 1,500 a week for 10 weeks.
 3. Gold loan, Hinglish: "per gram 5,000, dedh percent mahina".
 4. Moneylender loan, Bengali.
-5. Home tailoring business, Hinglish: a woman borrows 15,000 for a sewing machine, offered 500 a week for 40 weeks (115% a year), haggles it to 450 (61%), then makes the spoken receipt.
+5. A woman tailor's home business, Hinglish (her voice female, the lender's male): she borrows 15,000 for a sewing machine, offered 500 a week for 40 weeks (115% a year), haggles it to 450 (61%), then makes the spoken receipt.
 
 Plus a deal-memory script: spoken receipt confirmed by the borrower, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
 

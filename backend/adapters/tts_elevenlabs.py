@@ -66,29 +66,60 @@ def pick_voice(voices: list[dict]) -> str | None:
     return ranked[0]["voice_id"] if ranked else None
 
 
+_voices_cache: dict[str, list[dict]] = {}
+
+
+def _account_voices(client: httpx.Client) -> list[dict]:
+    """The account's own voices, looked up once per key (Voice Library voices aren't
+    usable through the API on the free plan)."""
+    key = _env("ELEVENLABS_API_KEY")
+    with _voice_lock:
+        if key not in _voices_cache:
+            res = client.get(f"{API}/voices", headers=_headers())
+            if res.status_code >= 400:
+                log.warning("elevenlabs voices failed: HTTP %s", res.status_code)
+                raise Unavailable(f"HTTP {res.status_code}")
+            _voices_cache.clear()
+            _voices_cache[key] = res.json().get("voices") or []
+        return _voices_cache[key]
+
+
 def voice_id(client: httpx.Client) -> str:
-    """ELEVENLABS_VOICE_ID if set; otherwise one of the account's own voices, looked
-    up once (Voice Library voices aren't usable through the API on the free plan)."""
+    """Birbal's voice: ELEVENLABS_VOICE_ID if set, otherwise one of the account's."""
     chosen = _env("ELEVENLABS_VOICE_ID")
     if chosen:
         return chosen
     key = _env("ELEVENLABS_API_KEY")
-    with _voice_lock:
-        if key in _voice_cache:
-            return _voice_cache[key]
-        res = client.get(f"{API}/voices", headers=_headers())
-        if res.status_code >= 400:
-            log.warning("elevenlabs voices failed: HTTP %s", res.status_code)
-            raise Unavailable(f"HTTP {res.status_code}")
-        picked = pick_voice(res.json().get("voices") or [])
-        if not picked:
-            raise Unavailable("no voices on this account")
-        _voice_cache.clear()
-        _voice_cache[key] = picked
-        return picked
+    if key in _voice_cache:
+        return _voice_cache[key]
+    picked = pick_voice(_account_voices(client))
+    if not picked:
+        raise Unavailable("no voices on this account")
+    _voice_cache.clear()
+    _voice_cache[key] = picked
+    return picked
 
 
-def open_stream(text: str, lang: str) -> tuple[httpx.Client, httpx.Response]:
+def pick_person_voice(voices: list[dict], gender: str, avoid: str | None) -> str | None:
+    """A voice for a person in the demo: the gender asked for (ElevenLabs labels it),
+    Indian or Hindi if there is one, and never Birbal's own voice."""
+    def score(v: dict) -> int:
+        labels = {k: str(x).lower() for k, x in (v.get("labels") or {}).items()}
+        s = 4 if labels.get("gender") == gender else 0
+        s += 2 if any(w in " ".join(labels.values()) for w in ("indian", "hindi")) else 0
+        return s - (10 if v.get("voice_id") == avoid else 0)
+    ranked = sorted(voices, key=score, reverse=True)
+    return ranked[0]["voice_id"] if ranked and ranked[0].get("voice_id") != avoid else None
+
+
+def voice_for(client: httpx.Client, gender: str | None = None) -> str:
+    """Birbal's voice, or (for a demo line) a woman's or a man's voice."""
+    if gender not in ("female", "male"):
+        return voice_id(client)
+    return pick_person_voice(_account_voices(client), gender, voice_id(client)) or voice_id(client)
+
+
+def open_stream(text: str, lang: str, gender: str | None = None) -> tuple[httpx.Client, httpx.Response]:
     """Start the ElevenLabs stream; raises before any audio if it can't. The caller
     reads response.iter_bytes() and must close both."""
     if not configured():
@@ -100,7 +131,7 @@ def open_stream(text: str, lang: str) -> tuple[httpx.Client, httpx.Response]:
         if code:
             body["language_code"] = code
         req = client.build_request(
-            "POST", f"{API}/text-to-speech/{voice_id(client)}/stream",
+            "POST", f"{API}/text-to-speech/{voice_for(client, gender)}/stream",
             params={"output_format": OUTPUT_FORMAT}, headers=_headers(), json=body,
         )
         res = client.send(req, stream=True)
@@ -137,10 +168,10 @@ class SpeechTickets:
 
         self.ttl, self.max = ttl_seconds, max_tickets
         self.clock = clock or time.monotonic
-        self.tickets: dict[str, tuple[str, str, float]] = {}
+        self.tickets: dict[str, tuple[str, str, float, str | None]] = {}
         self.lock = threading.Lock()
 
-    def issue(self, text: str, lang: str) -> str:
+    def issue(self, text: str, lang: str, gender: str | None = None) -> str:
         import secrets
 
         ticket = secrets.token_urlsafe(16)
@@ -150,15 +181,16 @@ class SpeechTickets:
                 self.tickets = {k: v for k, v in self.tickets.items() if v[2] > now}
                 while len(self.tickets) >= self.max:
                     self.tickets.pop(next(iter(self.tickets)))
-            self.tickets[ticket] = (text[:MAX_TEXT_CHARS], lang, now + self.ttl)
+            self.tickets[ticket] = (text[:MAX_TEXT_CHARS], lang, now + self.ttl, gender)
         return ticket
 
-    def redeem(self, ticket: str) -> tuple[str, str] | None:
+    def redeem(self, ticket: str) -> tuple[str, str, str | None] | None:
+        """(text, lang, gender): gender is set for a demo person's line, else None."""
         with self.lock:
             found = self.tickets.pop(ticket, None)
         if not found or found[2] < self.clock():
             return None
-        return found[0], found[1]
+        return found[0], found[1], found[3]
 
 
 class DailyBudget:

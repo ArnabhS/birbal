@@ -133,6 +133,18 @@ const MALE_VOICES = ["aman", "hemant", "madhur", "bashkar", "prabhat", "kunal", 
 const LATIN_ONLY = ["ravi", "rishi"];
 const INDIC_SCRIPT = /[\u0900-\u0DFF]/;
 
+// Female voices by name, best first: macOS (Lekha, Piya, Tara), Windows (Kalpana, Swara,
+// Heera), and Chrome's own Google voices, which are female for Hindi and Bengali.
+const FEMALE_VOICES = ["lekha", "piya", "tara", "kalpana", "swara", "heera", "tanishaa", "google"];
+
+/** A female voice for a demo person, for the locale if the browser has one. */
+export function pickFemaleVoice(locale) {
+  const lang2 = locale.slice(0, 2).toLowerCase();
+  const rank = (v) => FEMALE_VOICES.findIndex((n) => v.name.toLowerCase().includes(n));
+  const own = voices.filter((v) => v.lang.toLowerCase().startsWith(lang2));
+  return own.filter((v) => rank(v) >= 0).sort((a, b) => rank(a) - rank(b))[0] || own[0] || null;
+}
+
 /** A male voice for the demo's borrower: one for the locale if the browser has it,
  *  else a male Indian-English voice that can read the lines' script. Null if none. */
 export function pickMaleVoice(locale, sampleText = "") {

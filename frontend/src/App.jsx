@@ -11,7 +11,7 @@ import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
-  BrowserSTT, browserSpeechSupported, canSpeak, pickMaleVoice, pickVoice, readingDelay, speakAndWait,
+  BrowserSTT, browserSpeechSupported, canSpeak, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, speakAndWait,
   stopSpeaking,
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
@@ -444,28 +444,48 @@ export default function App() {
 
     const run = {};
     const locale = languageInfo(sample.lang).locale;
-    // A voice each for the lender, the borrower (male, when the browser has one) and Birbal.
-    const lender = pickVoice(locale);
-    const borrowerLine = sample.turns.find((turn) => turn.speaker !== "lender")?.text || "";
-    const borrower = pickMaleVoice(locale, borrowerLine) || pickVoice(locale, { avoid: lender });
+    // Each person has a woman's or a man's voice, as the script says (default: a woman
+    // lender, a man borrower). With ElevenLabs, real voices from the account; otherwise
+    // the browser's, a female and a male one where it has them.
+    const genders = { lender: "female", user: "male", ...(sample.voices || {}) };
+    const sampleLine = sample.turns[0]?.text || "";
+    const browserVoices = {
+      female: pickFemaleVoice(locale) || pickVoice(locale),
+      male: pickMaleVoice(locale, sampleLine) || pickVoice(locale),
+    };
     io.current.demoRun = run;
-    io.current.demoVoices = { lender, borrower, whisper: pickVoice(locale, { avoid: [lender, borrower] }) };
+    io.current.demoVoices = { ...browserVoices,
+      whisper: pickVoice(locale, { avoid: [browserVoices.female, browserVoices.male] }) };
     setPlaying(true);
 
-    for (const turn of sample.turns) {
+    const speakTurn = async (turn, index) => {
+      const gender = genders[turn.speaker] || "female";
+      if (now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
+        try {
+          const res = await fetch("/api/demo-speech", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ script: sample.id, turn: index }),
+          });
+          if (res.ok) {
+            await speakCloud((await res.json()).speak_id);
+            return;
+          }
+        } catch (err) {
+          trace("demo voice failed → browser voice", { error: String(err) });
+        }
+      }
+      // Same voice for both only when the browser has one voice: then a slight shift.
+      const v = io.current.demoVoices;
+      const shared = v.female === v.male;
+      await speakAndWait(turn.text, locale, {
+        voice: v[gender], pitch: shared && gender === "female" ? 1.08 : 1, rate: 0.98,
+      });
+    };
+
+    for (const [index, turn] of sample.turns.entries()) {
       if (io.current.demoRun !== run) return;
       if (!now.current.muted && canSpeak()) {
-        // The borrower gets a voice of their own at a natural pitch. Only when the browser
-        // has a single voice for this language do they share it, a little higher, so they
-        // still sound different without the squeak a big pitch shift gives.
-        const v = io.current.demoVoices;
-        const isLender = turn.speaker === "lender";
-        const shared = v.borrower === v.lender;
-        await speakAndWait(turn.text, locale, {
-          voice: isLender ? v.lender : v.borrower,
-          pitch: isLender ? 0.9 : shared ? 1.08 : 1,
-          rate: isLender ? 1.05 : 0.98,
-        });
+        await speakTurn(turn, index);
       } else {
         await sleep(readingDelay(turn.text));
       }

@@ -169,6 +169,33 @@ def with_speech_ticket(payload: dict | None) -> dict | None:
     return payload
 
 
+# Who speaks in a demo script unless it says otherwise: a woman lender, a man borrower.
+DEMO_VOICES = {"lender": "female", "user": "male"}
+
+
+def demo_voice(script: dict, speaker: str) -> str:
+    return {**DEMO_VOICES, **(script.get("voices") or {})}.get(speaker, "female")
+
+
+@app.post("/api/demo-speech")
+async def demo_speech(request: Request) -> JSONResponse:
+    """A ticket for /api/tts to speak one line of a demo script in its person's voice
+    (a woman's or a man's, never Birbal's). Only the scripts' own lines can be spoken."""
+    if not tts_elevenlabs.configured():
+        return JSONResponse({"error": "key not set"}, status_code=503)
+    if not _same_origin(request):
+        return JSONResponse({"error": "cross-site request"}, status_code=403)
+    try:
+        body = await request.json()
+        script = next(s for s in load_scripts() if s["id"] == str(body.get("script")))
+        turn = script["turns"][int(body.get("turn"))]
+    except (ValueError, TypeError, AttributeError, StopIteration, IndexError, KeyError):
+        return JSONResponse({"error": "unknown demo line"}, status_code=404)
+    gender = demo_voice(script, turn["speaker"])
+    ticket = _speech_tickets.issue(turn["text"], script["lang"], gender)
+    return JSONResponse({"speak_id": ticket, "gender": gender}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/tts")
 async def tts(request: Request, id: str = ""):
     """A whisper spoken by ElevenLabs, streamed as MP3 while it is generated. Only
@@ -181,14 +208,14 @@ async def tts(request: Request, id: str = ""):
     if found is None:
         obs.event("tts.refused", reason="unknown or used ticket")
         return JSONResponse({"error": "unknown or used whisper"}, status_code=404)
-    text, lang = found
+    text, lang, gender = found
     if not _tts_limiter.allow(_client_key(request)) or not _tts_budget.spend(len(text)):
         obs.event("tts.refused", reason="rate limit or daily budget", chars=len(text))
         return JSONResponse({"error": "rate limited"}, status_code=429)
     started = time.perf_counter()
     obs.event("tts.in", chars=len(text), lang=lang, text=text)
     try:
-        client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang)
+        client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang, gender)
     except tts_elevenlabs.Unavailable as err:
         obs.event("tts.error", reason=str(err))
         return JSONResponse({"error": "voice service unavailable"}, status_code=502)

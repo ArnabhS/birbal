@@ -15,6 +15,7 @@ def eleven_env(monkeypatch):
     monkeypatch.setenv("ELEVENLABS_" + "API_KEY", "fake-eleven")
     monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_v4_turbo")
     tts_elevenlabs._voice_cache.clear()
+    tts_elevenlabs._voices_cache.clear()
 
 
 def fake_client(handler):
@@ -192,3 +193,53 @@ def test_scribe_token_is_rate_limited(scribe_env, monkeypatch):
     client = TestClient(app)
     codes = [client.post("/api/scribe-token").status_code for _ in range(3)]
     assert codes == [200, 200, 429]
+
+
+
+# --- demo people speak in their own voices (29 Nov: a woman tailor, a man lender) ------------
+
+
+VOICES = [
+    {"voice_id": "birbal", "labels": {"accent": "indian", "gender": "male"}},
+    {"voice_id": "woman", "labels": {"accent": "indian", "gender": "female"}},
+    {"voice_id": "man2", "labels": {"accent": "american", "gender": "male"}},
+]
+
+
+def test_person_voice_by_gender_never_birbals():
+    assert tts_elevenlabs.pick_person_voice(VOICES, "female", avoid="birbal") == "woman"
+    assert tts_elevenlabs.pick_person_voice(VOICES, "male", avoid="birbal") == "man2"
+
+
+def test_demo_line_is_spoken_in_the_womans_voice(eleven_env, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "birbal")
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path == "/v1/voices":
+            return httpx.Response(200, json={"voices": VOICES})
+        return httpx.Response(200, content=b"mp3")
+
+    monkeypatch.setattr(tts_elevenlabs, "_new_client", lambda: fake_client(handler))
+    client = TestClient(app)
+    res = client.post("/api/demo-speech", json={"script": "6-tailoring-business-hinglish", "turn": 0})
+    assert res.status_code == 200 and res.json()["gender"] == "female"
+    audio = client.get("/api/tts", params={"id": res.json()["speak_id"]})
+    assert audio.status_code == 200 and seen[-1] == "/v1/text-to-speech/woman/stream"
+    lender = client.post("/api/demo-speech", json={"script": "6-tailoring-business-hinglish", "turn": 1})
+    assert lender.json()["gender"] == "male"
+
+
+def test_demo_speech_only_speaks_script_lines(eleven_env):
+    client = TestClient(app)
+    assert client.post("/api/demo-speech", json={"script": "nope", "turn": 0}).status_code == 404
+    assert client.post("/api/demo-speech", json={"script": "6-tailoring-business-hinglish",
+                                                  "turn": 99}).status_code == 404
+    assert client.post("/api/demo-speech", json={"text": "say anything"}).status_code == 404
+    assert client.post("/api/demo-speech", json={"script": "6-tailoring-business-hinglish", "turn": 0},
+                       headers={"sec-fetch-site": "cross-site"}).status_code == 403
+
+
+def test_demo_speech_needs_the_key():
+    assert TestClient(app).post("/api/demo-speech", json={"script": "x", "turn": 0}).status_code == 503
