@@ -58,7 +58,7 @@ Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36
 |---|---|
 | **Real** | Speech to text (browser or ElevenLabs Scribe), the parser, the calculator, the spoken receipt and its SHA-256 fingerprint, and the deals and payments saved in the database. |
 | **Scripted** | The demo conversations and the sample lender lines. They are played through the same pipeline as live speech, but always answered by the built-in rules, so they play the same every time, with or without keys. |
-| **Not done yet** | Automatic speaker separation, a test of the direct Wispr API with a live key, and a field study. There is no measured accuracy on recorded real speech yet: the tests below check the rules on written phrases. |
+| **Not done yet** | Automatic speaker separation, a test of the direct Wispr API with a live key, and a field study. There is no measured accuracy on recorded real speech yet: the tests below check the rules on written phrases, and [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md) has a 20-phrase typed-text check. Beyond that, one team member and one friend tried the app speaking about 24 phrases in English, Hindi, Hinglish and Bengali, including with automatic language detection; it found a loop bug, missing automatic language detection and some UI bugs, all since fixed. |
 | **Free-tier limits** | The AI path depends on free quotas. When they run out or a provider is down, Birbal falls back to its rules, and the demo conversations are unaffected. |
 
 **Two people, one microphone.** Birbal does not identify speakers yet. It hears one stream of speech and does not know whether the lender or you said a line. When a line is unclear, it asks instead of guessing. Automatic speaker separation is the next step.
