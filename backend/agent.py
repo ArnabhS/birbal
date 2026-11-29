@@ -23,7 +23,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Literal
 
-from . import calculator, obs, whispers
+from . import calculator, notes, obs, whispers
 from .adapters import llm
 
 log = logging.getLogger("birbal.agent")
@@ -250,10 +250,15 @@ NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "d
                  "deduction", "total_repayable")
 
 
-def check_terms(terms: dict, phrase: str, lang: str, deal: dict) -> tuple[dict, list[str]]:
-    """Keep only what this phrase supports. The model understands the phrase; this
-    checks it against the words, so a guessed period, a number from an earlier
-    what-if or a figure the rules read differently never lands in the deal."""
+def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
+                earlier: str = "") -> tuple[dict, list[str]]:
+    """Keep only what the words support. The model understands the phrase; this
+    checks it against what was heard, so a guessed period, an invented number or a
+    figure the rules read differently never lands in the deal.
+
+    A number may come from this phrase or the recent conversation (`earlier`):
+    "20,000 chahiye" then "le lo, de dunga" agrees to an amount said a phrase ago.
+    A period must be said in this phrase."""
     from .memory import amounts
     from .parser import lexicon
     from .parser.terms import parse_terms
@@ -275,7 +280,7 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict) -> tuple[dict, 
             notes.append(f"{key} not said in this phrase: ask, don't guess")
     # The numbers, against the words (our rules read Tier 1 number words too).
     rules = parse_terms(phrase, lang) or {}
-    heard = set(amounts(phrase, lang))
+    heard = set(amounts(phrase, lang)) | (set(amounts(earlier, lang)) if earlier else set())
     for key in NUMERIC_TERMS:
         value = kept.get(key)
         if value is None or value == 0 or value == deal.get(key):
@@ -286,14 +291,14 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict) -> tuple[dict, 
         elif not any(abs(value - h) < 1e-6 or (key == "duration_months" and abs(value - h * 12) < 1e-6)
                      for h in heard):
             kept.pop(key)
-            notes.append(f"{key} not said in this phrase")
+            notes.append(f"{key} was never said")
     if kept.get("rate_period") == "unknown" and rules.get("rate_period") not in (None, "unknown"):
         kept["rate_period"] = rules["rate_period"]
     return kept, notes
 
 
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
-               phrase: str | None = None, allowed: set[float] | None = None):
+               phrase: str | None = None, allowed: set[float] | None = None, earlier: str = ""):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
     cards the tools put on screen (sent after the answer, before it ends). `log`
     records each call's arguments (numbers and choices only, never words). `phrase`
@@ -332,9 +337,10 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         deduction: float | None = None,
         total_repayable: float | None = None,
     ) -> dict:
-        """Save loan terms stated in this phrase: what the lender offers or both agree to,
-        not the borrower's counter-offer, a figure someone rejects, or a what-if. Pass only
-        what this phrase says. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
+        """Save the deal's terms as they now stand: what the lender offers, or what the
+        borrower asked for once the lender agrees ("20,000 chahiye" then "le lo"). Not a
+        counter-offer still being argued, a figure someone rejects, or a what-if. Pass
+        only terms that are new or changed. Amounts in rupees. rate_basis: per_hundred for "rupaye sainkda", else percent.
         rate_period: unknown unless per month or per year was said. deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
         the rate. Shows the cost, or the question to ask, on screen. When the deal is
@@ -350,7 +356,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
         log("record_terms", **terms)
-        terms, ignored = check_terms(terms, phrase, session["lang"], deal()) \
+        terms, ignored = check_terms(terms, phrase, session["lang"], deal(), earlier) \
             if phrase is not None else (terms, [])
         if ignored:
             log("record_terms.checked", kept=",".join(sorted(terms)) or "-", ignored=len(ignored))
@@ -451,7 +457,16 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         cards[f"book:{action}"] = card
         return dict(SHOWN)
 
-    return [record_terms, loan_cost, repayment_plan, deal_book]
+    @tool
+    def remember(note: str) -> dict:
+        """Write down one short fact worth knowing in later phrases: what the borrower
+        needs, what was agreed, refused or still argued, what Birbal already asked.
+        One line, no names or personal details. Call it alongside other tools."""
+        saved = notes.add(session["owner"], note)
+        log("remember", chars=len(note or ""), notes=len(saved))
+        return {"saved": True, "notes": len(saved)}
+
+    return [record_terms, loan_cost, repayment_plan, deal_book, remember]
 
 
 def waiting_for(session: dict) -> str:
@@ -463,6 +478,11 @@ def waiting_for(session: dict) -> str:
     return ""
 
 
+def notes_block(session: dict) -> str:
+    kept = notes.read(session.get("owner") or "")
+    return "Your notes so far:\n" + "".join(f"- {n}\n" for n in kept) if kept else ""
+
+
 def system_prompt(session: dict) -> str:
     """Kept short and generic: the tools carry the specifics."""
     deal = {k: v for k, v in (session.get("deal") or {}).items()
@@ -471,7 +491,8 @@ def system_prompt(session: dict) -> str:
     return (
         "You are Birbal, a quiet coach in a borrower's ear during a spoken loan deal in India. "
         "You hear both the lender and the borrower, one phrase at a time.\n"
-        "Use tools for anything about the deal; they show results on screen.\n"
+        "Use tools for anything about the deal; they show results on screen. Use remember "
+        "for anything you'll need later.\n"
         "If the borrower asks you something, answer it in one short sentence. Otherwise speak "
         "only when the screen doesn't already show it.\n"
         "Never ask the borrower anything. A question is only one for the borrower to ask the "
@@ -480,11 +501,17 @@ def system_prompt(session: dict) -> str:
         "Write numbers only as tools give them, best as {placeholders}.\n"
         "Otherwise reply with nothing.\n"
         f"{waiting_for(session)}"
+        f"{notes_block(session)}"
         f"Deal so far: {json.dumps(deal, ensure_ascii=False)}"
     )
 
 
 # --- streaming with provider fallback --------------------------------------------------------
+
+
+def heard_before(session: dict) -> str:
+    """What was heard in the recent conversation (not Birbal's own answers)."""
+    return " . ".join(t for role, t in session.get("history") or [] if role == "user")
 
 
 def conversation(session: dict, text: str) -> list[tuple[str, str]]:
@@ -539,7 +566,8 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                 obs.event("ask.args", s=s, u=u, tool=tool_name,
                           **{k: v for k, v in args.items() if v is not None})
 
-            tools = make_tools(session, store, values, cards, log_args, phrase=text, allowed=allowed)
+            tools = make_tools(session, store, values, cards, log_args, phrase=text, allowed=allowed,
+                               earlier=heard_before(session))
             agent = create_react_agent(model, tools, state_modifier=system_prompt(session))
             muted = False  # one block of speech per phrase, and none after a card
             events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
@@ -561,6 +589,8 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                         # The model already spoke, or a card is on screen: anything it
                         # writes after this tool would repeat it.
                         muted = muted or bool(out.display.strip()) or bool(cards)
+                        if cards:  # a card is on screen: skip the model call that would follow
+                            break
                     if meta.get("langgraph_node") != "agent" or not isinstance(chunk, AIMessageChunk):
                         continue
                     piece = _chunk_text(chunk)

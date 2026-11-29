@@ -555,3 +555,29 @@ def test_repeating_deal_pakki_does_not_restart_the_receipt(fresh_store, monkeypa
     ])
     assert [c["event"] for c in first["cards"]] == ["receipt_readback"]
     assert again["cards"] == [] and again["text"] == ""
+
+
+# --- from the fifth 29 Nov trace: an agreed amount from the phrase before was dropped -------
+
+
+def test_amount_from_the_phrase_before_counts():
+    kept, notes_ = agent.check_terms(
+        {"principal": 20000.0, "rate_value": 3.0, "rate_basis": "percent", "rate_period": "unknown"},
+        "हाँ, अ, ले लो, दे दूँगा। 3% interest दे देना।", "hi-Latn", {},
+        earlier="रमेश भाई, 20,000 चाहिए। घर की छत ठीक करानी है।")
+    assert kept["principal"] == 20000.0 and kept["rate_value"] == 3.0 and not notes_
+    # ...but a number nobody said is still dropped
+    kept, _ = agent.check_terms({"principal": 50000.0}, "ले लो", "hi-Latn", {}, earlier="20,000 चाहिए")
+    assert "principal" not in kept
+
+
+def test_no_second_model_call_after_a_card(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[
+        tool_call("record_terms", {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred",
+                                   "rate_period": "month"}),
+        AIMessage(content="This would repeat the card."),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
+    session = {"id": "s", "owner": "o-agent-2", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    end = collect(session, "bees hazaar teen rupaye sainkda mahina", fresh_store)[-1]
+    assert end["cards"] and model.calls == 1

@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, memory, obs, whispers
+from . import agent, memory, notes, obs, whispers
 from .adapters import llm
 from .adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
@@ -42,7 +42,8 @@ OWNER_COOKIE = "birbal_owner"
 # A deal being heard survives a reload or reconnect for this long.
 LIVE_DEAL_KEPT = timedelta(hours=6)
 # Turns of conversation the AI sees (in memory only, per connection; never saved).
-HISTORY_TURNS = 6
+# Longer-lived context is the AI's own notes (notes.py).
+HISTORY_TURNS = 12
 
 
 def owner_for(value: str) -> str | None:
@@ -59,6 +60,9 @@ app = FastAPI(title="Birbal", docs_url=None, redoc_url=None, openapi_url=None)
 def say_where_to_open() -> None:
     # uvicorn prints 0.0.0.0, but browsers only allow the microphone on localhost or https.
     print("Birbal is ready: open http://localhost:3000 in Chrome", flush=True)
+    removed = notes.sweep()  # notes older than NOTES_KEPT
+    if removed:
+        obs.event("notes.sweep", removed=removed)
 
 
 def has_key(name: str) -> bool:
@@ -313,6 +317,7 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         session["deal"] = {}
         session["memory"] = {}
         session["history"] = []
+        notes.clear(session["owner"])
         return {"type": "reset"}
     if kind in ("receipt", "confirm"):
         intent = "make_receipt" if kind == "receipt" else (

@@ -34,7 +34,7 @@ GROQ_API_KEY=...         # free tier at console.groq.com
 OPENROUTER_API_KEY=...   # tried first; free models at openrouter.ai
 ```
 
-The models default to free-tier models that support tool calling: `google/gemma-4-31b-it:free` on OpenRouter (multilingual, free, supports tools) and `openai/gpt-oss-120b` on Groq. Avoid `openrouter/free`: it picks a different free model per request, and in testing some took 6–20 s per phrase. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits (on Groq's free plan, about 30 requests and 8,000 tokens a minute for these models); when OpenRouter fails or is slow, Groq answers instead.
+The models default to free-tier models that support tool calling: `google/gemma-4-31b-it:free` on OpenRouter (multilingual, free, supports tools) and `openai/gpt-oss-120b` on Groq. Avoid `openrouter/free`: it picks a different free model per request, and in testing some took 6–20 s per phrase. Change them with `GROQ_MODEL` and `OPENROUTER_MODEL`. Free tiers have low rate limits: OpenRouter's free models allow 20 requests a minute and 50 a day (1,000 a day after a one-time credit purchase of about $10); Groq's free plan about 30 requests and 8,000 tokens a minute. Each phrase is usually one model call. When OpenRouter fails or is slow, Groq answers instead, then the rules.
 
 The AI never computes a number: its tools call Birbal's calculator and show the same cards as the rules (the real cost, the question to ask, the receipt). It stays silent on small talk and on anything already on screen, which also saves tokens. When it does speak, its answer **streams word by word** onto the screen, and each sentence is spoken as soon as it is complete. If OpenRouter doesn't start answering within `LLM_TIMEOUT_SECONDS` (default 4), hits a rate limit or errors, the same phrase goes to Groq; if that fails too, the rules answer.
 
@@ -62,7 +62,7 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 
 - **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
-- **With an AI key set**, the text of every phrase Birbal hears, the last few turns and the deal terms heard so far are sent to Groq (or OpenRouter). Never audio.
+- **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to OpenRouter (or Groq). Never audio. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after 6 hours.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks. The deal you are in the middle of (its terms, not your words) is kept there for 6 hours, so reloading the page doesn't lose it; *New deal* clears it.
 - Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
