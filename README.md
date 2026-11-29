@@ -12,17 +12,18 @@ docker compose up
 
 Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are needed; the first build takes a minute or two.
 
-## Speech recognition
+## Speech recognition and the whisper voice
 
-Out of the box Birbal listens with **Chrome's built-in speech recognition** (use Chrome or Edge). The language picker sets it to Hindi, Hinglish, English or Bengali, and the whisper is spoken by the browser's own voice.
+Birbal picks the best speech engine it has a key for, and always falls back to the next:
 
-**Wispr Flow** is supported as an upgrade for better Hindi, Hinglish and Bengali accuracy. Its API needs an approved account; with a key:
+1. **Whisper on Groq** (set `GROQ_API_KEY`, free plan). Detects the language by itself, handles Hindi, Bengali and Tamil in their own scripts, and works in any browser. Each phrase is transcribed when you pause (about half a second).
+2. **The browser's own speech recognition** (no key, Chrome or Edge). The language picker sets what it listens for.
 
-1. `cp .env.example .env` and set `WISPR_API_KEY=...`
-2. `docker compose up --build`
-3. The status line says **Listening with Wispr Flow**.
+Wispr Flow is supported too (`WISPR_API_KEY`) and takes first place when set; its API needs an approved account.
 
-The key stays on the server: the browser gets a 10-minute Wispr Flow token from `/api/wispr-token`. Without a key the status line says *Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy.*
+The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
+
+The status line shows what's live: *Listening with Whisper on Groq (detects the language)*, *Voice: ElevenLabs*, or, without keys, *Browser speech: add a Groq or Wispr Flow key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
 
 ## AI fallback (optional)
 
@@ -59,7 +60,8 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 
 ## Privacy
 
-- **Birbal never saves audio.** Speech is sent to the speech service (Wispr Flow, or without a key the browser's own recognition service) only to be turned into text.
+- **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: Whisper on Groq (each phrase goes through our server to Groq, in the US; Groq says it doesn't keep inputs by default but may log them for up to 30 days), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
+- **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter). Never audio and never names.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks.
 - Logs never contain keys, audio or what was said.
@@ -69,7 +71,8 @@ Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once 
 One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket API.
 
 ```
-Browser: browser speech (or Wispr Flow) -> transcript -> WebSocket /ws
+Browser: Whisper on Groq (or browser speech) -> transcript -> WebSocket /ws
+         whisper text -> ElevenLabs voice (or the browser voice)
 FastAPI: LangGraph graph of plain Python nodes (no AI call, no network on the live path)
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory
                              --(live)--> extract_terms -> merge -> confidence_gate

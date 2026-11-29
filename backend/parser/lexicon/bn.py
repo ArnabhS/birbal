@@ -31,18 +31,19 @@ MODIFIERS = {"সাড়ে": 0.5, "সোয়া": 0.25, "পৌনে": -0
 AMBIGUOUS = {"tin", "noy", "নয়", "du", "দু", "sat", "ছ"}
 
 CONCEPTS = {
-    "CUR": ["টাকা", "টাকার", "টাকায়", "taka", "takar", "takay"],
-    "PH": ["শতকরা", "shotokora"],
+    # Spellings speech engines produce are listed too (Whisper: "তাকা", "সত্করা").
+    "CUR": ["টাকা", "টাকার", "টাকায়", "taka", "takar", "takay", "তাকা", "টাকাৰ"],
+    "PH": ["শতকরা", "shotokora", "সত্করা", "সতকরা", "শতকড়া"],
     # Browser speech set to Bengali writes English loan words in Bengali script.
     "PCT": ["শতাংশ", "পার্সেন্ট", "পারসেন্ট", "percent"],
-    "MONTH": ["মাস", "মাসে", "মাসের", "মাসিক", "mas", "mash", "mashe", "masher", "mashik",
+    "MONTH": ["মাস", "মাসে", "মাসের", "মাসিক", "mas", "mash", "mashe", "masher", "mashik", "মাশে",
               "মান্থ", "মান্থলি"],
     "YEAR": ["বছর", "বছরে", "বছরের", "বার্ষিক", "bochor", "bochhor", "bochore", "bochhore",
              "ইয়ার", "ইয়ারলি"],
     "WEEK": ["সপ্তাহ", "সপ্তাহে", "হপ্তা", "হপ্তায়", "soptaho", "soptahe", "hopta", "hoptay",
              "উইক", "উইকলি"],
     "DAY": ["দিন", "রোজ", "প্রতিদিন", "din", "roj"],
-    "INTEREST": ["সুদ", "সুদে", "sud", "shud", "ইন্টারেস্ট"],
+    "INTEREST": ["সুদ", "সুদে", "sud", "shud", "ইন্টারেস্ট", "শুদ"],
     "INSTAL": ["কিস্তি", "kisti", "ইএমআই"],
     "EVERY": ["প্রতি", "proti"],
     "DEDUCT": ["কাটবে", "কেটে", "কাটা", "katbe", "kete"],

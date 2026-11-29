@@ -11,6 +11,8 @@ import {
   BrowserSTT, browserSpeechSupported, canSpeak, pickVoice, readingDelay, speakAndWait, stopSpeaking,
 } from "./lib/speech.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
+import { GroqSTT } from "./lib/groq_stt.js";
+import { speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -21,7 +23,8 @@ export default function App() {
   const [config, setConfig] = useState(null);
   const [listening, setListening] = useState(false);
   const [muted, setMuted] = useState(() => storageGet("birbal.muted") === "1");
-  const [wisprFailed, setWisprFailed] = useState(false);
+  const [failedEngines, setFailedEngines] = useState([]); // cloud speech engines that failed
+  const [voiceFailed, setVoiceFailed] = useState(false);
   const [lines, setLines] = useState([]);
   const [interim, setInterim] = useState(null);
   const [heard, setHeard] = useState(null); // "Suna: ₹20,000. Byaaj abhi nahi suna."
@@ -42,7 +45,7 @@ export default function App() {
     stt: null, demoRun: null, demoVoices: null, getToken: null,
   });
   const now = useRef({});
-  now.current = { lang, muted, screen, config, wisprFailed };
+  now.current = { ...now.current, lang, muted, screen, config, failedEngines, voiceFailed };
 
   // --- notices ------------------------------------------------------------------------
 
@@ -73,6 +76,31 @@ export default function App() {
     const done = new Promise((resolve) => io.current.pending.set(id, { done: resolve }));
     send({ ...msg, id });
     return done;
+  };
+
+  /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
+   *  browser's own voice. Resolves { startedAt } when done. */
+  const speakWhisper = async (text, langCode) => {
+    if (now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
+      try {
+        const done = await speakCloud(text, langCode);
+        io.current.voiceErrors = 0;
+        return done;
+      } catch {
+        // Two failures in a row (no credits, outage): stay on the browser voice.
+        io.current.voiceErrors = (io.current.voiceErrors || 0) + 1;
+        if (io.current.voiceErrors >= 2) {
+          now.current.voiceFailed = true;
+          setVoiceFailed(true);
+        }
+      }
+    }
+    return speakAndWait(text, languageInfo(langCode).locale, { voice: io.current.demoVoices?.whisper });
+  };
+
+  const stopAllSpeech = () => {
+    stopCloud();
+    stopSpeaking();
   };
 
   const onResult = async (msg) => {
@@ -109,7 +137,7 @@ export default function App() {
     if (!now.current.muted && canSpeak() && w.speak) {
       const { stt } = io.current;
       if (stt) stt.paused = true; // don't transcribe our own whisper
-      const spoken = speakAndWait(w.speak, languageInfo(w.lang).locale, { voice: io.current.demoVoices?.whisper });
+      const spoken = speakWhisper(w.speak, w.lang);
       spoken.then(() => { if (io.current.stt) io.current.stt.paused = false; });
       // Latency is measured to when the whisper starts, not ends.
       const startedAt = await Promise.race([spoken.then((s) => s.startedAt), sleep(3000).then(() => null)]);
@@ -144,8 +172,7 @@ export default function App() {
       if (now.current.muted || !canSpeak()) return;
       io.current.speech = (io.current.speech || Promise.resolve()).then(async () => {
         if (io.current.stt) io.current.stt.paused = true;
-        const lang = languageInfo(now.current.lang);
-        const spoken = speakAndWait(msg.speak, lang.locale, { voice: io.current.demoVoices?.whisper });
+        const spoken = speakWhisper(msg.speak, now.current.lang);
         spoken.then((s) => firstOutput(msg.id, s.startedAt ?? performance.now()));
         await spoken;
         if (io.current.stt) io.current.stt.paused = false;
@@ -231,20 +258,26 @@ export default function App() {
       onState: (s) => setListening(s === "listening"),
       onError: (kind) => {
         setListening(false);
-        if (kind === "wispr-failed") {
-          // Wispr Flow unreachable or token refused: carry on with browser speech.
-          now.current.wisprFailed = true;
-          setWisprFailed(true);
+        if (kind === "wispr-failed" || kind === "groq-failed") {
+          // A cloud engine is unreachable or over its limit: try the next one.
+          const failed = kind === "wispr-failed" ? "wispr" : "groq";
+          now.current.failedEngines = [...(now.current.failedEngines || []), failed];
+          setFailedEngines(now.current.failedEngines);
           startListening();
           return;
         }
         showNotice(t(now.current.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
       },
     };
+    // Speech engines in order: Wispr Flow, then Whisper on Groq, then the browser's own.
+    const failed = now.current.failedEngines || [];
+    const speech = now.current.config?.speech;
     let stt;
-    if (now.current.config?.speech.wispr && !now.current.wisprFailed) {
+    if (speech?.wispr && !failed.includes("wispr")) {
       io.current.getToken ??= tokenFetcher(wisprClientId());
       stt = new WisprSTT({ languages: info.wispr, getToken: io.current.getToken, ...handlers });
+    } else if (speech?.groq && !failed.includes("groq")) {
+      stt = new GroqSTT(handlers);
     } else if (browserSpeechSupported()) {
       stt = new BrowserSTT({ locale: info.locale, ...handlers });
     } else {
@@ -261,7 +294,7 @@ export default function App() {
     io.current.stt.stop();
     io.current.stt = null;
     setListening(false);
-    stopSpeaking();
+    stopAllSpeech();
   };
 
   // --- deals, demo data, screens ------------------------------------------------------------------
@@ -314,7 +347,7 @@ export default function App() {
     now.current.muted = next;
     setMuted(next);
     storageSet("birbal.muted", next ? "1" : "0");
-    if (next) stopSpeaking();
+    if (next) stopAllSpeech();
   };
 
   // --- sample conversations --------------------------------------------------------------------------
@@ -324,7 +357,7 @@ export default function App() {
     io.current.demoRun = null;
     io.current.demoVoices = null;
     setPlaying(false);
-    stopSpeaking();
+    stopAllSpeech();
   }
 
   const playSample = async (sample) => {
@@ -380,7 +413,7 @@ export default function App() {
     <>
       <div className="mx-auto flex min-h-dvh max-w-column flex-col bg-paper lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:border lg:border-rule">
         <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute} canSpeak={canSpeak()} />
-        <StatusBar config={config} wisprFailed={wisprFailed} latency={latency} />
+        <StatusBar config={config} failedEngines={failedEngines} voiceFailed={voiceFailed} latency={latency} />
 
         <main className="flex-1 px-4 pb-6">
           {screen === "live" ? (

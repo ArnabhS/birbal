@@ -64,7 +64,7 @@ Dockerfile rules:
 - **Ask when unsure.** If a required term is missing, ambiguous (per month or per year?) or implausible, the output is a question for the user to ask the lender, never a guess.
 - **Facts, not advice.** Whispers give the real cost, comparisons and questions. Never "accept", "reject", "don't take this loan".
 - **No audio stored.** Never write audio to disk or logs. Store only extracted terms and payments.
-- **Say plainly where speech goes.** Both Wispr Flow and the browser's speech recognition send audio to a cloud speech service to turn it into text. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
+- **Say plainly where speech goes.** Every speech engine we use (Whisper on Groq, Wispr Flow, the browser's recognition) sends audio to a cloud service to turn it into text; with ElevenLabs, whisper text (not the user's speech) goes to ElevenLabs. Never claim audio stays on the phone or is not uploaded. The accurate claim: Birbal never saves audio; speech is sent to the speech service only to be turned into text. Check Wispr Flow's data policy before saying anything more specific (in the deck, README or UI).
 - **Say plainly what goes to the AI.** With an AI key set, the text of phrases the rules don't understand, and the deal terms heard so far, are sent to Groq (or OpenRouter as backup). Never audio, never the counterparty's name.
 - **Say plainly where deals are stored.** Deals, receipts and payments are saved in the app's database on our server, tied to one browser by a cookie. Never say they are kept on the device.
 - **Listening is user-started.** No listening until the user presses start.
@@ -94,15 +94,18 @@ FastAPI backend
   - Optional LLM: Groq Cloud primary, OpenRouter fallback
 ```
 
-### Speech engine: browser speech for now, Wispr Flow when we have a key
+### Speech engines and the whisper voice (free options first)
 
-The Wispr Flow API needs an approved organisation and we don't have a key yet, so **browser speech (Chrome's Web Speech API) is the engine for the demo video and the live link for now**. The Wispr Flow integration stays in the code and switches on by itself when `WISPR_API_KEY` is set; it is built against Wispr's docs and a mock, not yet against the real service.
+Speech-to-text, tried in order, each falling back to the next on failure or rate limit:
+1. **Wispr Flow** when `WISPR_API_KEY` is set (needs an approved account; built against Wispr's docs and a mock, not yet the real service).
+2. **Whisper on Groq** (`whisper-large-v3`, free plan) when `GROQ_API_KEY` is set: `frontend/src/lib/groq_stt.js` records each phrase (shared `mic.js` recorder), `/api/transcribe` sends it to Groq. Detects the language itself; no partial words while speaking. Free plan: 20 requests a minute per Groq account, so `/api/transcribe` caps itself at 18.
+3. **Browser speech** (Chrome's Web Speech API): no key. Keep it; never remove it. Judges run `docker compose up` without keys and must be able to talk to the app.
 
-- Keep browser speech; never remove it. Judges run `docker compose up` without keys and must be able to talk to the app.
-- The screen says which engine is live: "Listening with Wispr Flow", or without a key a calm note: "Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
-- The README section right after "Run it" is "Speech recognition": browser speech by default, and how to switch on Wispr Flow.
-- In the deck and pitch, describe what the demo actually runs on. Don't claim the demo uses Wispr Flow until it does.
-- The whisper voice is the browser's `speechSynthesis` in every case; Wispr Flow is speech-to-text only.
+The whisper voice: **ElevenLabs** (`eleven_v4_turbo`, free plan, non-commercial) when `ELEVENLABS_API_KEY` is set, streamed through `/api/tts`; otherwise, or after two failures, the browser's `speechSynthesis`. Free credits are about 10,000 a month (≈ 250 whispers), so `/api/tts` is rate-limited.
+
+- The status line says which engine and voice are live; without keys a calm note: "Browser speech: add a Groq or Wispr Flow key for better Hindi, Hinglish and Bengali accuracy."
+- The README section right after "Run it" is "Speech recognition and the whisper voice".
+- In the deck and pitch, describe what the demo actually runs on. Don't claim Wispr Flow until it runs on it.
 
 ### Why not a single ReAct loop for everything
 
@@ -196,7 +199,9 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   ├── store.py             # SQLite: deals, receipts, payments
 │   ├── memory.py            # deal memory: intents, receipt flow, balance, claims, record
 │   ├── adapters/
-│   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (primary STT when key set)
+│   │   ├── stt_groq.py      # Whisper on Groq: one phrase of WAV to text
+│   │   ├── tts_elevenlabs.py # ElevenLabs whisper voice, streamed
+│   │   ├── stt_wispr.py     # Wispr Flow client-token issuer (when its key is set)
 │   │   └── llm.py           # Groq primary, OpenRouter fallback, None if no keys
 │   └── samples.py           # loads demo/scripts and demo/seed_deals.json
 ├── frontend/                # React 18 + Tailwind 3, built by Vite
@@ -210,8 +215,9 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │       ├── index.css        # Tailwind layers, @font-face, a few base rules
 │       ├── components/      # Chrome (header, status, ear, tabs), Cards (whisper,
 │       │                    # receipt, balance, mismatch), Deals, DemoPanel
-│       └── lib/             # i18n, speech (Web Speech, speechSynthesis), wispr
-│                            # (Wispr Flow client), text helpers
+│       └── lib/             # i18n; speech (Web Speech, speechSynthesis); mic (shared
+│                            # recorder + phrase detection); groq_stt; wispr; voice
+│                            # (ElevenLabs playback); text helpers
 ├── demo/
 │   ├── scripts/             # sample conversations as JSON
 │   ├── seed_deals.json      # fictional deals + payments for My deals

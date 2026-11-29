@@ -17,12 +17,12 @@ from urllib.parse import urlparse
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import agent, memory, whispers
 from .adapters import llm
-from .adapters import stt_wispr
+from .adapters import stt_groq, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live, whisper_for_deal
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
@@ -62,8 +62,12 @@ def has_key(name: str) -> bool:
 
 def feature_config() -> dict:
     wispr = has_key("WISPR_API_KEY")
+    groq_stt = stt_groq.configured()
+    engine = "wispr" if wispr else "groq" if groq_stt else "browser"
     return {
-        "speech": {"engine": "wispr" if wispr else "browser", "wispr": wispr},
+        # Speech engines in the order the browser tries them; browser speech is last.
+        "speech": {"engine": engine, "wispr": wispr, "groq": groq_stt},
+        "voice": {"elevenlabs": tts_elevenlabs.configured()},
         # A provider counts only when both its key and its model name are set.
         "llm": {
             "provider": llm.provider_name(),
@@ -125,6 +129,57 @@ def samples() -> list[dict]:
 
 
 _token_limiter = stt_wispr.RateLimiter(limit=10, window=60)
+# Groq's free plan allows 20 speech requests a minute for the whole account; stay
+# under it so the browser falls back to its own speech instead of erroring.
+_stt_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=18)
+# ElevenLabs free credits are small: cap whispers per address and in total.
+_tts_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=90)
+
+
+def _client_key(request: Request) -> str:
+    return stt_wispr.client_key(request.client.host if request.client else "unknown")
+
+
+@app.post("/api/transcribe")
+async def transcribe(request: Request) -> JSONResponse:
+    """One spoken phrase (WAV) to text with Whisper on Groq. The audio is held in
+    memory for this request only; it is never saved or logged."""
+    if not stt_groq.configured():
+        return JSONResponse({"error": "key not set"}, status_code=503)
+    audio = await request.body()
+    if len(audio) > stt_groq.MAX_AUDIO_BYTES:
+        return JSONResponse({"error": "too long"}, status_code=413)
+    if len(audio) < stt_groq.MIN_AUDIO_BYTES or not audio.startswith(b"RIFF"):
+        return JSONResponse({"error": "expected a WAV phrase"}, status_code=400)
+    if not _stt_limiter.allow(_client_key(request)):
+        return JSONResponse({"error": "rate limited"}, status_code=429)
+    try:
+        result = await asyncio.to_thread(stt_groq.transcribe, audio)
+    except stt_groq.RateLimited:
+        return JSONResponse({"error": "rate limited"}, status_code=429)
+    except stt_groq.Unavailable:
+        return JSONResponse({"error": "speech service unavailable"}, status_code=502)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/tts")
+async def tts(request: Request, text: str = "", lang: str = "hi-Latn"):
+    """The whisper spoken by ElevenLabs, streamed as MP3 while it is generated."""
+    if not tts_elevenlabs.configured():
+        return JSONResponse({"error": "key not set"}, status_code=503)
+    text = text.strip()
+    if not text:
+        return JSONResponse({"error": "no text"}, status_code=400)
+    if len(text) > tts_elevenlabs.MAX_TEXT_CHARS:
+        return JSONResponse({"error": "too long"}, status_code=413)
+    if not _tts_limiter.allow(_client_key(request)):
+        return JSONResponse({"error": "rate limited"}, status_code=429)
+    try:
+        client, res = await asyncio.to_thread(tts_elevenlabs.open_stream, text, lang)
+    except tts_elevenlabs.Unavailable:
+        return JSONResponse({"error": "voice service unavailable"}, status_code=502)
+    return StreamingResponse(tts_elevenlabs.audio_chunks(client, res), media_type="audio/mpeg",
+                             headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/wispr-token")

@@ -1,0 +1,128 @@
+"""The whisper voice from ElevenLabs, used when ELEVENLABS_API_KEY is set.
+
+The server holds the key and streams the audio to the browser, which starts
+playing as the first bytes arrive. Only the whisper's text is sent (numbers
+already written the way people say them). Nothing is saved.
+
+Docs: https://elevenlabs.io/docs/api-reference/text-to-speech/stream
+Free plan: 10,000 credits a month shared across ElevenLabs products; Turbo-class
+models cost 0.5 credits per character. Non-commercial use only on Free.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from collections.abc import Iterator
+
+import httpx
+
+log = logging.getLogger("birbal.tts")
+
+API = "https://api.elevenlabs.io/v1"
+MAX_TEXT_CHARS = 400           # whispers are ~60-120 characters
+OUTPUT_FORMAT = "mp3_44100_128"
+REQUEST_TIMEOUT_SECONDS = 10.0
+
+# ElevenLabs language codes for the picker's languages (Hinglish is Hindi speech).
+LANGUAGE_CODES = {"hi-Latn": "hi", "hi": "hi", "en": "en", "bn": "bn", "ta": "ta", "te": "te",
+                  "mr": "mr", "gu": "gu", "kn": "kn", "ml": "ml", "pa": "pa", "ur": "ur"}
+
+_voice_lock = threading.Lock()
+_voice_cache: dict[str, str] = {}
+
+
+class KeyNotSet(Exception):
+    pass
+
+
+class Unavailable(Exception):
+    pass
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def configured() -> bool:
+    return bool(_env("ELEVENLABS_API_KEY") and _env("ELEVENLABS_MODEL"))
+
+
+def _new_client() -> httpx.Client:
+    return httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _headers() -> dict:
+    return {"xi-api-key": _env("ELEVENLABS_API_KEY")}
+
+
+def pick_voice(voices: list[dict]) -> str | None:
+    """Prefer a voice labelled Indian or Hindi; otherwise the first one available."""
+    def score(v: dict) -> int:
+        labels = " ".join(str(x) for x in (v.get("labels") or {}).values()).lower()
+        return 2 if "indian" in labels or "hindi" in labels else 0
+    ranked = sorted(voices, key=score, reverse=True)
+    return ranked[0]["voice_id"] if ranked else None
+
+
+def voice_id(client: httpx.Client) -> str:
+    """ELEVENLABS_VOICE_ID if set; otherwise one of the account's own voices, looked
+    up once (Voice Library voices aren't usable through the API on the free plan)."""
+    chosen = _env("ELEVENLABS_VOICE_ID")
+    if chosen:
+        return chosen
+    key = _env("ELEVENLABS_API_KEY")
+    with _voice_lock:
+        if key in _voice_cache:
+            return _voice_cache[key]
+        res = client.get(f"{API}/voices", headers=_headers())
+        if res.status_code >= 400:
+            log.warning("elevenlabs voices failed: HTTP %s", res.status_code)
+            raise Unavailable(f"HTTP {res.status_code}")
+        picked = pick_voice(res.json().get("voices") or [])
+        if not picked:
+            raise Unavailable("no voices on this account")
+        _voice_cache.clear()
+        _voice_cache[key] = picked
+        return picked
+
+
+def open_stream(text: str, lang: str) -> tuple[httpx.Client, httpx.Response]:
+    """Start the ElevenLabs stream; raises before any audio if it can't. The caller
+    reads response.iter_bytes() and must close both."""
+    if not configured():
+        raise KeyNotSet()
+    client = _new_client()
+    try:
+        body = {"text": text[:MAX_TEXT_CHARS], "model_id": _env("ELEVENLABS_MODEL")}
+        code = LANGUAGE_CODES.get(lang)
+        if code:
+            body["language_code"] = code
+        req = client.build_request(
+            "POST", f"{API}/text-to-speech/{voice_id(client)}/stream",
+            params={"output_format": OUTPUT_FORMAT}, headers=_headers(), json=body,
+        )
+        res = client.send(req, stream=True)
+    except httpx.HTTPError as err:
+        client.close()
+        log.warning("elevenlabs request failed: %s", type(err).__name__)
+        raise Unavailable(type(err).__name__) from None
+    except Unavailable:
+        client.close()
+        raise
+    if res.status_code >= 400:
+        res.read()
+        res.close()
+        client.close()
+        log.warning("elevenlabs tts failed: HTTP %s", res.status_code)  # status only
+        raise Unavailable(f"HTTP {res.status_code}")
+    return client, res
+
+
+def audio_chunks(client: httpx.Client, res: httpx.Response) -> Iterator[bytes]:
+    try:
+        yield from res.iter_bytes()
+    finally:
+        res.close()
+        client.close()

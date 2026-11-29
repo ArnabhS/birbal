@@ -49,12 +49,19 @@ export function Header({ lang, onLang, muted, onToggleMute, canSpeak }) {
 
 const chip = "rounded border border-rule bg-card px-2.5 py-0.5 text-sm text-ink-soft";
 
-export function StatusBar({ config, wisprFailed, latency }) {
+export function StatusBar({ config, failedEngines = [], voiceFailed, latency }) {
+  // Which speech engine is live: Wispr Flow, then Whisper on Groq, then browser speech.
+  const s = config?.speech;
+  const wispr = s?.wispr && !failedEngines.includes("wispr");
+  const groq = s?.groq && !failedEngines.includes("groq");
   let speech = t("en", "connecting");
   let live = false;
-  if (config && config.speech.wispr && wisprFailed) speech = t("en", "wisprFailed");
-  else if (config && config.speech.wispr) { speech = t("en", "speechWispr"); live = true; }
+  if (wispr) { speech = t("en", "speechWispr"); live = true; }
+  else if (groq) { speech = t("en", "speechGroq"); live = true; }
+  else if (s?.groq) speech = t("en", "groqFailed");
+  else if (s?.wispr) speech = t("en", "wisprFailed");
   else if (config) speech = t("en", "wisprNotSet");
+  const voice = config?.voice?.elevenlabs ? t("en", voiceFailed ? "voiceFailed" : "voiceEleven") : null;
   const names = { groq: "Groq", openrouter: "OpenRouter" };
   const provider = config?.llm.provider;
   let ai = t("en", "aiNotSet");
@@ -64,6 +71,7 @@ export function StatusBar({ config, wisprFailed, latency }) {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-rule px-4 py-2">
       <span className={cx(chip, live && "border-bank text-bank")}>{speech}</span>
       <span className={chip}>{ai}</span>
+      {voice && <span className={cx(chip, !voiceFailed && "border-bank text-bank")}>{voice}</span>}
       <span
         className="ml-auto whitespace-nowrap text-sm text-ink-soft"
         title="Time from the end of a phrase to the start of the whisper"

@@ -341,6 +341,8 @@ def test_source_spans_point_at_the_words():
     ("20,000 ले लो, 3 रूपे सैकरा महिना, एक साल के लिए.", "hi",  # as Whisper wrote it
      {"principal": 20000, **rate(3, PH, "month"), "duration_months": 12.0}),
     ("৩ পার্সেন্ট মান্থলি", "bn", rate(3, PCT, "month")),
+    ("কুডি হাজার তাকা দেবো, মাশে সত্করা তিন তাকা শুদ", "bn",  # as Whisper wrote it
+     {"principal": 20000, **rate(3, PH, "month")}),
     ("কুড়ি হাজার, 3 percent per month", "bn", {"principal": 20000, **rate(3, PCT, "month")}),
 ])
 def test_mixed_and_transliterated(text, lang, expected):

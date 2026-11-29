@@ -1,0 +1,109 @@
+// Speech-to-text with Whisper on Groq (used when the server has a Groq key).
+//
+// The shared PhraseRecorder (mic.js) finds each phrase; when the person pauses,
+// the phrase is sent as a small WAV to our backend (/api/transcribe), which holds
+// the key and asks Groq's Whisper. Whisper detects the language itself. The
+// transcript then goes through the same pipeline as browser speech.
+//
+// Audio is sent only to be turned into text; Birbal never saves it. If Groq is
+// unreachable or over its limit, App falls back to browser speech.
+
+import { PhraseRecorder, wavBlob } from "./mic.js";
+
+const TRANSCRIBE_TIMEOUT_MS = 8000;
+
+class UploadPhrase {
+  constructor(stt) {
+    this.stt = stt;
+    this.chunks = [];
+  }
+
+  append(chunk) {
+    this.chunks.push(chunk);
+  }
+
+  cancel() {
+    this.chunks = [];
+  }
+
+  commit(endedAt) {
+    const wav = wavBlob(this.chunks);
+    this.chunks = [];
+    this.stt.transcribe(wav, endedAt);
+  }
+}
+
+export class GroqSTT {
+  constructor({ onInterim, onFinal, onState, onError }) {
+    this.onInterim = onInterim;
+    this.onFinal = onFinal;
+    this.onState = onState;
+    this.onError = onError;
+    this.failures = 0;
+    this.recorder = new PhraseRecorder({ openPhrase: () => this.openPhrase() });
+  }
+
+  get engine() {
+    return "groq";
+  }
+
+  get paused() {
+    return this.recorder.paused;
+  }
+
+  set paused(value) {
+    this.recorder.paused = value;
+  }
+
+  setLanguage() {
+    // Whisper detects the language from the audio; nothing to change.
+  }
+
+  async start() {
+    try {
+      await this.recorder.start();
+    } catch (err) {
+      this.onError?.(err?.name === "NotFoundError" ? "no-mic" : "blocked");
+      return;
+    }
+    this.onState?.("listening");
+  }
+
+  stop() {
+    this.recorder.stop();
+    this.onState?.("idle");
+  }
+
+  openPhrase() {
+    this.onInterim?.("…"); // shows the person they're being heard
+    return new UploadPhrase(this);
+  }
+
+  async transcribe(wav, endedAt) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TRANSCRIBE_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`transcribe ${res.status}`);
+      const data = await res.json();
+      this.failures = 0;
+      if (data.text) this.onFinal?.(data.text, endedAt);
+      else this.onInterim?.("");
+    } catch {
+      this.onInterim?.("");
+      // One failure can be a blip; two in a row: switch to browser speech.
+      this.failures += 1;
+      if (this.failures >= 2) {
+        this.stop();
+        this.onError?.("groq-failed");
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

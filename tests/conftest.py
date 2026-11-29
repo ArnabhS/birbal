@@ -3,8 +3,9 @@ import pytest
 from backend import store
 
 
-PROVIDER_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY",
-                 "OPENROUTER_MODEL", "LLM_TIMEOUT_SECONDS"]
+PROVIDER_VARS = ["WISPR_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "GROQ_STT_MODEL",
+                 "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "LLM_TIMEOUT_SECONDS",
+                 "ELEVENLABS_API_KEY", "ELEVENLABS_MODEL", "ELEVENLABS_VOICE_ID"]
 
 
 @pytest.fixture(autouse=True)

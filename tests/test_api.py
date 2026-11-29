@@ -25,7 +25,8 @@ def test_index_serves_main_screen(monkeypatch):
 
 def test_config_with_no_keys(monkeypatch):
     cfg = client_without_keys(monkeypatch).get("/api/config").json()
-    assert cfg["speech"] == {"engine": "browser", "wispr": False}
+    assert cfg["speech"] == {"engine": "browser", "wispr": False, "groq": False}
+    assert cfg["voice"] == {"elevenlabs": False}
     assert cfg["llm"] == {"provider": None, "groq": False, "openrouter": False}
 
 
@@ -38,7 +39,7 @@ def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):
     monkeypatch.setenv("OPENROUTER_MODEL", "or-model")
     res = client.get("/api/config")
     cfg = res.json()
-    assert cfg["speech"] == {"engine": "wispr", "wispr": True}
+    assert cfg["speech"]["engine"] == "wispr" and cfg["speech"]["wispr"] is True
     assert cfg["llm"]["provider"] == "groq+openrouter"
     assert "secret" not in res.text
 
