@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .store import DEFAULT_DB_PATH
 
-NOTES_KEPT = timedelta(hours=6)
+NOTES_KEPT = timedelta(hours=1)
 MAX_NOTES = 20
 MAX_NOTE_CHARS = 200
 HEADER = "# Birbal notes for the deal being heard\n\n"
