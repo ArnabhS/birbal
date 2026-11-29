@@ -256,7 +256,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         if not yes:
             mem.pop("flow", None)
             return _line_card("receipt_editing", "editing", lang)
-        return _stamp(session, store, "lender" if not flow["lender_at"] else "user")
+        return _stamp(session, store, "user")
     if intent == "tap_lender":
         return _stamp(session, store, "lender")
     if intent == "tap_user":
@@ -322,14 +322,15 @@ def _start_receipt(session: dict, again: bool = False) -> dict | None:
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
     session["memory"]["flow"] = {
         "terms": terms, "readback": display, "counterparty": deal.get("counterparty", ""),
-        # Asking for the receipt is the borrower's yes; only the lender's is awaited.
-        "lender_at": None, "user_at": now_iso(),
+        # The borrower's "haan" after the read-back is the final yes and saves it. The
+        # lender's yes is recorded only if tapped ("Lender said yes"); it isn't awaited.
+        "lender_at": None, "user_at": None,
     }
     return _card(
         "receipt_readback", lang, display,
-        f"{templates['announce']} {spoken_readback} {templates['ask_lender']}",
-        receipt={"terms": terms, "readback": display, "lender": False, "user": True},
-        lines=[templates["announce"], templates["ask_lender"]],
+        f"{templates['announce']} {spoken_readback} {templates['ask_user']}",
+        receipt={"terms": terms, "readback": display, "lender": False, "user": False},
+        lines=[templates["announce"], templates["ask_user"]],
     )
 
 
@@ -349,8 +350,7 @@ def _confirming(text: str, session: dict, store: Store) -> dict | None:
         mem.pop("flow", None)
         return _line_card("receipt_editing", "editing", lang)
     if _has(tokens, "confirm"):
-        who = "lender" if not mem["flow"]["lender_at"] else "user"
-        return _stamp(session, store, who)
+        return _stamp(session, store, "user")
     return None
 
 
@@ -360,16 +360,17 @@ def _stamp(session: dict, store: Store, who: str) -> dict | None:
     if not flow:
         return None
     flow[f"{who}_at"] = flow.get(f"{who}_at") or now_iso()
-    if not (flow["lender_at"] and flow["user_at"]):
+    if not flow["user_at"]:  # the lender's yes was tapped: noted, still waiting for the borrower
         return _card("receipt_confirm", lang, flow["readback"], "",
                      receipt={"terms": flow["terms"], "readback": flow["readback"],
-                              "lender": bool(flow["lender_at"]), "user": bool(flow["user_at"])})
-    # Both said yes: save. A second receipt for a deal saved this session is a new version.
+                              "lender": bool(flow["lender_at"]), "user": False})
+    # The borrower said yes: save. A second receipt for a deal saved this session is a new
+    # version. The lender's time is empty unless their yes was tapped.
     deal_id = mem.get("receipt_deal_id")
     if not deal_id or not store.deal(session["owner"], deal_id):
         deal_id = store.create_deal(session["owner"], flow["counterparty"], lang)
     receipt = store.add_receipt(deal_id, flow["terms"], flow["readback"], lang,
-                                flow["lender_at"], flow["user_at"])
+                                flow["lender_at"] or "", flow["user_at"])
     mem.pop("flow", None)
     mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
     display, spoken = whispers.memory_line("saved", lang)

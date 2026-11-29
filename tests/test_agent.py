@@ -221,7 +221,7 @@ def test_prompt_is_short_and_says_what_is_awaited():
     prompt = agent.system_prompt(session)
     assert len(prompt) < 1000 and "Waiting" not in prompt
     session["memory"]["flow"] = {"lender_at": None, "user_at": None}
-    assert "Waiting for: the lender to say yes" in agent.system_prompt(session)
+    assert "Waiting for: the borrower to say yes" in agent.system_prompt(session)
 
 
 def test_provider_needs_key_and_model(no_llm, monkeypatch):
@@ -601,7 +601,7 @@ def test_closing_words_start_the_receipt(fresh_store, monkeypatch):
     monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
     end = collect(session, "Final करती हूँ, पक्की।", fresh_store)[-1]
     assert [c["event"] for c in end["cards"]] == ["receipt_readback"]
-    # said again while waiting for the lender: no second read-back
+    # said again while waiting for the borrower's yes: no second read-back
     model2 = ScriptedModel(script=[AIMessage(content="")])
     monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model2)])
     assert collect(session, "Three पक्की।", fresh_store)[-1]["cards"] == []

@@ -72,7 +72,7 @@ def test_live_phrases_are_not_memory_intents(text):
 # --- the spoken receipt -------------------------------------------------------------
 
 
-def test_receipt_announce_read_back_lender_confirms_and_save(fresh_store):
+def test_receipt_announce_read_back_borrower_confirms_and_save(fresh_store):
     s = session()
     agree_deal(s)
     w = say(s, "Theek hai, deal pakki.")
@@ -80,16 +80,16 @@ def test_receipt_announce_read_back_lender_confirms_and_save(fresh_store):
     assert w["headline"] == "Toh tay hua: ₹20,000, 2 rupaye sainkda mahina, 10 mahine."
     assert w["speak"].startswith("Main yeh deal record kar raha hoon.")
     assert "20 hazaar rupaye" in w["speak"]
-    assert w["speak"].endswith("Lender ji, sahi hai to haan boliye.")
-    # Asking for the receipt is the borrower's yes; the lender's "haan" saves it.
-    assert w["receipt"]["lender"] is False and w["receipt"]["user"] is True
+    assert w["speak"].endswith("Sab sahi hai to aap haan boliye.")
+    # The borrower's "haan" after the read-back is the final yes; the lender's isn't awaited.
+    assert w["receipt"]["lender"] is False and w["receipt"]["user"] is False
     w = say(s, "Haan.")
     assert w["event"] == "receipt_saved"
     r = w["receipt"]
     assert r["version"] == 1 and len(r["fingerprint"]) == 64
     assert r["whatsapp_url"].startswith("https://wa.me/?text=")
-    assert "Lender ne haan kaha." in r["share_text"]
-    assert r["lender_confirmed_at"] and r["user_confirmed_at"]
+    assert "Udhaar lene wale ne haan kaha." in r["share_text"]
+    assert r["user_confirmed_at"] and r["lender_confirmed_at"] == ""
     assert "contract" not in r["share_text"].lower()
     deals = fresh_store.deals("owner-test-1")
     assert [d["counterparty"] for d in deals] == ["Ramesh"]
@@ -123,11 +123,14 @@ def test_changed_number_reads_the_terms_again():
     assert w["receipt"]["lender"] is False
 
 
-def test_tapping_lender_said_yes_saves_too(fresh_store):
+def test_lender_tap_is_noted_but_the_borrowers_yes_saves(fresh_store):
     s = session()
     agree_deal(s)
     say(s, "deal pakki")
-    assert memory.handle("tap_lender", "", s, fresh_store)["event"] == "receipt_saved"
+    w = memory.handle("tap_lender", "", s, fresh_store)
+    assert w["event"] == "receipt_confirm" and w["receipt"]["lender"] is True
+    w = memory.handle("tap_user", "", s, fresh_store)
+    assert w["event"] == "receipt_saved" and w["receipt"]["lender_confirmed_at"]
 
 
 def test_receipt_needs_complete_terms():
@@ -305,7 +308,7 @@ def test_receipt_button_and_taps_over_websocket():
         ws.receive_json()
         ws.send_json({"type": "receipt"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
-        ws.send_json({"type": "confirm", "who": "lender"})
+        ws.send_json({"type": "confirm", "who": "user"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_saved"
 
 
