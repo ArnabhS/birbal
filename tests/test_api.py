@@ -57,35 +57,49 @@ def test_blank_key_counts_as_not_set(monkeypatch):
     assert client.get("/api/config").json()["speech"]["wispr"] is False
 
 
-# --- reply in the language that was spoken (29 Nov: Bengali phrase, Hinglish reply) --------
+# --- Auto: reply in the language that was spoken (29 Nov: Bengali phrase, Hinglish reply) ---
 
 
 import pytest  # noqa: E402
 
-from backend.parser.text import script_language  # noqa: E402
+from backend.parser.text import detect_language  # noqa: E402
 
 
 @pytest.mark.parametrize("text,current,expected", [
     ("আ, কুড়ি হাজার টাকা নিয়ে নাও। তিন রুপে, তিন টাকা percentage এ।", "hi-Latn", "bn"),
-    ("बीस हज़ार ले लो, तीन रुपये सैकड़ा", "hi-Latn", "hi-Latn"),   # Devanagari Hinglish stays
-    ("बीस हज़ार ले लो", "bn", "hi"),
-    ("Bees hazaar le lo, teen rupaye sainkda", "bn", "bn"),        # Latin: no switch
+    ("২০,০০০ টাকা loan নিচ্ছি, 3% rate.", "hi-Latn", "bn"),
+    ("बीस हज़ार ले लो, तीन रुपये सैकड़ा", "hi-Latn", "hi"),
+    ("Bees hazaar le lo, teen rupaye sainkda", "bn", "hi-Latn"),
+    ("I will give you twenty thousand at three percent", "hi-Latn", "en"),
+    ("ok", "bn", "bn"),                                            # too little to go on
     ("இருபதாயிரம் ரூபாய்", "hi-Latn", "ta"),
     ("بیس ہزار لے لو", "hi-Latn", "hi-Latn"),                      # Urdu script: no switch
-    ("Deal পাকা", "hi-Latn", "hi-Latn"),                            # too little to go on
 ])
-def test_script_language(text, current, expected):
-    assert script_language(text, current) == expected
+def test_detect_language(text, current, expected):
+    assert detect_language(text, current) == expected
 
 
-def test_a_bengali_phrase_gets_a_bengali_reply():
+def _first_reply(hello_lang, text):
     from fastapi.testclient import TestClient
     from backend.main import app
 
     with TestClient(app).websocket_connect("/ws") as ws:
-        ws.send_json({"type": "hello", "lang": "hi-Latn"})
-        ws.receive_json()
-        ws.send_json({"type": "utterance", "id": 1, "text": "কুড়ি হাজার টাকা, মাসে তিন টাকা সুদ, এক বছরের জন্য"})
-        r = ws.receive_json()
-    assert r["lang"] == "bn" and r["whisper"]["lang"] == "bn"
-    assert "বছরে" in r["whisper"]["headline"]
+        ws.send_json({"type": "hello", "lang": hello_lang})
+        ready = ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 1, "text": text})
+        return ready, ws.receive_json()
+
+
+BENGALI_DEAL = "কুড়ি হাজার টাকা, মাসে তিন টাকা সুদ, এক বছরের জন্য"
+
+
+def test_auto_replies_in_the_language_spoken():
+    ready, r = _first_reply("auto", BENGALI_DEAL)
+    assert ready["auto"] is True
+    assert r["lang"] == "bn" and r["whisper"]["lang"] == "bn" and "বছরে" in r["whisper"]["headline"]
+
+
+def test_a_picked_language_is_kept():
+    ready, r = _first_reply("hi-Latn", BENGALI_DEAL)
+    assert ready["auto"] is False and "lang" not in r
+    assert r["whisper"]["lang"] == "hi-Latn"

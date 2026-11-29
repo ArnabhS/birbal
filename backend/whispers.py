@@ -8,7 +8,7 @@ form ("1 lakh 20 hazaar rupaye").
 
 from __future__ import annotations
 
-from .calculator import BANK_REFERENCE_RATE, counter_rate, round_rupees
+from .calculator import BANK_REFERENCE_RATE, PERIODS_PER_YEAR, counter_rate, round_rupees
 
 FALLBACK_LANG = "en"  # Tier 2/3 languages get English whispers for now
 
@@ -30,6 +30,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter_pct": "Bolo {lower} percent.",
         "counter_early": "Poochho: jaldi lautaya to kitna?",
         "below_bank": "Yeh bank ke {bank}% se kam hai. Theek lage to boliye: deal pakki.",
+        "above_bank": "Bank ke {bank}% se {times} guna.",
+        "close_deal": "Theek lage to boliye: deal pakki.",
         "received": "Haath mein {received} hi aayenge.",
         "instalment": "{count} kist mein {total} lautana. {extra} zyada.",
         "effective": "Saal ka lagbhag {effective}% padta hai.",
@@ -58,6 +60,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter_pct": "बोलो {lower} प्रतिशत।",
         "counter_early": "पूछो: जल्दी लौटाया तो कितना?",
         "below_bank": "यह बैंक के {bank}% से कम है। ठीक लगे तो बोलिए: डील पक्की।",
+        "above_bank": "बैंक के {bank}% का {times} गुना।",
+        "close_deal": "ठीक लगे तो बोलिए: डील पक्की।",
         "received": "हाथ में {received} ही आएंगे।",
         "instalment": "{count} किस्त में {total} लौटाना। {extra} ज़्यादा।",
         "effective": "साल का लगभग {effective}% पड़ता है।",
@@ -86,6 +90,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter_pct": "Say: {lower} percent.",
         "counter_early": "Ask: how much if I repay early?",
         "below_bank": "That's below the bank's {bank}%. If it suits you, say: deal done.",
+        "above_bank": "{times} times the bank's {bank}%.",
+        "close_deal": "If it suits you, say: deal done.",
         "received": "You only get {received} in hand.",
         "instalment": "{count} payments, {total} in all. {extra} extra.",
         "effective": "That's about {effective}% a year.",
@@ -114,6 +120,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter_pct": "বলুন {lower} শতাংশ।",
         "counter_early": "জিজ্ঞেস করুন: আগে শোধ করলে কত?",
         "below_bank": "এটা ব্যাংকের {bank}% এর চেয়ে কম। ঠিক মনে হলে বলুন: ডিল পাকা।",
+        "above_bank": "ব্যাংকের {bank}% এর {times} গুণ।",
+        "close_deal": "ঠিক মনে হলে বলুন: ডিল পাকা।",
         "received": "হাতে পাবেন মাত্র {received}।",
         "instalment": "{count}টা কিস্তিতে {total}। {extra} বেশি।",
         "effective": "বছরে প্রায় {effective}% পড়ে।",
@@ -223,6 +231,7 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
     lines: list[tuple[str, str]] = []
     say: tuple[str, str] | None = None
     their_rate: float | None = None
+    counter_annual: float | None = None
     kind = result["kind"]
 
     if kind in ("interest", "rate_only"):
@@ -238,13 +247,25 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
             if result["received"] < result["principal"]:
                 lines.append(_fill(lang, "received", {"received": result["received"]}, {}))
             lines.append(_fill(lang, "compare", {"bank_interest": result["bank_interest"]}, {}))
-        lower = result.get("counter_rate") if kind == "interest" else None
-        if lower is None and "rate_value" in deal:
-            lower = counter_rate(deal["rate_value"])
+        # One number to bargain towards, kept for the whole deal (deal["counter_annual"],
+        # stored by the caller): asked again while they are above it; once the rate is
+        # at or below it, there is nothing left to haggle over: offer to close.
+        period = deal.get("rate_period")
+        offered = deal.get("counter_annual")
+        if offered is not None and period in PERIODS_PER_YEAR:
+            if annual > offered + 1e-9:
+                lower = offered / PERIODS_PER_YEAR[period]
+            else:
+                lower = None
+                say = _fill(lang, "close_deal", {}, {})
+        else:
+            lower = counter_rate(deal["rate_value"], period) if "rate_value" in deal else None
+            if lower is not None:
+                counter_annual = round(lower * PERIODS_PER_YEAR[period], 4)
         if lower is not None:
             key = "counter_pct" if deal.get("rate_basis") == "percent" else "counter"
             say = _fill(lang, key, {}, {"lower": fmt_num(lower)})
-        else:
+        elif say is None:
             say = _fill(lang, "counter_early", {}, {})
         headline = TEMPLATES[lang]["headline"].format(annual=fmt_pct(their_rate))
 
@@ -275,10 +296,21 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
     # how to make the receipt if they want it (a fact and an option, not advice).
     if their_rate is not None and their_rate <= BANK_REFERENCE_RATE:
         say = _fill(lang, "below_bank", {}, {"bank": fmt_num(BANK_REFERENCE_RATE)})
+    # Far above it: say how far, as plainly (twice the bank's rate or more).
+    above = None
+    if their_rate is not None and their_rate >= 2 * BANK_REFERENCE_RATE:
+        times = their_rate / BANK_REFERENCE_RATE
+        above = _fill(lang, "above_bank", {}, {
+            "bank": fmt_num(BANK_REFERENCE_RATE),
+            "times": fmt_num(round(times) if times >= 3 else round(times, 1))})
+        lines.insert(1, above)
 
-    # Spoken whisper stays short: the main line plus what to say back.
-    spoken = " ".join(s for s in (lines[0][1], say[1] if say else "") if s)
-    return {
+    # Spoken whisper stays short (about 15 words): the main line and what to say back;
+    # far above the bank, the rate's first sentence, how far, and what to say back
+    # (the interest amount stays on screen).
+    main = _first_sentence(lines[0][1]) if above else lines[0][1]
+    spoken = " ".join(s for s in (main, above[1] if above else "", say[1] if say else "") if s)
+    card = {
         "type": "whisper",
         "lang": lang,
         "heard": deal.get("source_spans", {}).get("rate", ""),
@@ -291,6 +323,17 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
             if their_rate is not None else None
         ),
     }
+    if counter_annual is not None:
+        card["counter_annual"] = counter_annual  # the caller keeps it on the deal
+    return card
+
+
+def _first_sentence(text: str) -> str:
+    """'Yeh saal ka 36% hai. 12 mahine mein ...' -> 'Yeh saal ka 36% hai.'"""
+    for i, ch in enumerate(text):
+        if ch in ".।" and (i + 1 == len(text) or text[i + 1] == " ") and not text[max(0, i - 1)].isdigit():
+            return text[: i + 1]
+    return text
 
 
 def compose_question(missing: str, deal: dict, lang: str) -> dict:

@@ -148,11 +148,17 @@ def test_deal_cost_returns_none_when_not_enough_terms():
     assert calc.deal_cost({"principal": 20000, "rate_value": 3, "rate_period": "unknown"}) is None
 
 
-def test_counter_rate_is_lower_and_never_below_half():
-    assert calc.counter_rate(3) == 2
-    assert calc.counter_rate(1.5) == 1
-    assert calc.counter_rate(1) == 0.5
-    assert calc.counter_rate(0.5) is None
+def test_counter_rate_aims_halfway_to_a_fair_rate():
+    # Halfway from their yearly rate to 12% a year, rounded down to a number people say.
+    assert calc.counter_rate(3, "month") == 2        # 36% a year -> 24%
+    assert calc.counter_rate(5, "month") == 3        # 60% -> 36%
+    assert calc.counter_rate(10, "month") == 5.5     # 120% -> 66%
+    assert calc.counter_rate(1.5, "month") == 1.25   # 18% -> 15%
+    assert calc.counter_rate(20, "year") == 16
+    # At or below 12% a year there is nothing sensible left to bargain over.
+    assert calc.counter_rate(1, "month") is None
+    assert calc.counter_rate(3, "year") is None
+    assert calc.counter_rate(3, "unknown") is None
 
 
 # --- balance --------------------------------------------------------------------

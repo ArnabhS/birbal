@@ -518,7 +518,7 @@ def notes_message(session: dict) -> list[tuple[str, str]]:
 def system_prompt(session: dict) -> str:
     """Kept short and generic: the tools carry the specifics."""
     deal = {k: v for k, v in (session.get("deal") or {}).items()
-            if k not in ("source_spans", "confirmed", "counterparty")}
+            if k not in ("source_spans", "confirmed", "counterparty", "counter_annual")}
     language = LANGUAGE_NAMES.get(session["lang"], "the language the user speaks")
     return (
         "You are Birbal, a quiet coach in a borrower's ear during a spoken loan deal in India. "

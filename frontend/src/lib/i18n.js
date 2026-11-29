@@ -5,6 +5,8 @@
 // to Wispr Flow (always explicit: it can't tell Hinglish or Bengali apart by ear).
 // Wispr's docs don't list a Hinglish code; we restrict it to Hindi + English.
 export const LANGUAGES = [
+  // Auto: Birbal replies in whichever language each phrase is spoken in (server-side).
+  { code: "auto", label: "Auto", locale: "hi-IN", wispr: ["hi", "en", "bn"], tier: 1 },
   { code: "hi-Latn", label: "Hinglish", locale: "hi-IN", wispr: ["hi", "en"], tier: 1 },
   { code: "hi", label: "हिन्दी", locale: "hi-IN", wispr: ["hi"], tier: 1 },
   { code: "en", label: "English", locale: "en-IN", wispr: ["en"], tier: 1 },
@@ -433,7 +435,12 @@ export function en(lang, key) {
  * language settings. Browser speech can't auto-detect, so this is the next best
  * thing. Indian English devices start in Hinglish, the most common mix.
  */
-export function defaultLanguage(preferred = navigator.languages || [navigator.language]) {
+export function defaultLanguage() {
+  return "auto";
+}
+
+/** The browser's own language, as a Birbal language (used for the screen's text). */
+export function browserLanguage(preferred = navigator.languages || [navigator.language]) {
   for (const tag of preferred) {
     const base = String(tag).toLowerCase().split("-")[0];
     if (base === "bn") return "bn";

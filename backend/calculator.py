@@ -85,13 +85,26 @@ def effective_annual_rate(
     return ((1 + r) ** PERIODS_PER_YEAR[period] - 1) * 100
 
 
-def counter_rate(rate_value: float) -> float | None:
-    """A lower rate, in the same units as spoken, to suggest asking for."""
-    if rate_value >= 2:
-        return rate_value - 1
-    if rate_value >= 1:
-        return rate_value - 0.5
-    return None
+# A reachable rate to ask a moneylender for: well above the bank's 7% (a lender
+# won't match a bank), well below typical informal rates. Counter-offers aim halfway
+# from their rate towards it.
+FAIR_TARGET_RATE = 12.0
+
+
+def counter_rate(rate_value: float, rate_period: str = "month") -> float | None:
+    """One rate to ask for, in the units it was spoken in: halfway from theirs to
+    FAIR_TARGET_RATE a year, rounded down to a number people say (3 -> 2 rupaye
+    sainkda a month; 10 -> 5.5). None when theirs is already at or below the target,
+    so there is nothing sensible left to bargain over."""
+    if rate_period not in PERIODS_PER_YEAR or rate_value <= 0:
+        return None
+    annual = annual_rate(rate_value, rate_period)
+    if annual <= FAIR_TARGET_RATE:
+        return None
+    target = (annual + FAIR_TARGET_RATE) / 2 / PERIODS_PER_YEAR[rate_period]
+    step = 0.5 if target >= 2 else 0.25 if target >= 0.5 else 0.05
+    lower = round(int(target / step + 1e-9) * step, 2)
+    return lower if 0 < lower < rate_value else None
 
 
 def implausible(terms: dict) -> list[str]:
@@ -196,7 +209,7 @@ def deal_cost(terms: dict) -> dict | None:
             ),
             "bank_rate": BANK_REFERENCE_RATE,
             "bank_interest": bank_comparison(principal, months),
-            "counter_rate": counter_rate(terms["rate_value"]),
+            "counter_rate": counter_rate(terms["rate_value"], terms["rate_period"]),
         }
 
     if "total_repayable" in terms:

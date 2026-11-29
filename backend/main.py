@@ -26,7 +26,7 @@ from . import agent, memory, notes, obs, whispers
 from .adapters import llm
 from .adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
-from .parser.text import script_language
+from .parser.text import detect_language
 from .samples import load_scripts, load_seed_deals
 from .store import get_store
 
@@ -305,11 +305,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
     kind = msg.get("type")
     if kind in ("hello", "lang"):
         lang = str(msg.get("lang", ""))
-        if _LANG_CODE.match(lang):
+        if lang == "auto":  # reply in whichever language each phrase is spoken in
+            session["auto"] = True
+        elif _LANG_CODE.match(lang):
             session["lang"] = lang
+            session["auto"] = False
         if kind == "hello" and session.get("has_owner_cookie"):
             ensure_demo_deals(session["owner"])
-        ready = {"type": "ready", "lang": session["lang"], "session_id": session["id"]}
+        ready = {"type": "ready", "lang": session["lang"], "auto": bool(session.get("auto")),
+                 "session_id": session["id"]}
         if kind == "hello" and session.get("deal"):  # a deal restored after a reload
             ready["deal"] = public_deal(session["deal"])
             ready["heard"] = whisper_heard(session)
@@ -359,8 +363,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         # With an AI key the agent hears every phrase (main.py streams its answer);
         # without one, the rules and templates do the job. A yes or no to what Birbal
         # is waiting for (receipt read-back, payment received?) always goes to the rules.
-        # Reply in the language that was spoken (by its script), whatever the picker says.
-        heard_lang = script_language(text, session["lang"])
+        # With Auto picked, reply in the language that was spoken; a picked language is kept.
+        heard_lang = detect_language(text, session["lang"]) if session.get("auto") else session["lang"]
         switched = heard_lang != session["lang"]
         session["lang"] = heard_lang
         waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
@@ -456,7 +460,8 @@ async def live_socket(websocket: WebSocket) -> None:
                           chars=len(text), text=text)
             elif kind in ("hello", "lang"):
                 lang = msg.get("lang")
-                obs.event(f"ws.{kind}", s=s, lang=lang if isinstance(lang, str) and _LANG_CODE.match(lang) else "?")
+                obs.event(f"ws.{kind}", s=s, lang=lang if isinstance(lang, str) and (
+                    lang == "auto" or _LANG_CODE.match(lang)) else "?")
             elif kind != "interim":
                 obs.event("control.in", s=s, u=obs.safe_id(msg.get("id")),
                           type=obs.one_of(kind, {"receipt", "confirm", "ask", "focus", "reset"}),

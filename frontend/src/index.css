@@ -94,6 +94,11 @@
   }
 }
 
+/* Wide tracking suits Latin capitals; it breaks Devanagari and Bengali letters apart. */
+[data-script="indic"] .label,
+[data-script="indic"] [role="tab"],
+[data-script="indic"] .tracking-label { letter-spacing: 0.02em; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }

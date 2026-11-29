@@ -361,7 +361,7 @@ Responsive from 360 px wide, visible keyboard focus, tap targets 48 px or larger
 
 ## Languages
 
-The user picks a language once at setup, and Birbal follows what is actually spoken: each phrase's script (`parser.text.script_language`) sets the reply language, so a Bengali phrase gets a Bengali reply and voice even with Hinglish picked, and the picker follows. Devanagari never moves between Hindi and Hinglish; Latin and Urdu script never switch (speech engines sometimes write short Hindi in Urdu script). Wispr Flow detects one language per dictation, requires Hinglish to be selected explicitly, and can't identify Tamil or Bengali from speech alone, so always pass the selected language.
+The language picker starts on **Auto** (decided 29 Nov 2026): each phrase's language (`parser.text.detect_language`: Indian scripts by script, Devanagari as Hindi, Latin as Hinglish when it has Hinglish words and English otherwise) sets the reply language and voice, and the screen's text follows; the picker stays on Auto. Urdu script and too-short phrases never switch (speech engines sometimes write short Hindi in Urdu script). Picking a language fixes replies to it. Wispr Flow detects one language per dictation, requires Hinglish to be selected explicitly, and can't identify Tamil or Bengali from speech alone, so always pass the selected language.
 
 | Tier | Languages | Parser | Whisper templates |
 |---|---|---|---|
@@ -412,6 +412,7 @@ Instalment and deduction phrases: "har hafte 1,500", "1,500 mahina", "das hafte"
 - `flat_instalment_cost(principal_received, instalment, count)`: total repaid, extra paid.
 - `effective_annual_rate(principal_received, instalment, count, period)`: solve for the periodic rate by bisection on the annuity equation, annualise as `(1 + r) ** periods_per_year - 1`. No numpy.
 - `bank_comparison(principal, months)`: interest at 7% a year (Kisan Credit Card rate, 2025–26). Keep the reference rate in one constant with a comment linking the RBI source.
+- `counter_rate(rate_value, rate_period)`: the one rate to bargain for, halfway from theirs to `FAIR_TARGET_RATE` (12% a year: reachable for a moneylender, unlike the bank's 7%), rounded down to a number people say (3 → 2 rupaye sainkda a month; 10 → 5.5). None at or below 12% a year.
 - `balance(deal, payments, as_of)`: simple interest accrues monthly on outstanding principal; each payment clears accrued interest first, then principal. Document this assumption in the code and README.
 - Plausibility checks used by the confidence gate: rate per hundred per month above 10, principal above 10 lakh, or instalment count above 520 → confirm before computing.
 
@@ -425,6 +426,9 @@ Templates per language, keyed by intent. Example Hinglish set:
 - `compare`: "Bank kisan loan pe lagbhag {bank_interest}."
 - `counter`: "Bolo {lower} rupaye sainkda." / "Poochho: jaldi lautaya to kitna?"
 - `below_bank`: "Yeh bank ke 7% se kam hai. Theek lage to boliye: deal pakki." (instead of a counter-offer when the rate is already at or below the bank's)
+- `above_bank`: "Bank ke 7% se 5 guna." (at twice the bank's rate or more, shown and spoken)
+- `close_deal`: "Theek lage to boliye: deal pakki." (once the lender has come down to the counter-offer)
+- One counter-offer per deal: the first is kept on the deal (`counter_annual`) and repeated while their rate is above it, instead of a step down every time; at or below it, `close_deal`.
 - `ask_period`: "Poochho: mahine ka ya saal ka?"
 - `ask_amount`: "Poochho: kul kitna dena hai?"
 - `balance`: "Aapke hisaab se {balance} baaki hai."

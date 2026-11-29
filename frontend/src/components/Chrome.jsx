@@ -13,7 +13,7 @@ export function Wordmark({ className }) {
   );
 }
 
-export function Header({ lang, onLang, muted, onToggleMute, canSpeak, onDetails }) {
+export function Header({ lang, picked, onLang, muted, onToggleMute, canSpeak, onDetails }) {
   const muteLabel = t(lang, muted ? "unmute" : "mute");
   const iconButton = "grid h-tap w-tap flex-none place-items-center rounded-full border-[1.5px] border-ink bg-card text-ink transition-colors hover:bg-ink hover:text-paper";
   return (
@@ -41,7 +41,7 @@ export function Header({ lang, onLang, muted, onToggleMute, canSpeak, onDetails 
       </button>
       <label>
         <span className="sr-only">Language</span>
-        <select value={lang} onChange={(e) => onLang(e.target.value)}
+        <select value={picked ?? lang} onChange={(e) => onLang(e.target.value)}
           className="min-h-tap max-w-[7.5rem] rounded-full border-[1.5px] border-ink bg-card px-3 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-ink">
           {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
         </select>

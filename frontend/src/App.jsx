@@ -9,7 +9,7 @@ import {
 } from "./components/Live.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
-import { defaultLanguage, languageInfo, t } from "./lib/i18n.js";
+import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pickMaleVoice, pickVoice, readingDelay, speakAndWait,
   stopSpeaking,
@@ -25,6 +25,13 @@ const MEMORY_REFRESH = ["receipt_saved", "payment_logged", "payment_confirmed", 
 
 export default function App() {
   const [lang, setLang] = useState(() => storageGet("birbal.lang") || defaultLanguage());
+  // With Auto picked, the screen's language follows the last language Birbal heard.
+  const [heardLang, setHeardLang] = useState(null);
+  const ui = lang === "auto" ? heardLang || browserLanguage() : lang;
+  useEffect(() => {
+    // Labels are tracked out for Latin text only (see index.css).
+    document.documentElement.dataset.script = ui === "hi-Latn" || ui === "en" ? "latin" : "indic";
+  }, [ui]);
   const [config, setConfig] = useState(null);
   const [listening, setListening] = useState(false);
   const [muted, setMuted] = useState(() => storageGet("birbal.muted") === "1");
@@ -53,7 +60,7 @@ export default function App() {
     stt: null, demoRun: null, demoVoices: null, getToken: null,
   });
   const now = useRef({});
-  now.current = { ...now.current, lang, muted, screen, config, failedEngines, voiceFailed };
+  now.current = { ...now.current, lang, ui, muted, screen, config, failedEngines, voiceFailed };
 
   // --- notices ------------------------------------------------------------------------
 
@@ -130,10 +137,11 @@ export default function App() {
     });
     setWorking(false);
     // The server heard another language (a Bengali phrase with Hinglish picked): follow it.
-    if (msg.lang && msg.lang !== now.current.lang) changeLanguage(msg.lang);
+    // Auto: the server heard another language; the screen follows it.
+    if (msg.lang && now.current.lang === "auto") setHeardLang(msg.lang);
     if (msg.deal) setDeal(msg.deal);
     if (msg.transcript) {
-      const speakerLabel = speaker ? t(now.current.lang, speaker === "lender" ? "lender" : "you") : "";
+      const speakerLabel = speaker ? t(now.current.ui, speaker === "lender" ? "lender" : "you") : "";
       setLines((ls) => [...ls, {
         id: io.current.lineId++, kind: "said", text: msg.transcript, highlights: msg.highlights, speakerLabel,
       }]);
@@ -207,7 +215,7 @@ export default function App() {
       if (now.current.muted || !canSpeak()) return;
       io.current.speech = (io.current.speech || Promise.resolve()).then(async () => {
         if (io.current.stt) io.current.stt.paused = true;
-        const spoken = speakWhisper(msg.speak, now.current.lang, msg.speak_id);
+        const spoken = speakWhisper(msg.speak, now.current.ui, msg.speak_id);
         spoken.then((s) => firstOutput(msg.id, s.startedAt ?? performance.now()));
         await spoken;
         if (io.current.stt) io.current.stt.paused = false;
@@ -235,8 +243,8 @@ export default function App() {
         setDeal(msg.deal);
         if (!io.current.restoreShown) {
           io.current.restoreShown = true;
-          showNotice(t(now.current.lang, "restoredDeal"), {
-            label: t(now.current.lang, "newDealShort"),
+          showNotice(t(now.current.ui, "restoredDeal"), {
+            label: t(now.current.ui, "newDealShort"),
             onClick: () => { newDeal(); hideNotice(); },
           });
         }
@@ -297,7 +305,7 @@ export default function App() {
     }
   };
 
-  const demoAction = () => ({ label: t(now.current.lang, "tryDemo"), onClick: () => setDemoOpen(true) });
+  const demoAction = () => ({ label: t(now.current.ui, "tryDemo"), onClick: () => setDemoOpen(true) });
 
   const startListening = () => {
     // Opened as http://0.0.0.0:3000 or a LAN address: the browser blocks the mic.
@@ -326,7 +334,7 @@ export default function App() {
           startListening();
           return;
         }
-        showNotice(t(now.current.lang, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
+        showNotice(t(now.current.ui, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
       },
     };
     // Speech engines in order: Wispr Flow, ElevenLabs Scribe, the browser's own.
@@ -341,7 +349,7 @@ export default function App() {
     } else if (browserSpeechSupported()) {
       stt = new BrowserSTT({ locale: info.locale, ...handlers });
     } else {
-      showNotice(t(now.current.lang, "noSpeech"), demoAction());
+      showNotice(t(now.current.ui, "noSpeech"), demoAction());
       return;
     }
     hideNotice();
@@ -424,7 +432,7 @@ export default function App() {
   const playSample = async (sample) => {
     stopListening();
     stopDemo();
-    if (sample.lang !== now.current.lang) changeLanguage(sample.lang);
+    if (now.current.lang !== "auto" && sample.lang !== now.current.lang) changeLanguage(sample.lang);
     newDeal();
     goScreen("live");
     if (window.matchMedia("(max-width: 899px)").matches) setDemoOpen(false);
@@ -474,7 +482,7 @@ export default function App() {
   const replyCard = (where) => reply && reply.screen === where && (
     <ReplyCard
       whisper={reply.whisper}
-      lang={lang}
+      lang={ui}
       latency={latency}
       onTap={(who) => sendControl({ type: "confirm", who })}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
@@ -484,32 +492,32 @@ export default function App() {
 
   return (
     <>
-      <SidePoster lang={lang} />
+      <SidePoster lang={ui} />
       <div className="mx-auto flex min-h-dvh max-w-column flex-col lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:rounded-[18px] lg:border lg:border-rule lg:bg-paper/70 lg:shadow-lift lg:backdrop-blur-[1px]">
-        <Header lang={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
+        <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
         <main className="flex-1 px-4 pb-6">
           {screen === "live" ? (
-            <section aria-label={t(lang, "tabDeal")}>
+            <section aria-label={t(ui, "tabDeal")}>
               <Notice notice={notice} />
-              {!started && <Intro lang={lang} onDemo={() => setDemoOpen(true)} />}
-              {hasTerms(deal) && <DealSheet deal={deal} lang={lang} onNewDeal={() => { stopDemo(); newDeal(); }} />}
+              {!started && <Intro lang={ui} onDemo={() => setDemoOpen(true)} />}
+              {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
               {replyCard("live")}
               {receiptButton && (
                 <button type="button"
                   className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
                   onClick={() => sendControl({ type: "receipt" })}>
-                  <span className="font-serif text-xl italic leading-snug">{t(lang, "receiptPrompt")}</span>
+                  <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
                   <span aria-hidden="true" className="ml-auto inline-block h-3 w-3 flex-none bg-sindoor" />
                 </button>
               )}
-              <Conversation entries={said} lang={lang} />
+              <Conversation entries={said} lang={ui} />
             </section>
           ) : (
             <DealsScreen
               data={deals}
-              lang={lang}
+              lang={ui}
               reply={replyCard("deals")}
               onAskBalance={(d) => sendControl({ type: "ask", intent: "get_balance", deal_id: d.id })}
               onPlay={(d) => sendControl({ type: "ask", intent: "play_receipt", deal_id: d.id })}
@@ -520,7 +528,7 @@ export default function App() {
         <div className="sticky bottom-0 z-[5]">
           {screen === "live" && (
             <ListenDock
-              lang={lang}
+              lang={ui}
               listening={listening}
               working={working}
               level={level}
@@ -533,14 +541,14 @@ export default function App() {
               onDetails={() => setDetailsOpen(true)}
             />
           )}
-          <Tabs lang={lang} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+          <Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
             onDemo={() => setDemoOpen(!demoOpen)} />
         </div>
       </div>
 
       {demoOpen && (
         <DemoPanel
-          lang={lang}
+          lang={ui}
           samples={samples}
           playing={playing}
           onPlay={playSample}
@@ -551,7 +559,7 @@ export default function App() {
         />
       )}
       {detailsOpen && (
-        <DetailsSheet lang={lang} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />
+        <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />
       )}
     </>
   );

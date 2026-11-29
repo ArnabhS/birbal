@@ -119,7 +119,12 @@ def whisper_for_deal(deal: dict, lang: str) -> dict | None:
     if missing:
         return whispers.compose_question(missing[0], deal, lang)
     result = compute_result(deal)
-    return whispers.compose_whisper(result, deal, lang) if result else None
+    if not result:
+        return None
+    card = whispers.compose_whisper(result, deal, lang)
+    if "counter_annual" in card:  # the one counter-offer for this deal: keep it
+        deal["counter_annual"] = card.pop("counter_annual")
+    return card
 
 
 def compute_result(deal: dict) -> dict | None:
@@ -203,7 +208,11 @@ def _compute(state: LiveState) -> dict:
 
 
 def _compose_whisper(state: LiveState) -> dict:
-    return {"whisper": whispers.compose_whisper(state["result"], state["deal"], state["lang"])}
+    card = whispers.compose_whisper(state["result"], state["deal"], state["lang"])
+    deal = state["deal"]
+    if "counter_annual" in card:  # the one counter-offer for this deal: keep it
+        deal = {**deal, "counter_annual": card.pop("counter_annual")}
+    return {"whisper": card, "deal": deal}
 
 
 def _compose_question(state: LiveState) -> dict:

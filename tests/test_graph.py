@@ -53,10 +53,12 @@ def test_sample_moneylender_conversation_reaches_the_whisper():
     assert w["type"] == "whisper"
     assert w["headline"] == "36% saal"
     assert w["lines"][0] == "Yeh saal ka 36% hai. 12 mahine mein ₹7,200 byaaj."
-    assert w["lines"][1] == "Bank kisan loan pe lagbhag ₹1,400."
+    assert w["lines"][1] == "Bank ke 7% se 5 guna."
+    assert w["lines"][2] == "Bank kisan loan pe lagbhag ₹1,400."
     assert w["say"] == "Bolo 2 rupaye sainkda."
     assert w["bars"] == {"their": 36.0, "bank": 7.0}
-    assert "7 hazaar 200 rupaye" in w["speak"]
+    # Far above the bank: spoken short (rate, how far, what to say); interest on screen.
+    assert w["speak"] == "Yeh saal ka 36% hai. Bank ke 7% se 5 guna. Bolo 2 rupaye sainkda."
     assert len(w["speak"].split()) <= 20
 
 
@@ -227,3 +229,27 @@ def test_no_counter_offer_when_already_below_the_bank_rate():
     assert "Bolo" not in w["speak"]
     deal = {**deal, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month"}
     assert whispers.compose_whisper(calculator.deal_cost(deal), deal, "hi-Latn")["say"].startswith("Bolo")
+
+
+
+# --- one counter-offer to bargain over, not a step down every time ----------------------------
+
+
+def test_one_counter_offer_then_offer_to_close():
+    s = session()
+    w = say(s, "Bees hazaar le lo, teen rupaye sainkda mahina, ek saal")["whisper"]
+    assert w["say"] == "Bolo 2 rupaye sainkda." and s["deal"]["counter_annual"] == 24
+    assert "5 guna" in w["speak"]  # far above the bank: said aloud
+    # The lender comes down a little: still above the ask, so the same number again.
+    w = say(s, "chalo dhai rupaye sainkda mahina")["whisper"]
+    assert w["say"] == "Bolo 2 rupaye sainkda."
+    # The lender agrees to it: no further haggling, offer to close.
+    w = say(s, "theek hai, do rupaye sainkda mahina")["whisper"]
+    assert w["say"] == "Theek lage to boliye: deal pakki."
+
+
+def test_below_the_bank_says_so_and_above_it_says_how_far():
+    s = session()
+    w = say(s, "Bees hazaar le lo, teen percent saal ka")["whisper"]
+    assert w["say"].startswith("Yeh bank ke 7% se kam hai")
+    assert not any("guna" in line for line in w["lines"])

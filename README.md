@@ -96,7 +96,7 @@ SQLite: deals, versioned receipts, payments
 
 ## Languages
 
-Birbal replies in the language you speak: a Bengali phrase gets a Bengali whisper even with Hinglish picked, and the picker follows. Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI; without an AI key the app says so.
+The language picker starts on **Auto**: Birbal replies in the language each phrase is spoken in (a Bengali phrase gets a Bengali whisper), and the screen follows. Pick a language to fix it. Hinglish, Hindi, English and Bengali work offline with rules. Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu work through the AI; without an AI key the app says so.
 
 ## Tests
 
