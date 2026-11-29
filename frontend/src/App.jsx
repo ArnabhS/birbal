@@ -3,21 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ReplyCard } from "./components/Cards.jsx";
-import { Header, Notice, SidePoster, Tabs } from "./components/Chrome.jsx";
+import { Header, Notice, Tabs } from "./components/Chrome.jsx";
 import {
-  Conversation, DealSheet, DetailsSheet, Intro, ListenDock, engineSummary, hasTerms,
+  BirbalStage, CardsSheet, Conversation, DealSheet, DetailsSheet, ListenDock, Welcome, engineSummary, hasTerms,
 } from "./components/Live.jsx";
+import { Icon } from "./components/Chrome.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
-  BrowserSTT, browserSpeechSupported, canSpeak, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, speakAndWait,
-  stopSpeaking,
+  BrowserSTT, browserSpeechSupported, canSpeak, pauseSpeaking, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, resumeSpeaking,
+  speakAndWait, stopSpeaking,
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
 import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
 import { ScribeSTT } from "./lib/scribe_stt.js";
-import { speakCloud, stopCloud } from "./lib/voice.js";
+import { pauseCloud, resumeCloud, speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,6 +42,7 @@ export default function App() {
   const [interim, setInterim] = useState(null);
   const [deal, setDeal] = useState({}); // the terms understood so far, for the deal sheet
   const [working, setWorking] = useState(false); // a phrase is being turned into a whisper
+  const [speaking, setSpeaking] = useState(false); // Birbal's voice is playing (his mouth moves)
   const [level, setLevel] = useState(0); // microphone level, for the meter
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [reply, setReply] = useState(null); // { whisper, screen }
@@ -52,6 +54,9 @@ export default function App() {
   const [demoOpen, setDemoOpen] = useState(() => window.matchMedia("(min-width: 900px)").matches);
   const [samples, setSamples] = useState([]);
   const [playing, setPlaying] = useState(false);
+  const [paused, setPaused] = useState(false); // the demo is paused
+  const [cards, setCards] = useState([]); // every card shown this deal, for "view all"
+  const [allOpen, setAllOpen] = useState(false);
   const [deals, setDeals] = useState(null);
 
   // Mutable things async code needs to see as they are now, not as they were.
@@ -101,6 +106,18 @@ export default function App() {
   /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
    *  browser's own voice. Resolves { startedAt } when done. */
   const speakWhisper = async (text, langCode, speakId) => {
+    while (io.current.demoPaused) await sleep(120); // a paused demo holds Birbal's voice too
+    io.current.speaking = (io.current.speaking || 0) + 1;
+    setSpeaking(true);
+    try {
+      return await speakWhisperNow(text, langCode, speakId);
+    } finally {
+      io.current.speaking -= 1;
+      if (io.current.speaking <= 0) setSpeaking(false);
+    }
+  };
+
+  const speakWhisperNow = async (text, langCode, speakId) => {
     if (speakId && now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
       try {
         trace("voice.request → /api/tts (ElevenLabs)");
@@ -159,6 +176,7 @@ export default function App() {
       return;
     }
     setReply({ whisper: w, screen: now.current.screen });
+    setCards((c) => [...c, { key: `r${msg.id}-${c.length}`, whisper: w }]);
     // Earlier whispers stay in the conversation; only the latest gets the big card.
     if (w.headline) setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: w.headline }]);
     // A computed whisper means the terms are complete: offer the spoken receipt.
@@ -231,6 +249,7 @@ export default function App() {
       }
       if (msg.text) {
         updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
+        setCards((c) => [...c, { key: `a${msg.id}`, whisper: { type: "ask", id: msg.id, text: msg.text, provider: msg.provider, done: true } }]);
         setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: msg.text }]);
       }
       const pending = io.current.pending.get(msg.id);
@@ -391,6 +410,8 @@ export default function App() {
     setDeal({});
     setWorking(false);
     setReply(null);
+    setCards([]);
+    setAllOpen(false);
     setReceiptButton(false);
     setLatency(null);
   };
@@ -432,9 +453,29 @@ export default function App() {
     if (!io.current.demoRun) return;
     io.current.demoRun = null;
     io.current.demoVoices = null;
+    io.current.demoPaused = false;
+    setPaused(false);
     setPlaying(false);
     stopAllSpeech();
+    resumeSpeaking(); // a cancelled, paused voice would otherwise stay paused
   }
+
+  const togglePause = () => {
+    if (!io.current.demoRun) return;
+    const next = !io.current.demoPaused;
+    io.current.demoPaused = next;
+    setPaused(next);
+    if (next) {
+      pauseCloud();
+      pauseSpeaking();
+    } else {
+      resumeCloud();
+      resumeSpeaking();
+    }
+  };
+  const holdWhilePaused = async (run) => {
+    while (io.current.demoPaused && io.current.demoRun === run) await sleep(120);
+  };
 
   const playSample = async (sample) => {
     stopListening();
@@ -485,12 +526,14 @@ export default function App() {
     };
 
     for (const [index, turn] of sample.turns.entries()) {
+      await holdWhilePaused(run);
       if (io.current.demoRun !== run) return;
       if (!now.current.muted && canSpeak()) {
         await speakTurn(turn, index);
       } else {
         await sleep(readingDelay(turn.text));
       }
+      await holdWhilePaused(run);
       if (io.current.demoRun !== run) return;
       await submitUtterance(turn.text, performance.now(), turn.speaker, true);
       await sleep(350);
@@ -516,30 +559,59 @@ export default function App() {
     />
   );
   const started = said.length > 0 || hasTerms(deal) || reply;
+  const toggleListening = () => {
+    stopDemo();
+    if (listening) stopListening();
+    else startListening();
+  };
 
   return (
     <>
-      <SidePoster lang={ui} />
-      <div className="mx-auto flex min-h-dvh max-w-column flex-col lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:rounded-[18px] lg:border lg:border-rule lg:bg-paper/70 lg:shadow-lift lg:backdrop-blur-[1px]">
+      {/* The app is the page: no frame, straight on the grid. From 900 px the demo sits at its right. */}
+      <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:gap-10 lg:px-8">
+      <div className="flex h-dvh w-full max-w-[640px] flex-1 flex-col">
         <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
-        <main className="flex-1 px-4 pb-6">
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-4 lg:px-2">
           {screen === "live" ? (
-            <section aria-label={t(ui, "tabDeal")}>
+            <section aria-label={t(ui, "tabDeal")} className={started ? "flex min-h-0 flex-1 flex-col" : ""}>
               <Notice notice={notice} />
-              {!started && <Intro lang={ui} onDemo={() => setDemoOpen(true)} />}
-              {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
-              {replyCard("live")}
-              {receiptButton && (
-                <button type="button"
-                  className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
-                  onClick={() => sendControl({ type: "receipt" })}>
-                  <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
-                  <span aria-hidden="true" className="ml-auto inline-block h-3 w-3 flex-none bg-sindoor" />
-                </button>
+              {!started ? (
+                <Welcome lang={ui} listening={listening} working={working} speaking={speaking} level={level}
+                  engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
+                  onToggle={toggleListening} onDetails={() => setDetailsOpen(true)}
+                  onDemo={() => setDemoOpen(true)} />
+              ) : (
+                <>
+                  <BirbalStage lang={ui} listening={listening} working={working} speaking={speaking} onToggle={toggleListening} />
+
+                  {/* Everything Birbal shows (the deal, the cost, questions, receipt) lives in this panel. */}
+                  <div className="flex items-center justify-between pt-1">
+                    <h2 className="label m-0 text-ink">{t(ui, "cardsTitle")}</h2>
+                    {cards.length > 0 && (
+                      <button type="button" onClick={() => setAllOpen(true)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border-[1.5px] border-ink px-3.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors hover:bg-ink hover:text-paper">
+                        <Icon name="grid" className="h-4 w-4" />{t(ui, "viewAll")} ({cards.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-[56dvh] overflow-y-auto overscroll-contain pb-3 pr-1">
+                    {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
+                    {replyCard("live")}
+                    {receiptButton && (
+                      <button type="button"
+                        className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
+                        onClick={() => sendControl({ type: "receipt" })}>
+                        <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
+                        <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
+                      </button>
+                    )}
+                  </div>
+
+                  <Conversation entries={said} lang={ui} />
+                </>
               )}
-              <Conversation entries={said} lang={ui} />
             </section>
           ) : (
             <DealsScreen
@@ -552,24 +624,23 @@ export default function App() {
           )}
         </main>
 
-        <div className="sticky bottom-0 z-[5]">
-          {screen === "live" && (
+        <div className="sticky bottom-0 z-[5] border-t border-rule/70 bg-paper/85 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:bottom-4 lg:mb-4 lg:rounded-3xl lg:border lg:border-rule lg:bg-paper/90 lg:shadow-float">
+          {/* The listen dock is switched off: Birbal at the top is the start / stop button now.
+          {screen === "live" && started && (
             <ListenDock
               lang={ui}
               listening={listening}
               working={working}
+              speaking={speaking}
               level={level}
               engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
-              onToggle={() => {
-                stopDemo();
-                if (listening) stopListening();
-                else startListening();
-              }}
+              onToggle={toggleListening}
               onDetails={() => setDetailsOpen(true)}
             />
           )}
-          <Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
-            onDemo={() => setDemoOpen(!demoOpen)} />
+          */}
+          <div className="px-2 pt-2"><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+            onDemo={() => setDemoOpen(!demoOpen)} /></div>
         </div>
       </div>
 
@@ -578,12 +649,21 @@ export default function App() {
           lang={ui}
           samples={samples}
           playing={playing}
+          paused={paused}
+          onPause={togglePause}
           onPlay={playSample}
           onStop={stopDemo}
           onType={(text) => submitUtterance(text)}
           onReset={resetDemoData}
           onClose={() => setDemoOpen(false)}
         />
+      )}
+      </div>
+      {allOpen && (
+        <CardsSheet lang={ui} deal={deal} cards={cards} onClose={() => setAllOpen(false)}
+          onNewDeal={() => { stopDemo(); newDeal(); }}
+          onTap={(who) => sendControl({ type: "confirm", who })}
+          onPlay={() => sendControl({ type: "ask", intent: "play_receipt" })} />
       )}
       {detailsOpen && (
         <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />

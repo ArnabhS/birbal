@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
+import { Icon } from "./Chrome.jsx";
 
-export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onReset, onClose }) {
+export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
   const [text, setText] = useState("");
   const input = useRef(null);
   useEffect(() => {
@@ -16,8 +17,8 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
   return (
     <aside
       aria-labelledby="demo-title"
-      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-[18px] border border-rule bg-card p-5 shadow-lift
-                 lg:inset-x-auto lg:bottom-auto lg:left-[calc(50%+240px)] lg:top-6 lg:mx-0 lg:max-h-[calc(100dvh-48px)] lg:w-[330px] lg:rounded-[18px]"
+      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise
+                 lg:inset-x-auto lg:bottom-auto lg:top-6 lg:mx-0 lg:my-6 lg:max-h-[calc(100dvh-48px)] lg:w-[340px] lg:flex-none lg:self-start lg:rounded-3xl lg:sticky"
     >
       <div className="flex items-center justify-between">
         <h2 id="demo-title" className="poster m-0 text-[30px]">{t(lang, "tryDemo")}</h2>
@@ -43,7 +44,18 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
           </li>
         ))}
       </ul>
-      {playing && <button type="button" className="btn-quiet w-full" onClick={onStop}>{t(lang, "stopDemo")}</button>}
+      {playing && (
+        <div className="flex justify-center gap-3">
+          <button type="button" className="btn-quiet !px-0 w-[56px]" onClick={onPause} aria-pressed={paused}
+            aria-label={t(lang, paused ? "resumeDemo" : "pauseDemo")} title={t(lang, paused ? "resumeDemo" : "pauseDemo")}>
+            <Icon name={paused ? "resume" : "pause"} className="h-5 w-5" />
+          </button>
+          <button type="button" className="btn-primary !px-0 w-[56px]" onClick={onStop}
+            aria-label={t(lang, "stopDemo")} title={t(lang, "stopDemo")}>
+            <Icon name="stop" className="h-5 w-5" />
+          </button>
+        </div>
+      )}
 
       <form
         className="mt-3.5 grid gap-1.5"

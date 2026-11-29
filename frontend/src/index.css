@@ -47,51 +47,54 @@
 }
 
 @layer base {
-  html { background: theme("colors.paper"); }
-  /* Cream graph paper, the deck's page: a faint grid that fades out at the edges. */
+  html { background: theme("colors.paper"); scroll-behavior: smooth; }
   body {
-    @apply bg-paper font-body text-base text-ink antialiased;
-    /* Devanagari and Bengali have no italic: keep them upright, never fake-slanted. */
+    @apply font-body text-base text-ink antialiased;
     font-synthesis: weight;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Cream graph paper that fades out toward the edges, with a warm haldi glow at the top. */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background-image:
+      radial-gradient(60% 40% at 50% 0%, rgba(230, 176, 75, 0.18), transparent 70%),
       linear-gradient(theme("colors.grid") 1px, transparent 1px),
       linear-gradient(90deg, theme("colors.grid") 1px, transparent 1px);
-    background-size: 36px 36px;
-    background-position: -1px -1px;
+    background-size: 100% 100%, 36px 36px, 36px 36px;
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 40%, transparent 100%);
+    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 40%, transparent 100%);
   }
   h1, h2, h3 { @apply font-display font-normal; }
-  :focus-visible { outline: 3px solid theme("colors.sindoor"); outline-offset: 2px; }
+  :focus-visible { outline: 3px solid theme("colors.sindoor"); outline-offset: 2px; border-radius: 8px; }
 }
 
 @layer components {
-  /* Small tracked labels, like the deck's "WHAT THE LENDER SAYS". */
-  .label { @apply font-mono text-xs font-semibold uppercase tracking-label text-ink-soft; }
-  /* The poster face: condensed, heavy, upper case (Indic scripts keep their own case). */
+  .label { @apply font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft; }
   .poster { @apply font-poster uppercase leading-[0.92] tracking-[0.005em]; }
-  /* The rust full stop of BIRBAL. */
   .stop { @apply ml-[0.06em] inline-block h-[0.2em] w-[0.2em] bg-sindoor align-baseline; }
-  /* A highlighter bar behind poster type, like "BHARAT BOLTA HAI". */
   .bar { @apply inline bg-haldi px-[0.25em] [box-decoration-break:clone]; }
-  /* A card pinned to the page. */
+  /* A soft card, like shadcn's: hairline border, small shadow, lifts a little on hover. */
+  .surface { @apply rounded-2xl border border-rule bg-card shadow-float; }
+  /* A card pinned to the page, as before: hard offset shadow. */
   .pinned { @apply rounded border border-rule bg-card shadow-pin; }
-  /* Money words underline in haldi as they are heard. */
   .money {
     text-decoration: underline;
     text-decoration-color: theme("colors.haldi");
     text-decoration-thickness: 3px;
     text-underline-offset: 4px;
   }
-  .btn { @apply inline-flex min-h-tap items-center justify-center rounded-full px-5 font-body font-semibold; }
+  .btn { @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-full px-5 font-body font-semibold transition-colors duration-200; }
   .btn-primary { @apply btn border-2 border-ink bg-ink text-paper; }
   .btn-quiet { @apply btn border-[1.5px] border-ink bg-transparent text-ink; }
   .stamp {
     @apply inline-block rotate-[-4deg] rounded-[4px] border-[3px] border-double border-bank px-3 py-1.5 font-poster uppercase tracking-wide text-bank;
   }
-  /* Conversation lines sit on ruled lines, like a ledger page. */
   .ruled {
     background-image: repeating-linear-gradient(transparent 0 27px, theme("colors.rule") 27px 28px);
     line-height: 28px;
   }
+  /* Scroll-in for items that appear in lists. */
+  .rise { @apply motion-safe:animate-rise; }
 }
 
 /* Wide tracking suits Latin capitals; it breaks Devanagari and Bengali letters apart. */
@@ -102,3 +105,45 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* --- Birbal, the animated figure (components/BirbalAvatar.jsx) ---------------------------- */
+.bb { display: block; width: 100%; height: 100%; }
+.bb-head { transform-box: view-box; transform-origin: 100px 150px; animation: bb-bob 4.5s ease-in-out infinite; transition: transform 300ms ease-out; }
+.bb.is-listening .bb-head { animation: none; transform: rotate(3deg) translateY(-1px); }
+.bb.is-speaking .bb-head { animation: bb-nod 0.7s ease-in-out infinite; }
+.bb-eye { transform-box: fill-box; transform-origin: center; animation: bb-blink 5s infinite; }
+.bb-mouth-open { transform-box: fill-box; transform-origin: center; transform: scaleY(0); }
+.bb-mouth-x { transform-box: fill-box; transform-origin: center; }
+.bb.is-speaking .bb-mouth-open { animation: bb-talk 0.32s ease-in-out infinite alternate; }
+.bb.is-speaking .bb-mouth-x { animation: bb-talk-x 0.5s ease-in-out infinite alternate; }
+.bb.is-speaking .bb-mouth-closed { opacity: 0; }
+/* The wave comes round every ~10 s while nothing is happening; the first one after a moment. */
+.bb-hand { transform-box: view-box; transform-origin: 156px 140px; transform: translateY(100px); animation: bb-wave 10s ease-in-out 1.6s infinite; }
+.bb.is-active .bb-hand { animation: none; transform: translateY(100px); }
+
+@keyframes bb-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-1.5px) rotate(-1deg); } }
+@keyframes bb-nod { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(1.5px) rotate(1.2deg); } }
+@keyframes bb-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+@keyframes bb-talk { from { transform: scaleY(0.15); } to { transform: scaleY(1); } }
+@keyframes bb-talk-x { from { transform: scaleX(0.75); } to { transform: scaleX(1.1); } }
+@keyframes bb-wave {
+  0%, 5% { transform: translateY(100px) rotate(0); }
+  13% { transform: translateY(0) rotate(0); }
+  17% { transform: translateY(0) rotate(16deg); }
+  21% { transform: translateY(0) rotate(-12deg); }
+  25% { transform: translateY(0) rotate(16deg); }
+  29% { transform: translateY(0) rotate(-12deg); }
+  33% { transform: translateY(0) rotate(8deg); }
+  36% { transform: translateY(0) rotate(0); }
+  45%, 100% { transform: translateY(100px) rotate(0); }
+}
+
+/* The Wispr-style bars beside Birbal: each bar keeps its own rhythm; calm when idle. */
+.bars-bar { transform-origin: center; animation: bars-idle ease-in-out infinite; }
+.bars.is-active .bars-bar { animation-name: bars-active; }
+@keyframes bars-idle { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.62); } }
+@keyframes bars-active { 0%, 100% { transform: scaleY(1); } 25% { transform: scaleY(0.3); } 60% { transform: scaleY(0.85); } 80% { transform: scaleY(0.2); } }
+
+/* Scrolling stays, scrollbars go. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
