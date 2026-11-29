@@ -41,6 +41,7 @@ export default function App() {
   const [interim, setInterim] = useState(null);
   const [deal, setDeal] = useState({}); // the terms understood so far, for the deal sheet
   const [working, setWorking] = useState(false); // a phrase is being turned into a whisper
+  const [speaking, setSpeaking] = useState(false); // Birbal's voice is playing (his mouth moves)
   const [level, setLevel] = useState(0); // microphone level, for the meter
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [reply, setReply] = useState(null); // { whisper, screen }
@@ -101,6 +102,17 @@ export default function App() {
   /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
    *  browser's own voice. Resolves { startedAt } when done. */
   const speakWhisper = async (text, langCode, speakId) => {
+    io.current.speaking = (io.current.speaking || 0) + 1;
+    setSpeaking(true);
+    try {
+      return await speakWhisperNow(text, langCode, speakId);
+    } finally {
+      io.current.speaking -= 1;
+      if (io.current.speaking <= 0) setSpeaking(false);
+    }
+  };
+
+  const speakWhisperNow = async (text, langCode, speakId) => {
     if (speakId && now.current.config?.voice?.elevenlabs && !now.current.voiceFailed) {
       try {
         trace("voice.request → /api/tts (ElevenLabs)");
@@ -535,7 +547,7 @@ export default function App() {
             <section aria-label={t(ui, "tabDeal")}>
               <Notice notice={notice} />
               {!started && (
-                <Welcome lang={ui} listening={listening} working={working} level={level}
+                <Welcome lang={ui} listening={listening} working={working} speaking={speaking} level={level}
                   engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
                   onToggle={toggleListening} onDetails={() => setDetailsOpen(true)}
                   onDemo={() => setDemoOpen(true)} />
@@ -569,6 +581,7 @@ export default function App() {
               lang={ui}
               listening={listening}
               working={working}
+              speaking={speaking}
               level={level}
               engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
               onToggle={toggleListening}

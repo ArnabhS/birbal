@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { en, t } from "../lib/i18n.js";
 import { cx, duration, inr } from "../lib/text.js";
 import { TranscriptLine } from "./Cards.jsx";
+import { BirbalAvatar } from "./BirbalAvatar.jsx";
 import { Icon } from "./Chrome.jsx";
 
 const num = (x) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) / 10));
@@ -97,11 +98,11 @@ export function hasTerms(deal) {
 
 // --- first visit: the voice orb, front and centre -------------------------------------------
 
-export function Welcome({ lang, listening, working, level, engineLine, onToggle, onDetails, onDemo }) {
+export function Welcome({ lang, listening, working, speaking, level, engineLine, onToggle, onDetails, onDemo }) {
   const status = working ? t(lang, "thinking") : listening ? t(lang, "hearing") : t(lang, "idleHint");
   return (
     <section aria-labelledby="how-title" className="flex flex-col items-center pt-8 text-center sm:pt-12">
-      <VoiceOrb lang={lang} listening={listening} working={working} level={level} onToggle={onToggle} />
+      <VoiceOrb lang={lang} listening={listening} working={working} speaking={speaking} level={level} onToggle={onToggle} />
       <p aria-live="polite" className="m-0 mt-8 font-serif text-[26px] italic leading-tight">{status}</p>
       <button type="button" onClick={onDetails}
         className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-full border border-rule bg-card px-3.5 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-soft shadow-soft transition hover:border-ink/40 hover:text-ink active:scale-95">
@@ -131,32 +132,50 @@ export function Welcome({ lang, listening, working, level, engineLine, onToggle,
   );
 }
 
-/** The big voice button: ink orb, haldi wave, rings that spread while listening. */
-export function VoiceOrb({ lang, listening, working, level, onToggle }) {
+/** Five rounded bars in the shape of the Wispr Flow mark: tall, short, middle, short, tall.
+ *  They breathe slowly while idle and bounce while anyone speaks. */
+const BAR_SHAPE = [100, 46, 72, 46, 100]; // % of the full height
+const BAR_TIMING = [1.05, 0.8, 0.95, 0.72, 1.12]; // seconds: each bar keeps its own rhythm
+
+function LogoBars({ state, flip = false }) {
+  const colour = state === "speaking" ? "bg-haldi" : state === "listening" ? "bg-sindoor" : "bg-ink";
+  return (
+    <span aria-hidden="true" className={cx("bars flex h-24 items-center", state !== "idle" && "is-active")} style={{ gap: "clamp(3px, 1.1vw, 6px)" }}>
+      {BAR_SHAPE.map((h, i) => {
+        const k = flip ? BAR_SHAPE.length - 1 - i : i;
+        return (
+          <span key={i} className={cx("bars-bar rounded-full transition-colors duration-300", colour)}
+            style={{ width: "clamp(6px, 2.2vw, 11px)", height: `${BAR_SHAPE[k]}%`, animationDuration: `${BAR_TIMING[k] * (state === "idle" ? 2.3 : 0.75)}s`, animationDelay: `${-i * 0.23}s` }} />
+        );
+      })}
+    </span>
+  );
+}
+
+/** The big voice button: Birbal himself, with the logo bars moving on both sides. */
+export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }) {
   const key = listening ? "stop" : "start";
   const sub = en(lang, key);
-  const mode = working ? "working" : listening ? "listening" : "idle";
+  const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   return (
-    <div className="relative grid place-items-center">
+    <div className="relative flex w-full items-center justify-center" style={{ gap: "clamp(10px, 3vw, 28px)" }}>
       <span aria-hidden="true" className="absolute h-56 w-56 rounded-full bg-haldi/25 blur-2xl motion-safe:animate-glow" />
-      {listening && [0, 0.6, 1.2].map((d) => (
-        <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
-          className="absolute h-44 w-44 rounded-full border-2 border-sindoor/50 motion-safe:animate-ripple" />
-      ))}
-      <button type="button" onClick={onToggle} aria-pressed={listening}
-        aria-label={sub ? `${t(lang, key)} / ${sub}` : t(lang, key)}
-        className={cx("relative grid h-44 w-44 place-items-center rounded-full border border-ink/80 text-paper shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95",
-          "bg-gradient-to-b from-[#2d3470] to-ink",
-          !listening && !working && "motion-safe:animate-breathe")}>
-        {listening || working ? (
-          <Waveform mode={mode} level={level} bars={15} className="!h-20 gap-[4px] text-haldi" />
-        ) : (
-          <Icon name="mic" className="h-14 w-14" />
-        )}
-        <span className="absolute -bottom-3 rounded-full bg-sindoor px-3.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-paper shadow-soft">
-          {t(lang, key)}
+      <div className="relative"><LogoBars state={state} /></div>
+      <div className="relative">
+        {state !== "idle" && state !== "working" && [0, 0.7].map((d) => (
+          <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
+            className={cx("absolute inset-0 rounded-full border-2 motion-safe:animate-ripple", state === "speaking" ? "border-haldi" : "border-sindoor/50")} />
+        ))}
+        <button type="button" onClick={onToggle} aria-pressed={listening}
+          aria-label={sub ? `${t(lang, key)} / ${sub}` : t(lang, key)}
+          className="relative block h-40 w-40 overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95 sm:h-44 sm:w-44">
+          <BirbalAvatar state={state} />
+        </button>
+        <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-sindoor px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-paper shadow-soft">
+          {listening ? t(lang, "stop") : t(lang, "orbStart")}
         </span>
-      </button>
+      </div>
+      <div className="relative"><LogoBars state={state} flip /></div>
     </div>
   );
 }
@@ -235,28 +254,28 @@ export function Waveform({ mode, level, bars = 30, className }) {
 
 // --- the listen dock: a compact voice bar at the thumb, once the deal is under way -----------
 
-export function ListenDock({ lang, listening, working, level, engineLine, onToggle, onDetails }) {
+export function ListenDock({ lang, listening, working, speaking, level, engineLine, onToggle, onDetails }) {
   const key = listening ? "stop" : "start";
   const sub = en(lang, key);
   let status = t(lang, "idleHint");
-  if (working) status = t(lang, "thinking");
+  if (speaking) status = t(lang, "speakingNow");
+  else if (working) status = t(lang, "thinking");
   else if (listening) status = t(lang, "hearing");
-  const mode = working ? "working" : listening ? "listening" : "idle";
+  const mode = working ? "working" : listening || speaking ? "listening" : "idle";
+  const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   return (
     <div className="px-2 pt-2">
       <button type="button" onClick={onToggle} aria-pressed={listening}
         className={cx("group flex min-h-[60px] w-full items-center gap-3 rounded-full border-2 border-ink pl-2 pr-5 text-left transition-colors",
-          listening ? "bg-ink text-paper shadow-lift" : "bg-card text-ink hover:bg-ink hover:text-paper")}>
-        <span className="relative grid h-12 w-12 flex-none place-items-center rounded-full bg-sindoor text-paper">
-          {listening && <span aria-hidden="true" className="absolute inset-0 rounded-full bg-sindoor motion-safe:animate-ripple" />}
-          <Icon name={listening ? "stop" : "mic"} className="relative h-6 w-6" />
-        </span>
+          listening ? "bg-ink text-paper shadow-lift" : "bg-card text-ink hover:bg-ink hover:text-paper",
+          speaking && "motion-safe:animate-speak-glow shadow-[0_0_0_3px_rgba(230,176,75,0.55),0_0_26px_6px_rgba(230,176,75,0.45)]")}>
+        <span className="relative block h-12 w-12 flex-none overflow-hidden rounded-full border-2 border-ink bg-haldi/40"><BirbalAvatar state={state} wave={false} /></span>
         <span className="grid min-w-0 flex-1 leading-tight">
           <span className="poster truncate text-[18px]">{t(lang, key)}</span>
           <small className={cx("truncate font-serif text-[15px] normal-case italic tracking-normal", listening ? "text-paper/80" : "text-ink-soft group-hover:text-paper/80")}>{status}</small>
         </span>
         <Waveform mode={mode} level={level}
-          className={cx("ml-auto flex-none", listening || working ? "text-haldi" : "text-ink-soft/50")} bars={12} />
+          className={cx("ml-auto flex-none", listening || working || speaking ? "text-haldi" : "text-ink-soft/50")} bars={12} />
       </button>
       <span className="sr-only" aria-live="polite">{status}</span>
     </div>

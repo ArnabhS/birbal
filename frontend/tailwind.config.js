@@ -70,6 +70,10 @@ export default {
           from: { opacity: "0", transform: "scale(1.7) rotate(-12deg)" },
           to: { opacity: "1", transform: "scale(1) rotate(-4deg)" },
         },
+        "speak-glow": {
+          "0%,100%": { boxShadow: "0 0 0 3px rgba(230,176,75,.55), 0 0 18px 3px rgba(230,176,75,.30)" },
+          "50%": { boxShadow: "0 0 0 4px rgba(230,176,75,.85), 0 0 32px 10px rgba(230,176,75,.55)" },
+        },
         rise: { from: { opacity: "0", transform: "translateY(12px)" }, to: { opacity: "1", transform: "none" } },
         breathe: { "0%,100%": { transform: "scale(1)" }, "50%": { transform: "scale(1.035)" } },
         glow: { "0%,100%": { opacity: ".5", transform: "scale(1)" }, "50%": { opacity: ".9", transform: "scale(1.08)" } },
@@ -86,6 +90,7 @@ export default {
         "bar-grow": "bar-grow 620ms 420ms ease-out both",
         "stamp-in": "stamp-in 260ms ease-out",
         ripple: "ripple 1.8s ease-out infinite",
+        "speak-glow": "speak-glow 1.4s ease-in-out infinite",
         rise: "rise 480ms cubic-bezier(.2,.8,.2,1) both",
         breathe: "breathe 4s ease-in-out infinite",
         glow: "glow 4s ease-in-out infinite",
