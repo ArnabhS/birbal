@@ -148,6 +148,10 @@ _tts_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=90)
 _tts_budget = tts_elevenlabs.DailyBudget()
 # /api/tts only speaks whispers the server wrote: each gets a single-use ticket.
 _speech_tickets = tts_elevenlabs.SpeechTickets()
+# Demo lines get their own store and limit, so asking for them in a loop can never push
+# other people's whisper tickets out.
+_demo_tickets = tts_elevenlabs.SpeechTickets(max_tickets=300)
+_demo_limiter = stt_wispr.RateLimiter(limit=20, window=60, global_limit=120)
 
 
 def _client_key(request: Request) -> str:
@@ -191,8 +195,11 @@ async def demo_speech(request: Request) -> JSONResponse:
         turn = script["turns"][int(body.get("turn"))]
     except (ValueError, TypeError, AttributeError, StopIteration, IndexError, KeyError):
         return JSONResponse({"error": "unknown demo line"}, status_code=404)
+    if not _demo_limiter.allow(_client_key(request)):
+        obs.event("demo_speech.refused", reason="rate limited")
+        return JSONResponse({"error": "rate limited"}, status_code=429)
     gender = demo_voice(script, turn["speaker"])
-    ticket = _speech_tickets.issue(turn["text"], script["lang"], gender)
+    ticket = _demo_tickets.issue(turn["text"], script["lang"], gender)
     return JSONResponse({"speak_id": ticket, "gender": gender}, headers={"Cache-Control": "no-store"})
 
 
@@ -204,7 +211,7 @@ async def tts(request: Request, id: str = ""):
         return JSONResponse({"error": "key not set"}, status_code=503)
     if not _same_origin(request):
         return JSONResponse({"error": "cross-site request"}, status_code=403)
-    found = _speech_tickets.redeem(id)
+    found = _speech_tickets.redeem(id) or _demo_tickets.redeem(id)
     if found is None:
         obs.event("tts.refused", reason="unknown or used ticket")
         return JSONResponse({"error": "unknown or used whisper"}, status_code=404)

@@ -243,3 +243,15 @@ def test_demo_speech_only_speaks_script_lines(eleven_env):
 
 def test_demo_speech_needs_the_key():
     assert TestClient(app).post("/api/demo-speech", json={"script": "x", "turn": 0}).status_code == 503
+
+
+
+def test_demo_speech_is_rate_limited_and_cannot_evict_whisper_tickets(eleven_env, monkeypatch):
+    monkeypatch.setattr(main, "_demo_limiter", stt_wispr.RateLimiter(limit=3, window=60))
+    monkeypatch.setattr(main, "_demo_tickets", tts_elevenlabs.SpeechTickets(max_tickets=2))
+    whisper = main._speech_tickets.issue("Bolo 2 rupaye sainkda.", "hi-Latn")
+    client = TestClient(app)
+    codes = [client.post("/api/demo-speech", json={"script": "6-tailoring-business-hinglish",
+                                                   "turn": 0}).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    assert main._speech_tickets.redeem(whisper)[0] == "Bolo 2 rupaye sainkda."
