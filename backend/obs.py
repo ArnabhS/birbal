@@ -13,7 +13,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
+
+MAX_VALUE_CHARS = 200
+# Control characters, including \r, tabs and Unicode line/paragraph separators:
+# a value can never start a new (forged) log line.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 _logger = logging.getLogger("birbal.events")
 
@@ -45,9 +51,20 @@ def _value(v) -> str:
     if isinstance(v, float):
         return f"{v:.1f}"
     if isinstance(v, (list, tuple, set)):
-        return ",".join(str(x) for x in v)
-    text = str(v).replace("\n", " ")
-    return f'"{text}"' if " " in text or "=" in text else text
+        return ",".join(_value(x) for x in v)
+    text = _CONTROL.sub(" ", str(v))[:MAX_VALUE_CHARS]
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"' if " " in text or "=" in text or '"' in str(v) else text
+
+
+def safe_id(v) -> str:
+    """A client-sent message id: logged only if it is a small integer."""
+    return str(v) if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9 else "?"
+
+
+def one_of(v, allowed) -> str:
+    """A client-sent value: logged only if it is one we know."""
+    return v if isinstance(v, str) and v in allowed else "?"
 
 
 def event(name: str, *, text: str | None = None, **fields) -> None:

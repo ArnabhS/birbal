@@ -337,11 +337,12 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
     """Stream the AI's answer token by token, then the whisper if it recorded terms."""
     ip = websocket.client.host if websocket.client else "unknown"
     if not _ask_limiter.allow(stt_wispr.client_key(ip)):
-        obs.event("ask.limited", s=obs.short(session["id"]), u=msg_id)
+        obs.event("ask.limited", s=obs.short(session["id"]), u=obs.safe_id(msg_id))
         await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
                                    "error": "rate limited", "recorded": []})
         return
-    async for event in agent.stream_answer(session, text, get_store(), log_id=(obs.short(session["id"]), msg_id)):
+    async for event in agent.stream_answer(session, text, get_store(),
+                                           log_id=(obs.short(session["id"]), obs.safe_id(msg_id))):
         if event["type"] == "ask_sentence":
             event = with_speech_ticket({**event, "lang": session["lang"]})
         await websocket.send_json({**event, "id": msg_id})
@@ -385,13 +386,16 @@ async def live_socket(websocket: WebSocket) -> None:
             if kind == "utterance":
                 count += 1
                 text = str(msg.get("text", ""))
-                obs.event("utterance.in", s=s, u=msg.get("id"), lang=session["lang"],
+                obs.event("utterance.in", s=s, u=obs.safe_id(msg.get("id")), lang=session["lang"],
                           chars=len(text), text=text)
             elif kind in ("hello", "lang"):
-                obs.event(f"ws.{kind}", s=s, lang=msg.get("lang"))
+                lang = msg.get("lang")
+                obs.event(f"ws.{kind}", s=s, lang=lang if isinstance(lang, str) and _LANG_CODE.match(lang) else "?")
             elif kind != "interim":
-                obs.event("control.in", s=s, u=msg.get("id"), type=kind,
-                          intent=msg.get("intent"), who=msg.get("who"))
+                obs.event("control.in", s=s, u=obs.safe_id(msg.get("id")),
+                          type=obs.one_of(kind, {"receipt", "confirm", "ask", "focus", "reset"}),
+                          intent=obs.one_of(msg.get("intent"), {"get_balance", "play_receipt"}),
+                          who=obs.one_of(msg.get("who"), {"lender", "user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.
             reply = await asyncio.to_thread(handle_message, session, msg)
             if reply is not None and reply.get("whisper"):
@@ -400,7 +404,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 await websocket.send_json(reply)
             if reply and reply.get("type") == "result":
                 w = reply.get("whisper") or {}
-                obs.event("utterance.out", s=s, u=reply.get("id"), confidence=reply.get("confidence"),
+                obs.event("utterance.out", s=s, u=obs.safe_id(reply.get("id")), confidence=reply.get("confidence"),
                           card=w.get("event") or w.get("type"), missing=w.get("missing"),
                           deal=[k for k in reply.get("deal", {}) if k != "source_spans"],
                           voice_ticket=bool(w.get("speak_id")), ms=reply.get("server_ms"),

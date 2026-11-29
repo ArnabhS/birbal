@@ -54,3 +54,23 @@ def test_event_format():
     assert obs._value(["a", "b"]) == "a,b"
     assert obs._value("two words") == '"two words"'
     assert obs._value(12.345) == "12.3"
+
+
+def test_values_cannot_forge_log_lines():
+    forged = 'x\r\nbirbal 00:00:00.000 ws.connect s=evil\u2028"q"'
+    out = obs._value(forged)
+    assert "\n" not in out and "\r" not in out and "\u2028" not in out
+    assert '\\"q\\"' in out
+    assert len(obs._value("a" * 1000)) <= obs.MAX_VALUE_CHARS + 2
+
+
+def test_client_fields_are_validated(events):
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi\r\nforged"})
+        ws.receive_json()
+        ws.send_json({"type": "focus", "id": "7\nforged", "deal_id": 1})
+        ws.receive_json()
+    joined = "\n".join(events)
+    assert "forged" not in joined
+    assert "ws.hello" in joined and "lang=?" in joined and "u=?" in joined
