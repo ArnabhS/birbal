@@ -613,3 +613,38 @@ def test_closing_words_wait_for_complete_terms(fresh_store, monkeypatch):
     model = ScriptedModel(script=[AIMessage(content="")])
     monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
     assert collect(session, "final pakki", fresh_store)[-1]["cards"] == []
+
+
+# --- from the seventh 29 Nov trace: "haan" after the read-back went to the AI, which
+# --- asked for the receipt again instead of saying yes ---------------------------------
+
+
+def test_yes_to_the_read_back_is_answered_without_the_ai(with_llm, monkeypatch):
+    terms = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month"}
+    # Were the AI asked, it would request the receipt again (what the trace showed).
+    model = ScriptedModel(script=[tool_call("record_terms", terms),
+                                  tool_call("deal_book", {"action": "make_receipt"}, "c2"),
+                                  AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        say(ws, "Bees hazaar, teen rupaye sainkda mahina")
+        assert model.calls == 1
+        ws.send_json({"type": "receipt"})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
+        out = say(ws, "हाँ, सही है।", 2)
+    assert len(out) == 1 and out[0]["confidence"] == "memory"
+    assert out[0]["whisper"]["event"] == "receipt_saved" and model.calls == 1
+
+
+def test_only_answers_to_a_waiting_question_skip_the_ai():
+    from backend import memory
+
+    flow = {"flow": {"lender_at": None, "user_at": None}}
+    assert memory.answers_waiting_question("हाँ, सही है।", "hi-Latn", flow)
+    assert memory.answers_waiting_question("পারছি না।", "bn", flow)
+    assert memory.answers_waiting_question("nahi, pachchis hazaar", "hi-Latn", flow)
+    assert not memory.answers_waiting_question("chai piyoge?", "hi-Latn", flow)
+    assert not memory.answers_waiting_question("haan", "hi-Latn", {})  # nothing waiting
+    assert memory.answers_waiting_question("haan mil gaya", "hi-Latn", {"pending_payment": {"id": 1}})

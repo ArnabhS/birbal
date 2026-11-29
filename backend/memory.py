@@ -107,6 +107,17 @@ def detect_intent(text: str, lang: str, memory: dict) -> str | None:
     return None
 
 
+def answers_waiting_question(text: str, lang: str, memory: dict) -> bool:
+    """A yes, a no, or a changed number while Birbal waits for one (the receipt
+    read-back, or "Lender se poochho: mila?"). Answered by fixed rules even when the
+    AI is on: deciding what "haan" means here needs no model, and must not fail."""
+    tokens = tokenize(normalize(text))
+    yes_or_no = _has(tokens, "confirm") or _has(tokens, "reject")
+    if memory.get("flow"):
+        return yes_or_no or bool(parse_terms(text, lang))
+    return bool(memory.get("pending_payment")) and yes_or_no
+
+
 # --- views -----------------------------------------------------------------------------
 
 

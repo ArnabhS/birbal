@@ -356,8 +356,10 @@ def handle_message(session: dict, msg: dict) -> dict | None:
             if text else None
     if kind == "utterance" and text:
         # With an AI key the agent hears every phrase (main.py streams its answer);
-        # without one, the rules and templates do the job.
-        reply = ai_turn(session, text) if agent.available() else run_live(session, text)
+        # without one, the rules and templates do the job. A yes or no to what Birbal
+        # is waiting for (receipt read-back, payment received?) always goes to the rules.
+        waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
+        reply = ai_turn(session, text) if agent.available() and not waiting else run_live(session, text)
         reply["id"] = msg.get("id")
         return reply
     return None
