@@ -212,10 +212,11 @@ export function AskCard({ ask, lang }) {
 }
 
 /** Whichever card a server reply calls for. Scrolls itself into view. */
-export function ReplyCard({ whisper, lang, latency, onTap, onPlay }) {
+export function ReplyCard({ whisper, lang, latency, onTap, onPlay, still = false }) {
   const ref = useRef(null);
   const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
+    if (still) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     ref.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
   }, [key]);

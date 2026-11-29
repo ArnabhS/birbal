@@ -1,6 +1,6 @@
 // The app bar (wordmark, controls), notices and the bottom tabs.
 
-import { BookOpenText, ChevronDown, CirclePlay, Ear, Info, Mic, Sparkles, Square, Volume2, VolumeX } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpenText, ChevronDown, CirclePlay, Ear, Info, LayoutGrid, Mic, Pause, Play, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
 import { cx } from "../lib/text.js";
@@ -17,7 +17,7 @@ export function Wordmark({ className }) {
 
 const ICONS = {
   mic: Mic, book: BookOpenText, play: CirclePlay, info: Info, speaker: Volume2, muted: VolumeX, ear: Ear,
-  chevron: ChevronDown, stop: Square, sparkle: Sparkles,
+  chevron: ChevronDown, stop: Square, sparkle: Sparkles, pause: Pause, resume: Play, grid: LayoutGrid, down: ArrowDown, up: ArrowUp, close: X,
 };
 
 /** One stroke weight for every icon in the app (Lucide). */

@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
+import { Icon } from "./Chrome.jsx";
 
-export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onReset, onClose }) {
+export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
   const [text, setText] = useState("");
   const input = useRef(null);
   useEffect(() => {
@@ -43,7 +44,18 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
           </li>
         ))}
       </ul>
-      {playing && <button type="button" className="btn-quiet w-full" onClick={onStop}>{t(lang, "stopDemo")}</button>}
+      {playing && (
+        <div className="flex justify-center gap-3">
+          <button type="button" className="btn-quiet !px-0 w-[56px]" onClick={onPause} aria-pressed={paused}
+            aria-label={t(lang, paused ? "resumeDemo" : "pauseDemo")} title={t(lang, paused ? "resumeDemo" : "pauseDemo")}>
+            <Icon name={paused ? "resume" : "pause"} className="h-5 w-5" />
+          </button>
+          <button type="button" className="btn-primary !px-0 w-[56px]" onClick={onStop}
+            aria-label={t(lang, "stopDemo")} title={t(lang, "stopDemo")}>
+            <Icon name="stop" className="h-5 w-5" />
+          </button>
+        </div>
+      )}
 
       <form
         className="mt-3.5 grid gap-1.5"

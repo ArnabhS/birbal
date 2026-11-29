@@ -40,6 +40,15 @@ export function speakCloud(speakId) {
   });
 }
 
+/** Pause and resume what is playing (the demo's pause button). */
+export function pauseCloud() {
+  current?.pause();
+}
+
+export function resumeCloud() {
+  current?.play().catch(() => {});
+}
+
 export function stopCloud() {
   if (current) {
     current.pause();

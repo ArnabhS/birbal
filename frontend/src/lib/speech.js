@@ -197,6 +197,14 @@ export function speak(text, locale, { voice, rate = 1.05, pitch = 1, onEnd } = {
   });
 }
 
+export function pauseSpeaking() {
+  window.speechSynthesis?.pause();
+}
+
+export function resumeSpeaking() {
+  window.speechSynthesis?.resume();
+}
+
 export function stopSpeaking() {
   window.speechSynthesis?.cancel();
 }

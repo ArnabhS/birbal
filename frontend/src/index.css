@@ -143,3 +143,7 @@
 .bars.is-active .bars-bar { animation-name: bars-active; }
 @keyframes bars-idle { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.62); } }
 @keyframes bars-active { 0%, 100% { transform: scaleY(1); } 25% { transform: scaleY(0.3); } 60% { transform: scaleY(0.85); } 80% { transform: scaleY(0.2); } }
+
+/* Scrolling stays, scrollbars go. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
