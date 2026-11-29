@@ -840,3 +840,25 @@ def test_queued_messages_keep_only_known_bounded_fields():
                       "extra": ["y"] * 1000})
         reply = ws.receive_json()
         assert reply["type"] == "result" and reply["id"] == 1
+
+
+
+# --- demo script lines are answered by the rules, even with an AI key (29 Nov) ---------------
+
+
+def test_demo_lines_go_to_the_rules_not_the_ai(with_llm, monkeypatch):
+    model = ScriptedModel(script=[AIMessage(content="from the AI")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ws.send_json({"type": "utterance", "id": 1, "demo": True,
+                      "text": "Bees hazaar le lo, teen rupaye sainkda mahina, ek saal"})
+        reply = ws.receive_json()
+        assert reply["confidence"] == "sure" and reply["whisper"]["headline"] == "36% saal"
+        # The same words said live go to the AI.
+        ws.send_json({"type": "utterance", "id": 2, "text": "aur kitna lagega?"})
+        assert ws.receive_json()["confidence"] == "ask"
+        while ws.receive_json()["type"] != "ask_end":
+            pass
+    assert model.calls == 1

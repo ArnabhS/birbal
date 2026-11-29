@@ -447,7 +447,9 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         switched = heard_lang != session["lang"]
         session["lang"] = heard_lang
         waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
-        reply = ai_turn(session, text) if agent.available() and not waiting else run_live(session, text)
+        # Demo script lines always go to the rules: they play exactly as written and tested.
+        use_ai = agent.available() and not waiting and not msg.get("demo")
+        reply = ai_turn(session, text) if use_ai else run_live(session, text)
         reply["id"] = msg.get("id")
         if switched:
             reply["lang"] = heard_lang  # the browser switches its picker and voice too
@@ -609,6 +611,8 @@ async def live_socket(websocket: WebSocket) -> None:
         for field in ("type", "lang", "intent", "who"):
             if isinstance(raw_msg.get(field), str):
                 msg[field] = raw_msg[field][:32]
+        if raw_msg.get("demo") is True:  # a demo script line: answered by the rules
+            msg["demo"] = True
         for field in ("id", "deal_id"):
             value = raw_msg.get(field)
             if isinstance(value, (int, str)) and not isinstance(value, bool):
@@ -646,7 +650,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 continue
             kind = msg.get("type")
             ai_text = None
-            if kind == "utterance" and agent.available():
+            if kind == "utterance" and agent.available() and not msg.get("demo"):
                 # What arrived while we were busy, up to MAX_INBOX in all: the queue and
                 # this backlog together stay bounded (the reader waits when the queue fills).
                 while not inbox.empty() and len(backlog) < MAX_INBOX:
@@ -677,7 +681,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 count += 1
                 text = str(msg.get("text", ""))
                 obs.event("utterance.in", s=s, u=obs.safe_id(msg.get("id")), lang=session["lang"],
-                          chars=len(text), text=text)
+                          chars=len(text), demo=bool(msg.get("demo")), text=text)
             elif kind in ("hello", "lang"):
                 lang = msg.get("lang")
                 obs.event(f"ws.{kind}", s=s, lang=lang if isinstance(lang, str) and (

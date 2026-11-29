@@ -77,14 +77,16 @@ export default function App() {
   };
 
   /** Send a final phrase; resolves once its result is shown (and the whisper spoken). */
-  const submitUtterance = (text, endedAt = performance.now(), speaker = null) => {
+  // `demo`: a line from a sample script; the server answers it with the fixed rules,
+  // so a demo plays exactly as written and tested, and costs no AI quota.
+  const submitUtterance = (text, endedAt = performance.now(), speaker = null, demo = false) => {
     const id = io.current.nextId++;
     const sent = performance.now();
     const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, sent, speaker, done: resolve }));
     trace(`utterance.send #${id} → /ws`, { text, speaker });
     setInterim(null);
     setWorking(true);
-    send({ type: "utterance", id, text });
+    send({ type: "utterance", id, text, ...(demo ? { demo: true } : {}) });
     return done;
   };
 
@@ -490,7 +492,7 @@ export default function App() {
         await sleep(readingDelay(turn.text));
       }
       if (io.current.demoRun !== run) return;
-      await submitUtterance(turn.text, performance.now(), turn.speaker);
+      await submitUtterance(turn.text, performance.now(), turn.speaker, true);
       await sleep(350);
     }
     if (io.current.demoRun === run) {
