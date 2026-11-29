@@ -226,8 +226,18 @@ export default function App() {
     if (msg.type === "ready") {
       io.current.ready = true;
       hideNotice("offline");
-      // After a reload or reconnect the server hands back the deal heard so far.
-      if (msg.deal && Object.keys(msg.deal).length) setDeal(msg.deal);
+      // After a reload or reconnect the server hands back the deal heard so far. Say so,
+      // so repeating its terms isn't a silent surprise, and offer a fresh start.
+      if (msg.deal && Object.keys(msg.deal).length) {
+        setDeal(msg.deal);
+        if (!io.current.restoreShown) {
+          io.current.restoreShown = true;
+          showNotice(t(now.current.lang, "restoredDeal"), {
+            label: t(now.current.lang, "newDealShort"),
+            onClick: () => { newDeal(); hideNotice(); },
+          });
+        }
+      }
       io.current.queue.splice(0).forEach((m) => io.current.ws.send(JSON.stringify(m)));
     } else if (msg.type === "highlight") {
       setInterim((i) => (i ? { ...i, highlights: msg.highlights } : i));
