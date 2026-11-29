@@ -793,3 +793,38 @@ def test_a_repeat_arriving_with_the_phrase_is_not_shown_twice(with_llm, monkeypa
     group = [{"id": 1, "text": "Kitna baaki hai?"}, {"id": 2, "text": "kitna baaki hai"}]
     answered, text, rest = main.plan_group(group, last_key=None)
     assert answered["id"] == 1 and [m["id"] for m in rest] == [2]
+
+
+# --- the queue is bounded and the reader never leaves the socket hanging (security review) ----
+
+
+def test_merged_text_is_capped():
+    from backend import main
+
+    group = [{"id": i, "text": f"{i} " + "x" * 5000} for i in range(6)]
+    for m in group:
+        m["text"] = m["text"][: main.MAX_UTTERANCE_CHARS]
+    _, text, _ = main.plan_group(group, last_key=None)
+    assert len(text) <= main.MAX_UTTERANCE_CHARS * main.MAX_MERGED_PHRASES
+
+
+def test_a_group_takes_at_most_max_group_utterances():
+    import collections
+
+    from backend import main
+
+    backlog = collections.deque({"type": "utterance", "id": i, "text": str(i)} for i in range(30))
+    group = main.take_waiting_utterances({"type": "utterance", "id": -1, "text": "x"}, backlog)
+    assert len(group) == main.MAX_GROUP and len(backlog) == 30 - (main.MAX_GROUP - 1)
+
+
+def test_binary_frames_and_bad_json_dont_hang_the_socket():
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ws.send_bytes(b"\x00\x01")
+        assert ws.receive_json() == {"type": "error", "error": "bad message"}
+        ws.send_text("not json")
+        assert ws.receive_json() == {"type": "error", "error": "bad message"}
+        ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, teen rupaye sainkda mahina"})
+        assert ws.receive_json()["type"] == "result"  # still working

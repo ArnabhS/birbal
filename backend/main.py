@@ -520,7 +520,9 @@ def phrase_key(text: str) -> str:
     return " ".join(t for t in tokenize(normalize(str(text))) if any(c.isalnum() for c in t))
 
 
-MAX_MERGED_PHRASES = 3
+MAX_MERGED_PHRASES = 3   # distinct phrases sent to the AI together
+MAX_GROUP = 10           # utterances taken from the queue at once; the rest wait
+MAX_INBOX = 64           # messages queued while an answer streams; the reader waits beyond
 
 
 def take_waiting_utterances(first: dict, backlog: "collections.deque") -> list[dict]:
@@ -528,7 +530,7 @@ def take_waiting_utterances(first: dict, backlog: "collections.deque") -> list[d
     AI was still answering), up to the next non-utterance message. Interim (partial)
     text in between is stale and dropped."""
     group = [first]
-    while backlog:
+    while backlog and len(group) < MAX_GROUP:
         nxt = backlog[0]
         if nxt.get("type") == "interim":
             backlog.popleft()
@@ -547,16 +549,16 @@ def plan_group(group: list[dict], last_key: str | None) -> tuple[dict | None, st
     distinct: list[dict] = []
     seen = {last_key} if last_key else set()
     for m in group:
-        key = phrase_key(m.get("text", ""))
+        key = m.get("_key") or phrase_key(m.get("text", ""))
         if key and key not in seen:
             seen.add(key)
             distinct.append(m)
     if not distinct:
         return None, "", group
     main = distinct[-1]
-    texts = [str(m.get("text", "")).strip() for m in distinct[-MAX_MERGED_PHRASES:]]
+    texts = [str(m.get("text", ""))[:MAX_UTTERANCE_CHARS].strip() for m in distinct[-MAX_MERGED_PHRASES:]]
     rest = [m for m in group if m is not main]
-    return main, " … ".join(t for t in texts if t), rest
+    return main, " … ".join(t for t in texts if t)[: MAX_UTTERANCE_CHARS * MAX_MERGED_PHRASES], rest
 
 
 @app.websocket("/ws")
@@ -574,29 +576,50 @@ async def live_socket(websocket: WebSocket) -> None:
     count = 0
     # A reader task keeps taking messages while an AI answer streams, so phrases said in
     # the meantime queue up here and are handled together, not one AI call each.
-    inbox: asyncio.Queue = asyncio.Queue()
+    inbox: asyncio.Queue = asyncio.Queue(maxsize=MAX_INBOX)  # bounded: the reader waits when full
     backlog: collections.deque = collections.deque()
+    closed = asyncio.Event()  # set when the socket ends, whatever the reason
 
     async def reader() -> None:
         try:
             while True:
-                await inbox.put(await websocket.receive_text())
-        except WebSocketDisconnect:
-            await inbox.put(None)
+                event = await websocket.receive()
+                if event["type"] == "websocket.disconnect":
+                    break
+                text = event.get("text")
+                await inbox.put(text if isinstance(text, str) else "")  # binary frame: a bad message
+        except Exception:  # never leave the handler waiting on a reader that died
+            pass
+        finally:
+            closed.set()
 
     def parsed(raw: str) -> dict | None:
         try:
             msg = json.loads(raw)
         except ValueError:
             return None
-        return msg if isinstance(msg, dict) else None
+        if not isinstance(msg, dict):
+            return None
+        if "text" in msg:  # bounded once, before anything compares or merges it
+            msg["text"] = str(msg["text"])[:MAX_UTTERANCE_CHARS]
+            msg["_key"] = phrase_key(msg["text"])
+        return msg
 
     async def next_message() -> dict | str | None:
         if backlog:
             item = backlog.popleft()
-            return {"_closed": None, "_bad": "bad"}.get(item.get("type"), item)
-        raw = await inbox.get()
-        return None if raw is None else (parsed(raw) or "bad")
+            return "bad" if item.get("type") == "_bad" else item
+        while inbox.empty():
+            if closed.is_set():
+                return None
+            getter = asyncio.ensure_future(inbox.get())
+            ended = asyncio.ensure_future(closed.wait())
+            done, _ = await asyncio.wait({getter, ended}, return_when=asyncio.FIRST_COMPLETED)
+            ended.cancel()
+            if getter in done:
+                return parsed(getter.result()) or "bad"
+            getter.cancel()
+        return parsed(inbox.get_nowait()) or "bad"
 
     reader_task = asyncio.create_task(reader())
     last_key: str | None = None  # the phrase last answered, so its repeats aren't answered again
@@ -612,21 +635,17 @@ async def live_socket(websocket: WebSocket) -> None:
             ai_text = None
             if kind == "utterance" and agent.available():
                 while not inbox.empty():  # everything that arrived while we were busy
-                    raw = inbox.get_nowait()
-                    if raw is None:
-                        backlog.append({"type": "_closed"})
-                        break
-                    item = parsed(raw)
+                    item = parsed(inbox.get_nowait())
                     backlog.append(item if item is not None else {"type": "_bad"})
                 group = take_waiting_utterances(msg, backlog)
                 main, ai_text, _ = plan_group(group, last_key)
                 for i, other in enumerate(group):  # acknowledged, so screen and demo never wait
                     if other is main:
                         continue
-                    key = phrase_key(other.get("text", ""))
+                    key = other.get("_key", "")
                     # Show a skipped phrase once: never a repeat of what was or is being answered.
-                    answered = {last_key, phrase_key(main.get("text", "")) if main else None}
-                    shown = key not in answered and all(phrase_key(m.get("text", "")) != key for m in group[i + 1:])
+                    answered = {last_key, main.get("_key") if main else None}
+                    shown = key not in answered and all(m.get("_key") != key for m in group[i + 1:])
                     await websocket.send_json({
                         "type": "result", "id": other.get("id"), "confidence": "merged",
                         "transcript": str(other.get("text", ""))[:MAX_UTTERANCE_CHARS] if shown else "",
@@ -674,7 +693,7 @@ async def live_socket(websocket: WebSocket) -> None:
             if kind == "utterance" and reply and reply.get("type") == "result":
                 remember(session, "user", ai_text or reply.get("transcript"))
                 remember(session, "assistant", said)
-                last_key = phrase_key(msg.get("text", ""))
+                last_key = msg.get("_key") or phrase_key(msg.get("text", ""))
             if reply and reply.get("confidence") == "ask":  # the AI may have recorded terms
                 await asyncio.to_thread(save_session, session)
     except WebSocketDisconnect:
