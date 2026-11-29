@@ -116,11 +116,14 @@ export function canSpeak() {
   return Boolean(window.speechSynthesis);
 }
 
+/** A voice for the locale, avoiding the ones given (a voice or a list), so the demo's
+ *  lender, borrower and Birbal can sound different. Falls back to any match. */
 export function pickVoice(locale, { avoid } = {}) {
+  const taken = new Set([avoid].flat().filter(Boolean));
   const exact = voices.filter((v) => v.lang === locale || v.lang.replace("_", "-") === locale);
   const prefix = voices.filter((v) => v.lang.toLowerCase().startsWith(locale.slice(0, 2)));
   const pool = exact.length ? exact : prefix;
-  const preferred = pool.filter((v) => v !== avoid);
+  const preferred = pool.filter((v) => !taken.has(v));
   return preferred[0] || pool[0] || null;
 }
 

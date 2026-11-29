@@ -424,18 +424,26 @@ export default function App() {
 
     const run = {};
     const locale = languageInfo(sample.lang).locale;
+    // A voice each for the lender, the borrower and Birbal, when the browser has them.
     const lender = pickVoice(locale);
+    const borrower = pickVoice(locale, { avoid: lender });
     io.current.demoRun = run;
-    io.current.demoVoices = { lender, whisper: pickVoice(locale, { avoid: lender }) };
+    io.current.demoVoices = { lender, borrower, whisper: pickVoice(locale, { avoid: [lender, borrower] }) };
     setPlaying(true);
 
     for (const turn of sample.turns) {
       if (io.current.demoRun !== run) return;
       if (!now.current.muted && canSpeak()) {
-        // Lender and user share a voice at different pitches; whispers use another.
+        // The borrower gets a voice of their own at a natural pitch. Only when the browser
+        // has a single voice for this language do they share it, a little higher, so they
+        // still sound different without the squeak a big pitch shift gives.
+        const v = io.current.demoVoices;
+        const isLender = turn.speaker === "lender";
+        const shared = v.borrower === v.lender;
         await speakAndWait(turn.text, locale, {
-          voice: io.current.demoVoices.lender,
-          pitch: turn.speaker === "lender" ? 0.85 : 1.25,
+          voice: isLender ? v.lender : v.borrower,
+          pitch: isLender ? 0.9 : shared ? 1.08 : 1,
+          rate: isLender ? 1.05 : 0.98,
         });
       } else {
         await sleep(readingDelay(turn.text));
