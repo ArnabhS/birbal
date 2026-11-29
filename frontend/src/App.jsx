@@ -263,18 +263,9 @@ export default function App() {
     if (msg.type === "ready") {
       io.current.ready = true;
       hideNotice("offline");
-      // After a reload or reconnect the server hands back the deal heard so far. Say so,
-      // so repeating its terms isn't a silent surprise, and offer a fresh start.
-      if (msg.deal && Object.keys(msg.deal).length) {
-        setDeal(msg.deal);
-        if (!io.current.restoreShown) {
-          io.current.restoreShown = true;
-          showNotice(t(now.current.ui, "restoredDeal"), {
-            label: t(now.current.ui, "newDealShort"),
-            onClick: () => { newDeal(); hideNotice(); },
-          });
-        }
-      }
+      // After a reload or reconnect the server hands back the deal heard so far; show it.
+      // (No "previous deal is back" notice: the New deal tab already starts a fresh one.)
+      if (msg.deal && Object.keys(msg.deal).length) setDeal(msg.deal);
       io.current.queue.splice(0).forEach((m) => io.current.ws.send(JSON.stringify(m)));
     } else if (msg.type === "highlight") {
       setInterim((i) => (i ? { ...i, highlights: msg.highlights } : i));
@@ -586,25 +577,27 @@ export default function App() {
                 <>
                   <BirbalStage lang={ui} listening={listening} working={working} speaking={speaking} onToggle={toggleListening} />
 
-                  {/* Everything Birbal shows (the deal, the cost, questions, receipt) lives in this panel. */}
-                  <div className="flex items-center justify-between pt-1">
-                    <h2 className="label m-0 text-ink">{t(ui, "cardsTitle")}</h2>
+                  {/* Everything Birbal shows (the deal, the cost, questions, receipt) lives in this panel;
+                      "view all" floats at its corner. */}
+                  <div className="relative shrink-0 pb-5">
+                    <div className="px-1 pb-3 [&>*:first-child]:mt-0">
+                      {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
+                      {replyCard("live")}
+                      {receiptButton && (
+                        <button type="button"
+                          className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
+                          onClick={() => sendControl({ type: "receipt" })}>
+                          <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
+                          <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
+                        </button>
+                      )}
+                    </div>
                     {cards.length > 0 && (
                       <button type="button" onClick={() => setAllOpen(true)}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border-[1.5px] border-ink px-3.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors hover:bg-ink hover:text-paper">
-                        <Icon name="grid" className="h-4 w-4" />{t(ui, "viewAll")} ({cards.length})
-                      </button>
-                    )}
-                  </div>
-                  <div className="max-h-[56dvh] overflow-y-auto overscroll-contain pb-3 pr-1">
-                    {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
-                    {replyCard("live")}
-                    {receiptButton && (
-                      <button type="button"
-                        className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
-                        onClick={() => sendControl({ type: "receipt" })}>
-                        <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
-                        <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
+                        className="group absolute -bottom-1 right-2 z-10 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-ink pl-3.5 pr-2 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-paper shadow-pin transition duration-200 hover:-translate-y-0.5 hover:shadow-lift active:scale-95 motion-safe:animate-rise">
+                        <Icon name="grid" className="h-4 w-4 transition-transform duration-200 group-hover:rotate-90" />
+                        {t(ui, "viewAll")}
+                        <span key={cards.length} className="grid h-7 min-w-[28px] place-items-center rounded-full bg-haldi px-1.5 text-ink motion-safe:animate-figure-in">{cards.length}</span>
                       </button>
                     )}
                   </div>
@@ -640,6 +633,7 @@ export default function App() {
           )}
           */}
           <div className="px-2 pt-2"><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+            onNewDeal={() => { stopDemo(); newDeal(); goScreen("live"); }}
             onDemo={() => setDemoOpen(!demoOpen)} /></div>
         </div>
       </div>
@@ -663,7 +657,7 @@ export default function App() {
         <CardsSheet lang={ui} deal={deal} cards={cards} onClose={() => setAllOpen(false)}
           onNewDeal={() => { stopDemo(); newDeal(); }}
           onTap={(who) => sendControl({ type: "confirm", who })}
-          onPlay={() => sendControl({ type: "ask", intent: "play_receipt" })} />
+          onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (
         <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />

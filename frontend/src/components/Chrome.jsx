@@ -1,6 +1,6 @@
 // The app bar (wordmark, controls), notices and the bottom tabs.
 
-import { ArrowDown, ArrowUp, BookOpenText, ChevronDown, CirclePlay, Ear, Info, LayoutGrid, Mic, Pause, Play, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpenText, ChevronDown, CirclePlay, Ear, Info, LayoutGrid, Mic, Pause, Play, Plus, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
 import { cx } from "../lib/text.js";
@@ -17,7 +17,7 @@ export function Wordmark({ className }) {
 
 const ICONS = {
   mic: Mic, book: BookOpenText, play: CirclePlay, info: Info, speaker: Volume2, muted: VolumeX, ear: Ear,
-  chevron: ChevronDown, stop: Square, sparkle: Sparkles, pause: Pause, resume: Play, grid: LayoutGrid, down: ArrowDown, up: ArrowUp, close: X,
+  chevron: ChevronDown, stop: Square, sparkle: Sparkles, pause: Pause, resume: Play, grid: LayoutGrid, down: ArrowDown, up: ArrowUp, close: X, plus: Plus,
 };
 
 /** One stroke weight for every icon in the app (Lucide). */
@@ -69,7 +69,7 @@ export function Notice({ notice }) {
   );
 }
 
-export function Tabs({ lang, screen, demoOpen, onScreen, onDemo }) {
+export function Tabs({ lang, screen, demoOpen, onScreen, onDemo, onNewDeal }) {
   const tab = (selected, icon, label, onClick, toggle = false) => (
     <button type="button" role={toggle ? undefined : "tab"} aria-selected={toggle ? undefined : selected}
       aria-pressed={toggle ? selected : undefined} onClick={onClick}
@@ -82,7 +82,7 @@ export function Tabs({ lang, screen, demoOpen, onScreen, onDemo }) {
   );
   return (
     <nav role="tablist" className="grid grid-cols-3 gap-1 rounded-2xl border border-rule bg-card/80 p-1">
-      {tab(screen === "live", "mic", t(lang, "tabDeal"), () => onScreen("live"))}
+      {tab(screen === "live", "plus", t(lang, "newDealShort"), onNewDeal)}
       {tab(screen === "deals", "book", t(lang, "tabDeals"), () => onScreen("deals"))}
       {tab(demoOpen, "play", t(lang, "tabDemo"), onDemo, true)}
     </nav>
