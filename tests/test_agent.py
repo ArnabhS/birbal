@@ -736,3 +736,60 @@ def test_a_broken_follow_up_still_shows_the_deal(fresh_store, monkeypatch):
                "deal": {"principal": 20000.0}}
     end = collect(session, "aur haan, 3% saal ka", fresh_store)[-1]
     assert end["cards"] == []  # the deal didn't change: nothing new to show
+
+
+# --- 29 Nov: the same sentence repeated while the AI was still answering got one answer each ---
+
+
+def test_repeats_said_while_the_ai_answers_get_no_extra_answers(with_llm, monkeypatch):
+    seen = []
+
+    class Slow(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            seen.append(messages[-1].content)
+            await asyncio.sleep(0.4)  # long enough for the repeats to queue up
+            async for chunk in super()._astream(messages, stop, run_manager, **kwargs):
+                yield chunk
+
+    model = Slow(script=[AIMessage(content="Theek.")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        for i, text in enumerate(["Kitna baaki hai?", "kitna baaki hai", "Kitna baaki hai!",
+                                  "aur byaaj kitna hai"], start=1):
+            ws.send_json({"type": "utterance", "id": i, "text": text})
+        results, ends = {}, []
+        while len(ends) < 2 or len(results) < 4:
+            m = ws.receive_json()
+            if m["type"] == "result":
+                results.setdefault(m["id"], m)
+            elif m["type"] == "ask_end":
+                ends.append(m["id"])
+    assert model.calls == 2 and ends == [1, 4]       # one answer each for the two distinct phrases
+    assert results[2]["confidence"] == results[3]["confidence"] == "merged"
+    assert results[2]["transcript"] == results[3]["transcript"] == ""   # repeats aren't shown again
+    assert seen == ["Kitna baaki hai?", "aur byaaj kitna hai"]
+
+
+def test_distinct_phrases_said_meanwhile_go_to_the_ai_together():
+    from backend.main import plan_group
+
+    group = [{"id": 2, "text": "bees hazaar"}, {"id": 3, "text": "Bees hazaar!"},
+             {"id": 4, "text": "teen percent"}, {"id": 5, "text": "mahine ka"}]
+    main, text, rest = plan_group(group, last_key="pehle wala")
+    assert main["id"] == 5 and text == "bees hazaar … teen percent … mahine ka"
+    assert [m["id"] for m in rest] == [2, 3, 4]
+    # Only repeats of what was just answered: no answer at all.
+    assert plan_group([{"id": 6, "text": "Mahine ka?"}], last_key="mahine ka")[0] is None
+
+
+
+def test_a_repeat_arriving_with_the_phrase_is_not_shown_twice(with_llm, monkeypatch):
+    model = ScriptedModel(script=[AIMessage(content="Theek.")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    from backend import main
+
+    group = [{"id": 1, "text": "Kitna baaki hai?"}, {"id": 2, "text": "kitna baaki hai"}]
+    answered, text, rest = main.plan_group(group, last_key=None)
+    assert answered["id"] == 1 and [m["id"] for m in rest] == [2]
