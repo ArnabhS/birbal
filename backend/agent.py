@@ -246,6 +246,11 @@ PERIOD_CUES = {
 }
 # "What if" words: terms in such a phrase are a question, not the deal.
 HYPOTHETICAL_CUES = ("agar", "if ", "suppose", "अगर", "यदि", "যদি", "jodi")
+# Words that mean the deal is being closed. When one is heard, the deal is complete
+# and the AI didn't start the receipt itself, Birbal reads the receipt back anyway
+# (it still needs the lender's yes).
+FINAL_CUES = ("final", "pakki", "pakka", "pakke", "deal done", "tay hua", "tay ho", "फाइनल",
+              "फ़ाइनल", "पक्की", "पक्का", "तय", "ফাইনাল", "পাকা")
 NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "duration_months",
                  "deduction", "total_repayable")
 
@@ -253,8 +258,8 @@ NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "d
 def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
                 earlier: str = "") -> tuple[dict, list[str]]:
     """Keep only what the words support. The model understands the phrase; this
-    checks it against what was heard, so a guessed period, an invented number or a
-    figure the rules read differently never lands in the deal.
+    checks it against what was heard, so a guessed period or an invented number never
+    lands in the deal (a number nobody said is replaced by the rules' reading, if any).
 
     A number may come from this phrase or the recent conversation (`earlier`):
     "20,000 chahiye" then "le lo, de dunga" agrees to an amount said a phrase ago.
@@ -285,11 +290,13 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
         value = kept.get(key)
         if value is None or value == 0 or value == deal.get(key):
             continue
-        if key in rules and rules[key] != value:
+        if any(abs(value - h) < 1e-6 or (key == "duration_months" and abs(value - h * 12) < 1e-6)
+               for h in heard):
+            continue  # said: "1% nahi, 3% final" keeps the 3 the model chose
+        if key in rules:
             kept[key] = rules[key]
             notes.append(f"{key} heard as {rules[key]} in the words")
-        elif not any(abs(value - h) < 1e-6 or (key == "duration_months" and abs(value - h * 12) < 1e-6)
-                     for h in heard):
+        else:
             kept.pop(key)
             notes.append(f"{key} was never said")
     if kept.get("rate_period") == "unknown" and rules.get("rate_period") not in (None, "unknown"):
@@ -432,8 +439,9 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         amount: float | None = None,
         rate: float | None = None,
     ) -> dict:
-        """The user's saved deals. make_receipt: when both sides agree ("deal pakki", "final",
-        "done", "save karo"), read back the terms for the lender to confirm. yes / no: an answer to what Birbal is waiting for. log_payment: the user
+        """The user's saved deals. make_receipt: when they agree on the terms ("deal pakki",
+        "final", "done", "save karo"), read back the terms for the lender to confirm. Never
+        say the deal is final yourself; make the receipt. yes / no: an answer to what Birbal is waiting for. log_payment: the user
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
         Shows the result on screen."""
@@ -467,6 +475,22 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         return {"saved": True, "notes": len(saved)}
 
     return [record_terms, loan_cost, repayment_plan, deal_book, remember]
+
+
+def receipt_if_closing(session: dict, store, phrase: str, cards: dict) -> None:
+    """"Final", "pakki": the deal is being closed. If the terms are complete and no
+    receipt is open or shown, start one, as the rules path would."""
+    from . import memory
+
+    text = f" {phrase.lower()} "
+    if not any(cue in text for cue in FINAL_CUES) or any(k.startswith("book:") for k in cards):
+        return
+    mem = session.setdefault("memory", {})
+    if mem.get("flow") or still_needed(session.get("deal") or {}):
+        return
+    card = memory.handle("make_receipt", "", session, store)
+    if card and card.get("event") == "receipt_readback":
+        cards["book:make_receipt"] = card
 
 
 def waiting_for(session: dict) -> str:
@@ -622,6 +646,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                             provider, type(err).__name__)
                 obs.event("ask.fallback", s=s, u=u, provider=provider, reason=type(err).__name__)
                 continue
+        receipt_if_closing(session, store, text, cards)
         delta, sentences = out.finish()
         answer = out.display.strip() if _HAS_LETTER.search(out.display) else ""
         held += delta

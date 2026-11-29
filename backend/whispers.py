@@ -29,6 +29,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter": "Bolo {lower} rupaye sainkda.",
         "counter_pct": "Bolo {lower} percent.",
         "counter_early": "Poochho: jaldi lautaya to kitna?",
+        "below_bank": "Yeh bank ke {bank}% se kam hai. Theek lage to boliye: deal pakki.",
         "received": "Haath mein {received} hi aayenge.",
         "instalment": "{count} kist mein {total} lautana. {extra} zyada.",
         "effective": "Saal ka lagbhag {effective}% padta hai.",
@@ -56,6 +57,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter": "बोलो {lower} रुपये सैकड़ा।",
         "counter_pct": "बोलो {lower} प्रतिशत।",
         "counter_early": "पूछो: जल्दी लौटाया तो कितना?",
+        "below_bank": "यह बैंक के {bank}% से कम है। ठीक लगे तो बोलिए: डील पक्की।",
         "received": "हाथ में {received} ही आएंगे।",
         "instalment": "{count} किस्त में {total} लौटाना। {extra} ज़्यादा।",
         "effective": "साल का लगभग {effective}% पड़ता है।",
@@ -83,6 +85,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter": "Say: {lower} per hundred.",
         "counter_pct": "Say: {lower} percent.",
         "counter_early": "Ask: how much if I repay early?",
+        "below_bank": "That's below the bank's {bank}%. If it suits you, say: deal done.",
         "received": "You only get {received} in hand.",
         "instalment": "{count} payments, {total} in all. {extra} extra.",
         "effective": "That's about {effective}% a year.",
@@ -110,6 +113,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "counter": "বলুন {lower} টাকা শতকরা।",
         "counter_pct": "বলুন {lower} শতাংশ।",
         "counter_early": "জিজ্ঞেস করুন: আগে শোধ করলে কত?",
+        "below_bank": "এটা ব্যাংকের {bank}% এর চেয়ে কম। ঠিক মনে হলে বলুন: ডিল পাকা।",
         "received": "হাতে পাবেন মাত্র {received}।",
         "instalment": "{count}টা কিস্তিতে {total}। {extra} বেশি।",
         "effective": "বছরে প্রায় {effective}% পড়ে।",
@@ -266,6 +270,11 @@ def compose_whisper(result: dict, deal: dict, lang: str) -> dict:
             lines.append(_fill(lang, "flat_no_months", {"extra": result["extra"]}, {}))
             headline = format_inr(result["extra"])
         say = _fill(lang, "counter_early", {}, {})
+
+    # Already at or below the bank's rate: no counter-offer to suggest. Say so, and
+    # how to make the receipt if they want it (a fact and an option, not advice).
+    if their_rate is not None and their_rate <= BANK_REFERENCE_RATE:
+        say = _fill(lang, "below_bank", {}, {"bank": fmt_num(BANK_REFERENCE_RATE)})
 
     # Spoken whisper stays short: the main line plus what to say back.
     spoken = " ".join(s for s in (lines[0][1], say[1] if say else "") if s)

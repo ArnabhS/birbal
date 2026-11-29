@@ -216,3 +216,14 @@ def test_heard_so_far_line():
     assert out["heard"] == "Suna: ₹20,000, 3 rupaye sainkda."
     assert say(session("hi"), "तीन रुपये सैकड़ा")["heard"] == "सुना: 3 रुपये सैकड़ा। रकम अभी नहीं सुनी।"
     assert say(session(), "theek hai")["heard"] is None
+
+
+def test_no_counter_offer_when_already_below_the_bank_rate():
+    from backend import calculator, whispers
+
+    deal = {"principal": 20000, "rate_value": 3, "rate_basis": "percent", "rate_period": "year"}
+    w = whispers.compose_whisper(calculator.deal_cost(deal), deal, "hi-Latn")
+    assert w["say"] == "Yeh bank ke 7% se kam hai. Theek lage to boliye: deal pakki."
+    assert "Bolo" not in w["speak"]
+    deal = {**deal, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month"}
+    assert whispers.compose_whisper(calculator.deal_cost(deal), deal, "hi-Latn")["say"].startswith("Bolo")

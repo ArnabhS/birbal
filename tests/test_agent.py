@@ -581,3 +581,35 @@ def test_no_second_model_call_after_a_card(fresh_store, monkeypatch):
     session = {"id": "s", "owner": "o-agent-2", "lang": "hi-Latn", "deal": {}, "memory": {}}
     end = collect(session, "bees hazaar teen rupaye sainkda mahina", fresh_store)[-1]
     assert end["cards"] and model.calls == 1
+
+
+# --- from the sixth 29 Nov trace: 3% a year, "1% nahi, 3% final", "Final, pakki" -------------
+
+
+def test_the_rejected_rate_is_not_saved():
+    kept, _ = agent.check_terms(
+        {"rate_value": 3.0, "rate_basis": "percent", "rate_period": "year"},
+        "नहीं, नहीं, नहीं। 1% नहीं होगा। 3% ही final हो सकता है। Already बहुत कम है compared to other banks.",
+        "hi-Latn", {"rate_value": 2.0, "rate_basis": "percent", "rate_period": "year"})
+    assert kept["rate_value"] == 3.0
+
+
+def test_closing_words_start_the_receipt(fresh_store, monkeypatch):
+    session = {"id": "s", "owner": "o-close-1", "lang": "hi-Latn", "memory": {},
+               "deal": {"principal": 20000, "rate_value": 3, "rate_basis": "percent", "rate_period": "year"}}
+    model = ScriptedModel(script=[AIMessage(content="")])  # the AI does nothing
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
+    end = collect(session, "Final करती हूँ, पक्की।", fresh_store)[-1]
+    assert [c["event"] for c in end["cards"]] == ["receipt_readback"]
+    # said again while waiting for the lender: no second read-back
+    model2 = ScriptedModel(script=[AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model2)])
+    assert collect(session, "Three पक्की।", fresh_store)[-1]["cards"] == []
+
+
+def test_closing_words_wait_for_complete_terms(fresh_store, monkeypatch):
+    session = {"id": "s", "owner": "o-close-2", "lang": "hi-Latn", "memory": {},
+               "deal": {"rate_value": 3, "rate_basis": "percent", "rate_period": "year"}}  # no amount
+    model = ScriptedModel(script=[AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("openrouter", model)])
+    assert collect(session, "final pakki", fresh_store)[-1]["cards"] == []
