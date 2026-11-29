@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ReplyCard } from "./components/Cards.jsx";
-import { Header, Notice, SidePoster, Tabs } from "./components/Chrome.jsx";
+import { Header, Notice, Tabs } from "./components/Chrome.jsx";
 import {
-  Conversation, DealSheet, DetailsSheet, Intro, ListenDock, engineSummary, hasTerms,
+  Conversation, DealSheet, DetailsSheet, ListenDock, Welcome, engineSummary, hasTerms,
 } from "./components/Live.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { DemoPanel } from "./components/DemoPanel.jsx";
@@ -516,19 +516,30 @@ export default function App() {
     />
   );
   const started = said.length > 0 || hasTerms(deal) || reply;
+  const toggleListening = () => {
+    stopDemo();
+    if (listening) stopListening();
+    else startListening();
+  };
 
   return (
     <>
-      <SidePoster lang={ui} />
-      <div className="mx-auto flex min-h-dvh max-w-column flex-col lg:my-6 lg:min-h-[calc(100dvh-48px)] lg:rounded-[18px] lg:border lg:border-rule lg:bg-paper/70 lg:shadow-lift lg:backdrop-blur-[1px]">
+      {/* The app is the page: no frame, straight on the grid. From 900 px the demo sits at its right. */}
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1120px] justify-center lg:gap-10 lg:px-8">
+      <div className="flex min-h-dvh w-full max-w-[640px] flex-1 flex-col">
         <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
-        <main className="flex-1 px-4 pb-6">
+        <main className="flex-1 px-4 pb-8 lg:px-2">
           {screen === "live" ? (
             <section aria-label={t(ui, "tabDeal")}>
               <Notice notice={notice} />
-              {!started && <Intro lang={ui} onDemo={() => setDemoOpen(true)} />}
+              {!started && (
+                <Welcome lang={ui} listening={listening} working={working} level={level}
+                  engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
+                  onToggle={toggleListening} onDetails={() => setDetailsOpen(true)}
+                  onDemo={() => setDemoOpen(true)} />
+              )}
               {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
               {replyCard("live")}
               {receiptButton && (
@@ -536,7 +547,7 @@ export default function App() {
                   className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
                   onClick={() => sendControl({ type: "receipt" })}>
                   <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
-                  <span aria-hidden="true" className="ml-auto inline-block h-3 w-3 flex-none bg-sindoor" />
+                  <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
                 </button>
               )}
               <Conversation entries={said} lang={ui} />
@@ -552,24 +563,20 @@ export default function App() {
           )}
         </main>
 
-        <div className="sticky bottom-0 z-[5]">
-          {screen === "live" && (
+        <div className="sticky bottom-0 z-[5] border-t border-rule/70 bg-paper/85 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:bottom-4 lg:mb-4 lg:rounded-3xl lg:border lg:border-rule lg:bg-paper/90 lg:shadow-float">
+          {screen === "live" && started && (
             <ListenDock
               lang={ui}
               listening={listening}
               working={working}
               level={level}
               engineLine={`${t("en", "engineLine")}: ${summary.speechShort}`}
-              onToggle={() => {
-                stopDemo();
-                if (listening) stopListening();
-                else startListening();
-              }}
+              onToggle={toggleListening}
               onDetails={() => setDetailsOpen(true)}
             />
           )}
-          <Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
-            onDemo={() => setDemoOpen(!demoOpen)} />
+          <div className="px-2 pt-2"><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+            onDemo={() => setDemoOpen(!demoOpen)} /></div>
         </div>
       </div>
 
@@ -585,6 +592,7 @@ export default function App() {
           onClose={() => setDemoOpen(false)}
         />
       )}
+      </div>
       {detailsOpen && (
         <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />
       )}

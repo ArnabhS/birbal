@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { en, t } from "../lib/i18n.js";
 import { cx, duration, inr } from "../lib/text.js";
 import { TranscriptLine } from "./Cards.jsx";
-import { Wordmark } from "./Chrome.jsx";
+import { Icon } from "./Chrome.jsx";
 
 const num = (x) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) / 10));
 
@@ -95,38 +95,69 @@ export function hasTerms(deal) {
     .some((k) => deal[k] !== undefined);
 }
 
-// --- first visit: the deck's opening, then how to start ------------------------------------
+// --- first visit: the voice orb, front and centre -------------------------------------------
 
-export function Intro({ lang, onDemo }) {
+export function Welcome({ lang, listening, working, level, engineLine, onToggle, onDetails, onDemo }) {
+  const status = working ? t(lang, "thinking") : listening ? t(lang, "hearing") : t(lang, "idleHint");
   return (
-    <section aria-labelledby="how-title" className="mt-6">
-      {/* The pitch, as on the deck's first slide (beside the app on wide screens). */}
-      <div className="xl:hidden">
-        <p className="m-0 font-serif text-[30px] italic leading-none">akbar had birbal.</p>
-        <p className="m-0 mt-1 text-4xl leading-none" aria-hidden="true"><Wordmark /></p>
-        <p className="m-0 mt-2 font-serif text-[28px] italic leading-none text-sindoor">now you have one in your ear.</p>
-        <p className="poster m-0 mt-5 grid justify-items-start gap-1 text-[30px] leading-[1.1]">
-          <span className="bar">Bharat bolta hai.</span>
-          <span className="bar">Birbal sunta hai.</span>
-        </p>
-        <p className="m-0 mt-4 text-lg leading-snug">{t(lang, "heroBody")}</p>
-      </div>
+    <section aria-labelledby="how-title" className="flex flex-col items-center pt-8 text-center sm:pt-12">
+      <VoiceOrb lang={lang} listening={listening} working={working} level={level} onToggle={onToggle} />
+      <p aria-live="polite" className="m-0 mt-8 font-serif text-[26px] italic leading-tight">{status}</p>
+      <button type="button" onClick={onDetails}
+        className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-full border border-rule bg-card px-3.5 font-mono text-[11px] uppercase tracking-[0.1em] text-ink-soft shadow-soft transition hover:border-ink/40 hover:text-ink active:scale-95">
+        <span aria-hidden="true" className={cx("h-1.5 w-1.5 rounded-full", listening ? "bg-bank motion-safe:animate-pulse" : "bg-haldi")} />
+        {engineLine}
+      </button>
 
-      <h2 id="how-title" className="label m-0 mt-7 text-ink xl:mt-0">{t(lang, "howTitle")}</h2>
-      <ol className="m-0 mt-3 grid list-none gap-3 p-0">
-        {["step1", "step2", "step3"].map((key, i) => (
-          <li key={key} className="grid grid-cols-[2.5rem_1fr] items-baseline gap-2">
-            <span aria-hidden="true" className="font-mono text-sm font-semibold text-sindoor">0{i + 1}</span>
-            <span>{t(lang, key)}</span>
-          </li>
-        ))}
-      </ol>
-      <div className="pinned mt-5 px-4 py-3 [transform:rotate(-0.8deg)]">
-        <p className="label m-0">{t(lang, "tryLine")}</p>
-        <q className="mt-1 block font-serif text-[24px] italic leading-tight">{t(lang, "tryExample")}</q>
+      <div className="surface mt-8 w-full px-4 py-4 text-left motion-safe:animate-rise [animation-delay:120ms]">
+        <h2 id="how-title" className="label m-0 text-ink">{t(lang, "howTitle")}</h2>
+        <ol className="m-0 mt-3 grid list-none gap-2.5 p-0">
+          {["step1", "step2", "step3"].map((key, i) => (
+            <li key={key} className="grid grid-cols-[1.75rem_1fr] items-start gap-2.5 text-[15px] leading-snug">
+              <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-lg bg-haldi/25 font-mono text-xs font-semibold text-ink">{i + 1}</span>
+              <span className="pt-0.5">{t(lang, key)}</span>
+            </li>
+          ))}
+        </ol>
+        <div className="mt-4 rounded-xl bg-paper px-3.5 py-3">
+          <p className="label m-0">{t(lang, "tryLine")}</p>
+          <q className="mt-1 block font-serif text-[22px] italic leading-tight">{t(lang, "tryExample")}</q>
+        </div>
       </div>
-      <button type="button" className="btn-quiet mt-5 w-full" onClick={onDemo}>{t(lang, "demoFirst")}</button>
+      <button type="button" className="btn-quiet mt-4 w-full motion-safe:animate-rise [animation-delay:200ms]" onClick={onDemo}>
+        <Icon name="play" className="h-[18px] w-[18px]" />{t(lang, "demoFirst")}
+      </button>
     </section>
+  );
+}
+
+/** The big voice button: ink orb, haldi wave, rings that spread while listening. */
+export function VoiceOrb({ lang, listening, working, level, onToggle }) {
+  const key = listening ? "stop" : "start";
+  const sub = en(lang, key);
+  const mode = working ? "working" : listening ? "listening" : "idle";
+  return (
+    <div className="relative grid place-items-center">
+      <span aria-hidden="true" className="absolute h-56 w-56 rounded-full bg-haldi/25 blur-2xl motion-safe:animate-glow" />
+      {listening && [0, 0.6, 1.2].map((d) => (
+        <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
+          className="absolute h-44 w-44 rounded-full border-2 border-sindoor/50 motion-safe:animate-ripple" />
+      ))}
+      <button type="button" onClick={onToggle} aria-pressed={listening}
+        aria-label={sub ? `${t(lang, key)} / ${sub}` : t(lang, key)}
+        className={cx("relative grid h-44 w-44 place-items-center rounded-full border border-ink/80 text-paper shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95",
+          "bg-gradient-to-b from-[#2d3470] to-ink",
+          !listening && !working && "motion-safe:animate-breathe")}>
+        {listening || working ? (
+          <Waveform mode={mode} level={level} bars={15} className="!h-20 gap-[4px] text-haldi" />
+        ) : (
+          <Icon name="mic" className="h-14 w-14" />
+        )}
+        <span className="absolute -bottom-3 rounded-full bg-sindoor px-3.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-paper shadow-soft">
+          {t(lang, key)}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -202,18 +233,7 @@ export function Waveform({ mode, level, bars = 30, className }) {
   );
 }
 
-function EarIcon({ className }) {
-  return (
-    <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
-      <path d="M24 6c-8 0-14 6-14 14 0 5 2 7 4 9 2 2 3 4 3 7 0 4 3 6 6 6s5-2 6-4"
-        fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-      <path d="M18 20c0-3.5 2.7-6 6-6s6 2.5 6 6c0 3-2 4-3.5 5.5"
-        fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-// --- the listen dock: one big pill at the thumb, with the voice wave ---------------------------
+// --- the listen dock: a compact voice bar at the thumb, once the deal is under way -----------
 
 export function ListenDock({ lang, listening, working, level, engineLine, onToggle, onDetails }) {
   const key = listening ? "stop" : "start";
@@ -223,29 +243,22 @@ export function ListenDock({ lang, listening, working, level, engineLine, onTogg
   else if (listening) status = t(lang, "hearing");
   const mode = working ? "working" : listening ? "listening" : "idle";
   return (
-    <div className="border-t border-rule bg-paper/95 px-4 pb-3 pt-3 backdrop-blur">
+    <div className="px-2 pt-2">
       <button type="button" onClick={onToggle} aria-pressed={listening}
-        className={cx("group flex min-h-[68px] w-full items-center gap-3 rounded-full border-2 border-ink pl-2 pr-5 text-left transition-colors",
+        className={cx("group flex min-h-[60px] w-full items-center gap-3 rounded-full border-2 border-ink pl-2 pr-5 text-left transition-colors",
           listening ? "bg-ink text-paper shadow-lift" : "bg-card text-ink hover:bg-ink hover:text-paper")}>
-        {/* The ear, in a rust disc that ripples while listening. */}
-        <span className="relative grid h-[52px] w-[52px] flex-none place-items-center rounded-full bg-sindoor text-paper">
+        <span className="relative grid h-12 w-12 flex-none place-items-center rounded-full bg-sindoor text-paper">
           {listening && <span aria-hidden="true" className="absolute inset-0 rounded-full bg-sindoor motion-safe:animate-ripple" />}
-          <EarIcon className="relative h-7 w-7" />
+          <Icon name={listening ? "stop" : "mic"} className="relative h-6 w-6" />
         </span>
         <span className="grid min-w-0 flex-1 leading-tight">
-          <span className="poster truncate text-[19px]">{t(lang, key)}</span>
-          {sub && <small className={cx("truncate font-mono text-[11px] uppercase tracking-[0.1em]", listening ? "text-paper/75" : "text-ink-soft group-hover:text-paper/75")}>{sub}</small>}
+          <span className="poster truncate text-[18px]">{t(lang, key)}</span>
+          <small className={cx("truncate font-serif text-[15px] normal-case italic tracking-normal", listening ? "text-paper/80" : "text-ink-soft group-hover:text-paper/80")}>{status}</small>
         </span>
         <Waveform mode={mode} level={level}
           className={cx("ml-auto flex-none", listening || working ? "text-haldi" : "text-ink-soft/50")} bars={12} />
       </button>
-      <p className="m-0 mt-2 flex items-center justify-between gap-2" aria-live="polite">
-        <span className="font-serif text-lg italic leading-tight">{status}</span>
-        <button type="button" onClick={onDetails}
-          className="min-h-[32px] text-right font-mono text-xs uppercase tracking-[0.1em] text-ink-soft underline underline-offset-4">
-          {engineLine}
-        </button>
-      </p>
+      <span className="sr-only" aria-live="polite">{status}</span>
     </div>
   );
 }
@@ -268,16 +281,16 @@ export function engineSummary(config, failedEngines, voiceFailed) {
 
 export function DetailsSheet({ lang, summary, latency, onClose }) {
   const row = (label, value) => (
-    <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-dashed border-rule py-2.5">
+    <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-rule py-2.5 last:border-b-0">
       <dt className="label self-center">{label}</dt>
       <dd className="m-0 font-semibold">{value}</dd>
     </div>
   );
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="details-title"
-      className="fixed inset-0 z-20 flex items-end justify-center bg-ink/40 backdrop-blur-[2px] lg:items-center"
+      className="fixed inset-0 z-20 flex items-end justify-center bg-ink/40 backdrop-blur-[3px] motion-safe:animate-heard-in lg:items-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-column rounded-t-[18px] border border-rule bg-card p-5 shadow-lift lg:rounded">
+      <div className="w-full max-w-column rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise lg:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 id="details-title" className="poster m-0 text-2xl">{t(lang, "detailsTitle")}</h2>
           <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>

@@ -16,8 +16,8 @@ export function DemoPanel({ lang, samples, playing, onPlay, onStop, onType, onRe
   return (
     <aside
       aria-labelledby="demo-title"
-      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-[18px] border border-rule bg-card p-5 shadow-lift
-                 lg:inset-x-auto lg:bottom-auto lg:left-[calc(50%+240px)] lg:top-6 lg:mx-0 lg:max-h-[calc(100dvh-48px)] lg:w-[330px] lg:rounded-[18px]"
+      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise
+                 lg:inset-x-auto lg:bottom-auto lg:top-6 lg:mx-0 lg:my-6 lg:max-h-[calc(100dvh-48px)] lg:w-[340px] lg:flex-none lg:self-start lg:rounded-3xl lg:sticky"
     >
       <div className="flex items-center justify-between">
         <h2 id="demo-title" className="poster m-0 text-[30px]">{t(lang, "tryDemo")}</h2>
