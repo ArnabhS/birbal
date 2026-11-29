@@ -220,7 +220,7 @@ def test_payment_with_no_deal_asks_to_save_one():
 
 
 def test_spoken_receipt_demo_script():
-    script = next(s for s in load_scripts() if s["id"] == "5-spoken-receipt-hinglish")
+    script = next(s for s in load_scripts() if s["id"] == "5-spoken-receipt-bangla")
     s = session(script["lang"], owner="demo-script-owner")
     events = []
     for turn in script["turns"]:

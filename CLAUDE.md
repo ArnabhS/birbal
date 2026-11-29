@@ -440,15 +440,14 @@ The counter-offer line is a suggestion to ask for, never advice to accept or rej
 
 ## Sample conversations (`demo/scripts/`)
 
-At least four scripted conversations in the JSON format from "Demo data", playable from the UI:
+Scripted conversations in the JSON format from "Demo data", playable from the UI (reworked 29 Nov 2026; every script sets `voices` so each person has a woman's or a man's voice):
 
-1. Moneylender loan, Hinglish: 20,000 at "teen rupaye sainkda", period unstated → ask → "mahine ka" → whisper.
-2. Contractor advance, Hindi: 10,000 advance, 1,500 a week for 10 weeks.
-3. Gold loan, Hinglish: "per gram 5,000, dedh percent mahina".
-4. Moneylender loan, Bengali.
-5. A woman tailor's home business, Hinglish (her voice female, the lender's male): she borrows 15,000 for a sewing machine, offered 500 a week for 40 weeks (115% a year), haggles it to 450 (61%), then makes the spoken receipt.
+1. Farmer's loan from a village moneylender, Hinglish (farmer male, moneylender female): 20,000 at "teen rupaye sainkda", period unstated → ask → "mahine ka" → 36% → "Bolo 2 rupaye sainkda" → she comes down to 2 → 24%, "deal pakki" → spoken receipt.
+2. Gold loan for school fees, Hinglish (borrower female, jeweller male): 5,000 per gram at 1.5% a month → asks grams → 20 g → 18% → she asks for less → 1.25% → 15%.
+3. A woman tailor's home business, Hinglish (her voice female, the lender's male): she borrows 15,000 for a sewing machine, offered 500 a week for 40 weeks (115% a year), haggles it to 450 (61%), then makes the spoken receipt.
+4. Spoken receipt and repayments, Bengali (borrower female, lender male): 20,000 at 2 a month for 10 months → receipt confirmed by her → two payments (one confirmed by the lender) → "কত বাকি আছে?" → the lender claims "তিন টাকা বলেছিলাম" and Birbal shows the mismatch with the receipt date.
 
-Plus a deal-memory script: spoken receipt confirmed by the borrower, two payments (one confirmed by the lender), "kitna baaki hai?", then the lender claims "3 rupaye bola tha" and Birbal plays back the receipt from its date.
+The contractor-advance and Bengali-moneylender scripts were dropped (29 Nov 2026).
 
 ## Testing
 

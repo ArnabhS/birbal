@@ -1,15 +1,35 @@
 {
   "id": "3-gold-loan-hinglish",
   "lang": "hi-Latn",
-  "title": "Gold loan",
+  "title": "Gold loan for school fees",
+  "voices": {
+    "user": "female",
+    "lender": "male"
+  },
   "turns": [
     {
+      "speaker": "user",
+      "text": "Bhaiya, yeh sone ki chain girvi rakhni hai. Bacchon ki padhai ka kharcha hai."
+    },
+    {
       "speaker": "lender",
-      "text": "Sone pe loan milega. Per gram 5,000, dedh percent mahina."
+      "text": "Paanch hazaar per gram dunga, dedh percent mahina."
     },
     {
       "speaker": "user",
-      "text": "Mere paas 20 gram hai."
+      "text": "Chain bees gram ki hai."
+    },
+    {
+      "speaker": "lender",
+      "text": "Ek saal ke liye."
+    },
+    {
+      "speaker": "user",
+      "text": "Thoda kam kar do bhaiya."
+    },
+    {
+      "speaker": "lender",
+      "text": "Chalo, sava ek percent mahina kar deta hoon."
     }
   ]
 }

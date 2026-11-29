@@ -11,19 +11,18 @@ from backend.main import app
 from backend.samples import load_scripts
 
 EXPECTED = {
-    "1-moneylender-hinglish": {"asks": ["period"], "headline": "36% saal"},
-    "2-contractor-hindi": {"asks": [], "headline": "5,764% सालाना"},
-    "3-gold-loan-hinglish": {"asks": ["grams"], "headline": "18% saal"},
-    "4-moneylender-bangla": {"asks": ["period"], "headline": "বছরে 36%"},
+    # The last whisper, after the lender comes down to Birbal's counter-offer.
+    "1-moneylender-hinglish": {"asks": ["period"], "headline": "24% saal"},
+    "3-gold-loan-hinglish": {"asks": ["grams"], "headline": "15% saal"},
 }
 
 
 def play(script):
-    session = {"id": "t", "lang": script["lang"], "deal": {}}
+    session = {"id": "t", "owner": "owner-samples-1", "lang": script["lang"], "deal": {}, "memory": {}}
     return [run_live(session, turn["text"])["whisper"] for turn in script["turns"]]
 
 
-def test_at_least_four_scripts_load():
+def test_the_demo_scripts_load():
     ids = [s["id"] for s in load_scripts()]
     assert set(EXPECTED) <= set(ids)
 
@@ -34,19 +33,25 @@ LIVE_SCRIPTS = [s for s in load_scripts() if s["id"] in EXPECTED]
 @pytest.mark.parametrize("script", LIVE_SCRIPTS, ids=lambda s: s["id"])
 def test_script_reaches_its_whisper(script):
     expected = EXPECTED[script["id"]]
-    whispers = [w for w in play(script) if w]
-    asked = [w["missing"] for w in whispers if w["type"] == "question"]
-    assert asked == expected["asks"]
-    for q in whispers[:-1]:
+    whispers = [w for w in play(script) if w and w["type"] in ("whisper", "question")]
+    questions = [w for w in whispers if w["type"] == "question"]
+    assert [q["missing"] for q in questions] == expected["asks"]
+    for q in questions:
         assert not re.search(r"\d", q["headline"])  # questions carry no numbers
     final = whispers[-1]
     assert final["type"] == "whisper"
     assert final["headline"] == expected["headline"]
 
 
+def test_every_script_says_who_is_a_woman_and_who_is_a_man():
+    for script in load_scripts():
+        voices = script.get("voices") or {}
+        assert set(voices.values()) == {"female", "male"}, script["id"]
+
+
 def test_user_questions_never_trigger_a_whisper_during_negotiation():
     for script in LIVE_SCRIPTS:
-        session = {"id": "t", "lang": script["lang"], "deal": {}}
+        session = {"id": "t", "owner": "owner-samples-2", "lang": script["lang"], "deal": {}, "memory": {}}
         for turn in script["turns"]:
             out = run_live(session, turn["text"])
             if turn["speaker"] == "user" and turn["text"].endswith("?"):

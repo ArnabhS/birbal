@@ -1,19 +1,43 @@
 {
   "id": "1-moneylender-hinglish",
   "lang": "hi-Latn",
-  "title": "Moneylender loan",
+  "title": "Farmer's loan from a village moneylender",
+  "voices": {
+    "user": "male",
+    "lender": "female"
+  },
   "turns": [
     {
+      "speaker": "user",
+      "text": "Didi, kheti ke liye beej lene hain. Bees hazaar mil jayenge?"
+    },
+    {
       "speaker": "lender",
-      "text": "Bees hazaar le lo, teen rupaye sainkda."
+      "text": "Mil jayenge. Teen rupaye sainkda lagega."
     },
     {
       "speaker": "user",
-      "text": "Mahine ka?"
+      "text": "Mahine ka ya saal ka?"
     },
     {
       "speaker": "lender",
-      "text": "Haan mahine ka, ek saal ke liye."
+      "text": "Mahine ka. Ek saal ke liye."
+    },
+    {
+      "speaker": "user",
+      "text": "Itna zyada? Thoda kam karo na didi."
+    },
+    {
+      "speaker": "lender",
+      "text": "Chalo, do rupaye sainkda mahina."
+    },
+    {
+      "speaker": "user",
+      "text": "Theek hai, deal pakki."
+    },
+    {
+      "speaker": "user",
+      "text": "Haan, sab sahi hai."
     }
   ]
 }

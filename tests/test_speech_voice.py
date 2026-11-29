@@ -255,3 +255,10 @@ def test_demo_speech_is_rate_limited_and_cannot_evict_whisper_tickets(eleven_env
                                                    "turn": 0}).status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
     assert main._speech_tickets.redeem(whisper)[0] == "Bolo 2 rupaye sainkda."
+
+
+
+def test_demo_voices_can_be_chosen(eleven_env, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_VOICE_FEMALE", "chosen-woman")
+    monkeypatch.setattr(tts_elevenlabs, "_new_client", lambda: fake_client(lambda r: httpx.Response(200)))
+    assert tts_elevenlabs.voice_for(tts_elevenlabs._new_client(), "female") == "chosen-woman"

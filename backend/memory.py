@@ -46,7 +46,7 @@ PHRASES: dict[str, list[str]] = {
     "claim": [
         "bol raha", "bol rahe", "bol rahi", "bola tha", "boli thi", "keh raha", "keh rahe",
         "kah raha", "kehta", "kehte", "says", "said", "is saying", "बोल रहा", "बोल रहे",
-        "बोला था", "कह रहा", "कह रहे", "বলছে", "বলছেন", "বলেছিল", "বলেছিলেন",
+        "बोला था", "कह रहा", "कह रहे", "বলছে", "বলছেন", "বলেছিল", "বলেছিলেন", "বলেছিলাম", "বলেছি",
     ],
     "paid": [
         "diye", "de diye", "diya", "de diya", "chukaye", "chukaya", "jama kiye", "jama kiya",

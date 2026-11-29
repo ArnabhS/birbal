@@ -1,0 +1,47 @@
+{
+  "id": "5-spoken-receipt-bangla",
+  "lang": "bn",
+  "title": "Spoken receipt and repayments (Bangla)",
+  "voices": {
+    "user": "female",
+    "lender": "male"
+  },
+  "turns": [
+    {
+      "speaker": "user",
+      "text": "দাদা, কত টাকা দেবেন?"
+    },
+    {
+      "speaker": "lender",
+      "text": "কুড়ি হাজার টাকা দেব, মাসে দুই টাকা সুদ, দশ মাসের জন্য।"
+    },
+    {
+      "speaker": "user",
+      "text": "ঠিক আছে, ডিল পাকা।"
+    },
+    {
+      "speaker": "user",
+      "text": "হ্যাঁ, সব ঠিক আছে।"
+    },
+    {
+      "speaker": "user",
+      "text": "আজ দুই হাজার টাকা দিলাম।"
+    },
+    {
+      "speaker": "lender",
+      "text": "হ্যাঁ, পেয়েছি।"
+    },
+    {
+      "speaker": "user",
+      "text": "আজ 600 টাকা দিলাম।"
+    },
+    {
+      "speaker": "user",
+      "text": "কত বাকি আছে?"
+    },
+    {
+      "speaker": "lender",
+      "text": "আমি তো তিন টাকা বলেছিলাম।"
+    }
+  ]
+}

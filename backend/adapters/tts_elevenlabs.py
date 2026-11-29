@@ -116,6 +116,9 @@ def voice_for(client: httpx.Client, gender: str | None = None) -> str:
     """Birbal's voice, or (for a demo line) a woman's or a man's voice."""
     if gender not in ("female", "male"):
         return voice_id(client)
+    chosen = _env(f"ELEVENLABS_VOICE_{gender.upper()}")  # a voice picked from the account
+    if chosen:
+        return chosen
     return pick_person_voice(_account_voices(client), gender, voice_id(client)) or voice_id(client)
 
 

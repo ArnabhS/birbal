@@ -40,6 +40,10 @@ services:
         value: scribe_v3_live
       - key: ELEVENLABS_MODEL
         value: eleven_v4_turbo
+      - key: ELEVENLABS_VOICE_FEMALE     # optional: the demo woman's voice id
+        sync: false
+      - key: ELEVENLABS_VOICE_MALE       # optional: the demo man's voice id
+        sync: false
       - key: ELEVENLABS_DAILY_CHARS
         value: "2000"
       - key: WISPR_API_KEY

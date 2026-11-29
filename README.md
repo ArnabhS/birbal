@@ -50,7 +50,7 @@ No microphone needed for steps 1 to 3. On a laptop, **Try a demo** is open besid
 3. **Open My deals.** Each deal is a passbook page with lender-confirmed stamps, and *your repayment record* shows receipts, payments, how many the lender confirmed, the on-time rate and the total repaid.
 4. **Speak yourself.** Press **Sunna shuru karein**, pick your language, and say a deal, for example *"Bees hazaar le lo, teen rupaye sainkda mahina."* The latency counter shows the time from the end of your phrase to the start of the whisper.
 
-Also in the demo panel: the contractor advance (Hindi, about 5,764% a year once the weekly payments are counted), a gold loan, and a Bengali moneylender loan. **Reset demo data** restores the sample deals.
+Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36% a year, bargained down to 24%, then the spoken receipt), a gold loan for school fees (18%, down to 15%), a woman tailor's home business loan (weekly instalments, 115% a year, down to 61%), and the spoken receipt and repayments in Bengali. Each script says who is a woman and who is a man, and with ElevenLabs they speak in a woman's and a man's voice from your account (`ELEVENLABS_VOICE_FEMALE` / `ELEVENLABS_VOICE_MALE` pick them exactly). **Reset demo data** restores the sample deals.
 
 ## What Birbal will and won't do
 
