@@ -1,0 +1,31 @@
+{
+  "note": "Written before any test was run. expected.ask=true means Birbal must ask a question and show no rate. rate_value is as spoken.",
+  "pass_mark": {
+    "silent_wrong_numbers": "0 of 20 is the target; 1 is the most we will call acceptable",
+    "asked_when_unsure": "every phrase marked ask=true gets a question",
+    "field_accuracy": "at least 90% of answered phrases have amount, rate and period all correct",
+    "time_to_whisper": "median under 2 seconds (the product target)"
+  },
+  "phrases": [
+    {"id": 1,  "lang": "hi-Latn", "text": "Bees hazaar le lo, teen rupaye sainkda mahina.", "expected": {"principal": 20000, "rate_value": 3, "rate_period": "month", "ask": false}},
+    {"id": 2,  "lang": "hi-Latn", "text": "Bees hazaar le lo, teen rupaye sainkda.", "expected": {"principal": 20000, "rate_value": 3, "rate_period": null, "ask": true}},
+    {"id": 3,  "lang": "hi-Latn", "text": "Dedh lakh chahiye, do rupaye sainkda mahine ka.", "expected": {"principal": 150000, "rate_value": 2, "rate_period": "month", "ask": false}},
+    {"id": 4,  "lang": "hi-Latn", "text": "Pachas hazaar ka loan hai, saade teen percent mahina.", "expected": {"principal": 50000, "rate_value": 3.5, "rate_period": "month", "ask": false}},
+    {"id": 5,  "lang": "hi-Latn", "text": "Paanch hazaar do, paanch rupaye sainkda saal ka.", "expected": {"principal": 5000, "rate_value": 5, "rate_period": "year", "ask": false}},
+    {"id": 6,  "lang": "hi-Latn", "text": "Das hazaar ka loan hai, byaaj dhai rupaye sainkda.", "expected": {"principal": 10000, "rate_value": 2.5, "rate_period": null, "ask": true}},
+    {"id": 7,  "lang": "hi", "text": "बीस हज़ार ले लो, तीन रुपये सैकड़ा महीना", "expected": {"principal": 20000, "rate_value": 3, "rate_period": "month", "ask": false}},
+    {"id": 8,  "lang": "hi", "text": "बीस हज़ार ले लो, तीन रुपये सैकड़ा", "expected": {"principal": 20000, "rate_value": 3, "rate_period": null, "ask": true}},
+    {"id": 9,  "lang": "hi", "text": "डेढ़ लाख रुपये, दो रुपये सैकड़ा महीने के", "expected": {"principal": 150000, "rate_value": 2, "rate_period": "month", "ask": false}},
+    {"id": 10, "lang": "hi", "text": "पचास हज़ार रुपये, साल का बारह प्रतिशत", "expected": {"principal": 50000, "rate_value": 12, "rate_period": "year", "ask": false}},
+    {"id": 11, "lang": "en", "text": "Twenty thousand at three percent per month.", "expected": {"principal": 20000, "rate_value": 3, "rate_period": "month", "ask": false}},
+    {"id": 12, "lang": "en", "text": "Twenty thousand at three percent.", "expected": {"principal": 20000, "rate_value": 3, "rate_period": null, "ask": true}},
+    {"id": 13, "lang": "en", "text": "Two lakh at twelve percent per year.", "expected": {"principal": 200000, "rate_value": 12, "rate_period": "year", "ask": false}},
+    {"id": 14, "lang": "en", "text": "I need fifteen thousand, two and a half percent a month.", "expected": {"principal": 15000, "rate_value": 2.5, "rate_period": "month", "ask": false}},
+    {"id": 15, "lang": "bn", "text": "কুড়ি হাজার টাকা, শতকরা তিন টাকা মাসে", "expected": {"principal": 20000, "rate_value": 3, "rate_period": "month", "ask": false}},
+    {"id": 16, "lang": "bn", "text": "কুড়ি হাজার টাকা, শতকরা তিন টাকা", "expected": {"principal": 20000, "rate_value": 3, "rate_period": null, "ask": true}},
+    {"id": 17, "lang": "bn", "text": "পঞ্চাশ হাজার টাকা, বছরে বারো শতাংশ", "expected": {"principal": 50000, "rate_value": 12, "rate_period": "year", "ask": false}},
+    {"id": 18, "lang": "hi-Latn", "text": "Haan toh bhai, woh bol raha tha bees hazaar, teen rupaye sainkda, mahine ke hisaab se.", "expected": {"principal": 20000, "rate_value": 3, "rate_period": "month", "ask": false}},
+    {"id": 19, "lang": "hi-Latn", "text": "Pachhis hazaar, matlab pachchis hazaar, do rupaye sainkda mahina.", "expected": {"principal": 25000, "rate_value": 2, "rate_period": "month", "ask": false}},
+    {"id": 20, "lang": "hi-Latn", "text": "Ek lakh bees hazaar, teen percent.", "expected": {"principal": 120000, "rate_value": 3, "rate_period": null, "ask": true}}
+  ]
+}
