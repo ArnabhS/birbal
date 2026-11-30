@@ -17,29 +17,29 @@ export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onS
   return (
     <aside
       aria-labelledby="demo-title"
-      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[80dvh] max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise
+      className="fixed inset-x-0 bottom-0 z-10 mx-auto max-h-[78dvh] max-w-column overflow-y-auto overflow-x-hidden rounded-t-3xl border border-rule bg-card p-4 pb-6 shadow-lift lg:p-5 motion-safe:animate-rise
                  lg:inset-x-auto lg:bottom-auto lg:top-6 lg:mx-0 lg:my-6 lg:max-h-[calc(100dvh-48px)] lg:w-[340px] lg:flex-none lg:self-start lg:rounded-3xl lg:sticky"
     >
       <div className="flex items-center justify-between">
-        <h2 id="demo-title" className="poster m-0 text-[30px]">{t(lang, "tryDemo")}</h2>
+        <h2 id="demo-title" className="poster m-0 text-[24px] lg:text-[30px]">{t(lang, "tryDemo")}</h2>
         <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>
       </div>
 
       <h3 className="label m-0 mt-4 text-ink">{t(lang, "playDeal")}</h3>
-      <p className="m-0 mt-1 font-serif text-base italic text-ink-soft">{t(lang, "playDealHint")}</p>
+      <p className="m-0 mt-1 font-serif text-[15px] italic leading-snug text-ink-soft lg:text-base">{t(lang, "playDealHint")}</p>
       <ul className="my-2 grid list-none gap-1.5 p-0">
         {samples.map((sample) => (
           <li key={sample.id}>
             <button
               type="button"
               onClick={() => onPlay(sample)}
-              className="group flex min-h-tap w-full items-center gap-3 rounded border-[1.5px] border-ink bg-paper px-2.5 py-2 text-left font-body font-semibold text-ink transition-colors hover:bg-ink hover:text-paper"
+              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
             >
-              <span aria-hidden="true" className="grid h-8 w-8 flex-none place-items-center rounded-full bg-sindoor">
+              <span aria-hidden="true" className="grid h-7 w-7 flex-none place-items-center rounded-full bg-sindoor lg:h-8 lg:w-8">
                 <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
               </span>
               <span className="flex-1">{sample.title}</span>
-              <span className="font-mono text-[11px] font-normal uppercase tracking-[0.1em] text-ink-soft group-hover:text-paper/75">{label(sample.lang)}</span>
+              <span className="flex-none font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-ink-soft lg:text-[11px] lg:tracking-[0.1em] group-hover:text-paper/75">{label(sample.lang)}</span>
             </button>
           </li>
         ))}
@@ -75,12 +75,35 @@ export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onS
             maxLength={500}
             autoComplete="off"
             placeholder={t("en", "typePlaceholder")}
-            className="min-h-tap min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-ink"
+            className="min-h-tap w-0 min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-base text-ink lg:w-auto"
           />
-          <button type="submit" className="btn-primary">{t(lang, "send")}</button>
+          <button type="submit" className="btn-primary flex-none">{t(lang, "send")}</button>
         </div>
       </form>
       <button type="button" className="btn-quiet mt-3 w-full" onClick={onReset}>{t(lang, "resetDemo")}</button>
     </aside>
+  );
+}
+
+/** Phones: the demo panel closes when a demo starts, so a slim pill floats above the tabs
+ *  with play / pause and stop. */
+export function DemoBar({ lang, paused, onPause, onStop }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-full z-10 mb-2 flex justify-center lg:hidden">
+      <div role="group" aria-label={t(lang, "tabDemo")}
+        className="pointer-events-auto flex h-11 items-center gap-2 rounded-full bg-ink/95 pl-4 pr-1.5 text-paper shadow-lift backdrop-blur-md motion-safe:animate-rise">
+        <span aria-hidden="true" className={"h-2 w-2 flex-none rounded-full bg-haldi " + (paused ? "" : "motion-safe:animate-pulse")} />
+        <span className="pr-1 font-mono text-[10px] font-semibold uppercase tracking-[0.12em]">{t(lang, "tabDemo")}</span>
+        <button type="button" onClick={onPause} aria-pressed={paused}
+          aria-label={t(lang, paused ? "resumeDemo" : "pauseDemo")}
+          className="grid h-8 w-8 flex-none place-items-center rounded-full bg-haldi text-ink transition active:scale-90">
+          <Icon name={paused ? "resume" : "pause"} className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={onStop} aria-label={t(lang, "stopDemo")}
+          className="grid h-8 w-8 flex-none place-items-center rounded-full border border-paper/60 text-paper transition active:scale-90">
+          <Icon name="stop" className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
   );
 }

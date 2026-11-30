@@ -224,7 +224,7 @@ export function CardsSheet({ lang, deal, cards, onNewDeal, onTap, onPlay, onClos
         </div>
         {hasTerms(deal) && <DealSheet deal={deal} lang={lang} onNewDeal={onNewDeal} />}
         {cards.map((c) => (
-          <ReplyCard key={c.key} still whisper={c.whisper} lang={lang} latency={null} onTap={onTap} onPlay={onPlay} />
+          <ReplyCard key={c.key} still whisper={c.whisper} lang={lang} latency={null} onTap={onTap} onPlay={() => onPlay(c.whisper)} />
         ))}
       </div>
     </div>
@@ -259,7 +259,7 @@ export function Conversation({ entries, lang }) {
   };
 
   return (
-    <section aria-labelledby="talk-title" className="mt-3 flex min-h-[170px] flex-1 flex-col">
+    <section aria-labelledby="talk-title" className="mt-1 flex min-h-[140px] flex-1 flex-col">
       <h2 id="talk-title" className="label m-0 pb-1.5 text-ink">{t(lang, "conversation")}</h2>
       <div className="relative min-h-0 flex-1">
         <div ref={box} onScroll={onScroll} aria-live="polite" tabIndex={0}

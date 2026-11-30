@@ -1,6 +1,6 @@
 // The app bar (wordmark, controls), notices and the bottom tabs.
 
-import { ArrowDown, ArrowUp, BookOpenText, ChevronDown, CirclePlay, Ear, Info, LayoutGrid, Mic, Pause, Play, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpenText, ChevronDown, CirclePlay, Ear, Info, LayoutGrid, Mic, Pause, Play, Plus, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
 import { cx } from "../lib/text.js";
@@ -17,7 +17,7 @@ export function Wordmark({ className }) {
 
 const ICONS = {
   mic: Mic, book: BookOpenText, play: CirclePlay, info: Info, speaker: Volume2, muted: VolumeX, ear: Ear,
-  chevron: ChevronDown, stop: Square, sparkle: Sparkles, pause: Pause, resume: Play, grid: LayoutGrid, down: ArrowDown, up: ArrowUp, close: X,
+  chevron: ChevronDown, stop: Square, sparkle: Sparkles, pause: Pause, resume: Play, grid: LayoutGrid, down: ArrowDown, up: ArrowUp, close: X, plus: Plus,
 };
 
 /** One stroke weight for every icon in the app (Lucide). */
@@ -28,10 +28,10 @@ export function Icon({ name, className = "h-5 w-5" }) {
 
 export function Header({ lang, picked, onLang, muted, onToggleMute, canSpeak, onDetails }) {
   const muteLabel = t(lang, muted ? "unmute" : "mute");
-  const iconButton = "grid h-tap w-tap flex-none place-items-center rounded-full border-[1.5px] border-ink bg-card text-ink transition-colors hover:bg-ink hover:text-paper";
+  const iconButton = "grid h-11 w-11 flex-none place-items-center rounded-full lg:h-tap lg:w-tap border-[1.5px] border-ink bg-card text-ink transition-colors hover:bg-ink hover:text-paper";
   return (
-    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-rule/70 bg-paper/80 px-4 py-2.5 backdrop-blur-md lg:border-b-0 lg:bg-transparent lg:px-2 lg:py-5 lg:backdrop-blur-none">
-      <h1 className="m-0 flex-1 text-[28px]"><Wordmark /></h1>
+    <header className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b lg:gap-x-2 lg:gap-y-1 border-rule/70 bg-paper/80 px-3 py-2 backdrop-blur-md lg:border-b-0 lg:bg-transparent lg:px-2 lg:py-5 lg:backdrop-blur-none">
+      <h1 className="m-0 flex-1 text-[24px] lg:text-[28px]"><Wordmark /></h1>
       {canSpeak && (
         <button type="button" onClick={onToggleMute} aria-pressed={muted} aria-label={muteLabel}
           title={muteLabel} className={iconButton}>
@@ -45,12 +45,12 @@ export function Header({ lang, picked, onLang, muted, onToggleMute, canSpeak, on
       <label className="relative">
         <span className="sr-only">Language</span>
         <select value={picked ?? lang} onChange={(e) => onLang(e.target.value)}
-          className="h-tap max-w-[8.5rem] cursor-pointer appearance-none rounded-full border-[1.5px] border-ink bg-card pl-4 pr-9 font-mono text-xs font-semibold uppercase tracking-[0.08em] text-ink">
+          className="h-11 max-w-[6.5rem] cursor-pointer appearance-none rounded-full border-[1.5px] border-ink bg-card pl-3 pr-7 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink lg:h-tap lg:max-w-[8.5rem] lg:pl-4 lg:pr-9 lg:text-xs lg:tracking-[0.08em]">
           {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
         </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 lg:right-2.5 -translate-y-1/2 text-ink-soft" />
       </label>
-      <p className="m-0 w-full font-serif text-lg italic leading-tight text-sindoor">Bharat bolta hai. Birbal sunta hai.</p>
+      <p className="m-0 w-full font-serif text-base italic leading-tight text-sindoor lg:text-lg">Bharat bolta hai. Birbal sunta hai.</p>
     </header>
   );
 }
@@ -69,7 +69,7 @@ export function Notice({ notice }) {
   );
 }
 
-export function Tabs({ lang, screen, demoOpen, onScreen, onDemo }) {
+export function Tabs({ lang, screen, demoOpen, onScreen, onDemo, onNewDeal }) {
   const tab = (selected, icon, label, onClick, toggle = false) => (
     <button type="button" role={toggle ? undefined : "tab"} aria-selected={toggle ? undefined : selected}
       aria-pressed={toggle ? selected : undefined} onClick={onClick}
@@ -82,7 +82,7 @@ export function Tabs({ lang, screen, demoOpen, onScreen, onDemo }) {
   );
   return (
     <nav role="tablist" className="grid grid-cols-3 gap-1 rounded-2xl border border-rule bg-card/80 p-1">
-      {tab(screen === "live", "mic", t(lang, "tabDeal"), () => onScreen("live"))}
+      {tab(screen === "live", "plus", t(lang, "newDealShort"), onNewDeal)}
       {tab(screen === "deals", "book", t(lang, "tabDeals"), () => onScreen("deals"))}
       {tab(demoOpen, "play", t(lang, "tabDemo"), onDemo, true)}
     </nav>

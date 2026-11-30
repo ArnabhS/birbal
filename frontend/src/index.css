@@ -147,3 +147,14 @@
 /* Scrolling stays, scrollbars go. */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
+
+/* Phones: cards sit straight (no tilt, in the animation or at rest). */
+@keyframes card-in-flat {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 899px) {
+  .animate-card-in { animation-name: card-in-flat !important; }
+  .\[transform\:rotate\(-1\.2deg\)\],
+  .\[transform\:rotate\(-0\.8deg\)\] { transform: none !important; }
+}
