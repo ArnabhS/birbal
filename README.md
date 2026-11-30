@@ -60,7 +60,7 @@ Birbal picks the best speech engine it has a key for, and always falls back to t
 
 **Wispr Flow:** a direct Wispr API path is built (`WISPR_API_KEY`, first in line when set), but it is written against Wispr's documentation and a mock and has **not been tested with a live key**, because its API needs an approved account. Birbal has not been tested with the Wispr Flow desktop app either.
 
-The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use; it shares the monthly credits with Scribe, so spoken characters are capped per day by `ELEVENLABS_DAILY_CHARS`), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
+The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free plan, non-commercial use; it shares the monthly credits with Scribe, so spoken characters are capped per day: Birbal's whispers by `ELEVENLABS_DAILY_CHARS`, the demo people's lines separately by `ELEVENLABS_DEMO_DAILY_CHARS`, so playing demos never uses up Birbal's voice), otherwise by the browser's own voice. If ElevenLabs fails twice (for example when the month's free credits run out), Birbal switches to the browser voice. Without `ELEVENLABS_VOICE_ID`, it picks one of your account's voices, preferring one labelled Indian or Hindi.
 
 The status line shows what's live: *ElevenLabs Scribe* or *browser*, and the voice. Without keys: *Browser speech: add an ElevenLabs key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
 

@@ -176,6 +176,8 @@ _scribe_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=60)
 # ElevenLabs free credits are small: cap whispers per address, in total, and per day.
 _tts_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=90)
 _tts_budget = tts_elevenlabs.DailyBudget()
+# Demo lines draw on their own daily budget, so playing demos can't use up Birbal's voice.
+_demo_budget = tts_elevenlabs.DailyBudget(env="ELEVENLABS_DEMO_DAILY_CHARS", default=1000)
 # /api/tts only speaks whispers the server wrote: each gets a single-use ticket.
 _speech_tickets = tts_elevenlabs.SpeechTickets()
 # Demo lines get their own store and limit, so asking for them in a loop can never push
@@ -258,14 +260,20 @@ async def tts(request: Request, id: str = ""):
         return JSONResponse({"error": "key not set"}, status_code=503)
     if not _same_origin(request):
         return JSONResponse({"error": "cross-site request"}, status_code=403)
-    found = _speech_tickets.redeem(id) or _demo_tickets.redeem(id)
+    found, budget = _speech_tickets.redeem(id), _tts_budget
+    if found is None:
+        found, budget = _demo_tickets.redeem(id), _demo_budget
     if found is None:
         obs.event("tts.refused", reason="unknown or used ticket")
         return JSONResponse({"error": "unknown or used whisper"}, status_code=404)
     text, lang, gender = found
-    if not _tts_limiter.allow(_client_key(request)) or not _tts_budget.spend(len(text)):
-        obs.event("tts.refused", reason="rate limit or daily budget", chars=len(text))
+    if not _tts_limiter.allow(_client_key(request)):
+        obs.event("tts.refused", reason="rate limit", chars=len(text))
         return JSONResponse({"error": "rate limited"}, status_code=429)
+    if not budget.spend(len(text)):
+        obs.event("tts.refused", reason="daily budget", budget="demo" if budget is _demo_budget else "whisper",
+                  chars=len(text))
+        return JSONResponse({"error": "daily voice budget used"}, status_code=429)
     started = time.perf_counter()
     obs.event("tts.in", chars=len(text), lang=lang, voice=gender or "birbal", text=text)
     try:

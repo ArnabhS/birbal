@@ -206,12 +206,14 @@ class SpeechTickets:
 
 
 class DailyBudget:
-    """Characters ElevenLabs may speak per day, so the free monthly credits last
-    (about 20,000 characters a month on Turbo models). Set ELEVENLABS_DAILY_CHARS."""
+    """Characters ElevenLabs may speak per day, so the free monthly credits last.
+    Birbal's whispers use ELEVENLABS_DAILY_CHARS; demo lines have their own budget
+    (ELEVENLABS_DEMO_DAILY_CHARS), so playing demos never silences the whisper voice."""
 
-    def __init__(self, clock=None):
+    def __init__(self, clock=None, env: str = "ELEVENLABS_DAILY_CHARS", default: int = 2000):
         import datetime
 
+        self.env, self.default = env, default
         self.today = clock or (lambda: datetime.date.today())
         self.day = None
         self.used = 0
@@ -219,9 +221,9 @@ class DailyBudget:
 
     def limit(self) -> int:
         try:
-            return max(0, int(_env("ELEVENLABS_DAILY_CHARS") or 2000))
+            return max(0, int(_env(self.env) or self.default))
         except ValueError:
-            return 2000
+            return self.default
 
     def spend(self, chars: int) -> bool:
         with self.lock:

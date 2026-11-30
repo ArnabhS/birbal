@@ -119,6 +119,25 @@ def test_daily_character_budget(monkeypatch):
     assert budget.spend(60)
 
 
+def test_demo_lines_have_their_own_daily_budget(eleven_env, monkeypatch):
+    """Playing demos all day must not use up the budget for Birbal's whispers."""
+    monkeypatch.setattr(main, "_tts_limiter", stt_wispr.RateLimiter(limit=100, global_limit=100))
+    monkeypatch.setattr(main, "_tts_budget", tts_elevenlabs.DailyBudget())
+    monkeypatch.setattr(main, "_demo_budget",
+                        tts_elevenlabs.DailyBudget(env="ELEVENLABS_DEMO_DAILY_CHARS", default=1000))
+    monkeypatch.setenv("ELEVENLABS_DAILY_CHARS", "30")
+    monkeypatch.setenv("ELEVENLABS_DEMO_DAILY_CHARS", "30")
+    monkeypatch.setenv("ELEVENLABS_VOICE_ID", "v")
+    monkeypatch.setattr(tts_elevenlabs, "_new_client",
+                        lambda: fake_client(lambda r: httpx.Response(200, content=b"audio")))
+    client = TestClient(app)
+    speak = lambda store, text: client.get("/api/tts", params={"id": store.issue(text, "en")}).status_code
+    assert speak(main._demo_tickets, "a demo line of 25 letters") == 200
+    assert speak(main._demo_tickets, "another demo line") == 429      # the demo budget is used up
+    assert speak(main._speech_tickets, "Bolo 2 rupaye sainkda.") == 200  # Birbal still speaks
+    assert speak(main._speech_tickets, "Bolo 2 rupaye sainkda.") == 429  # until its own runs out
+
+
 def test_tickets_expire():
     now = [0.0]
     tickets = tts_elevenlabs.SpeechTickets(ttl_seconds=10, clock=lambda: now[0])

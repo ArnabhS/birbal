@@ -45,6 +45,8 @@ services:
       - key: ELEVENLABS_VOICE_MALE       # optional: the demo man's voice id
         sync: false
       - key: ELEVENLABS_DAILY_CHARS
-        value: "2000"
+        value: "5000"
+      - key: ELEVENLABS_DEMO_DAILY_CHARS
+        value: "1000"
       - key: WISPR_API_KEY
         sync: false
