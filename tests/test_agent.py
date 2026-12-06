@@ -1947,3 +1947,33 @@ def test_calculate_in_rupees_needs_an_exchange_rate_for_foreign_money(fresh_stor
     out = tools["calculate"].invoke({"name": "y2", "label": "Y", "unit": "rupees",
                                      "expression": "1000000 * 5 / 100", "inputs": {}})
     assert "convert" in out["error"]
+
+
+# --- held numbers are never released unchecked (security fix) ---------------------------
+
+
+@pytest.mark.parametrize("allowed", [{1, 600}, set()])
+def test_a_padded_amount_is_checked_whole(allowed):
+    """Spaces can't push the start of an amount out of sight: "1 <100 spaces> हज़ार 600"
+    is still the amount 1,600 (not allowed here), never "1" and "600" passed on their own."""
+    text = "कुल 1" + " " * 100 + "हज़ार 600 रुपये।"
+    for pieces in [[text], *(([text[:i], text[i:]]) for i in range(1, len(text))), list(text)]:
+        display, sentences = _stream(pieces, allowed=allowed)
+        assert not re.search(r"[0-9]", display + " ".join(sentences)), (pieces, display)
+        assert display.startswith("कुल") and display.endswith("रुपये।")
+
+
+def test_a_padded_amount_that_is_allowed_is_kept_with_one_space():
+    text = "कुल 1" + " " * 100 + "हज़ार 600 रुपये।"
+    for pieces in ([text], [text[:50], text[50:]], list(text)):
+        assert _stream(pieces, allowed={1600})[0] == "कुल 1 हज़ार 600 रुपये।"
+
+
+def test_an_over_long_number_chain_is_dropped_with_what_follows_it():
+    """A chain of numbers longer than the hold limit is dropped (no real amount is that
+    long), and a scale word or digits arriving straight after it go too."""
+    chain = "1 " * 40
+    for pieces in ([chain, "हज़ार 600 hai."], [chain, "हज़", "ार", " 600", " hai."], ["1" * 100, "600 hai."]):
+        display, sentences = _stream(pieces, allowed={1, 600})
+        assert not re.search(r"[0-9]", display), (pieces, display)
+        assert display.strip().endswith("hai."), display
