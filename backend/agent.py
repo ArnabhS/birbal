@@ -56,6 +56,9 @@ TEXT_KEYS = {"receipt_date"}
 # full-width...): a number the model writes in any of them is checked.
 # Two digit runs one space apart are one amount ("1 600" is 1,600): kept only if that is.
 _MODEL_DIGITS = re.compile(r"\d+(?:[.,:/ ]\d+)*")
+# In an answer, a point before digits is part of the number (".5" is 0.5, "...600" holds
+# ".600"), unless it follows a digit ("2.5" is one number already).
+_ANSWER_DIGITS = re.compile(r"(?<!\d)\.?\d+(?:[.,:/ ]\d+)*")
 _SENTENCE_END = re.compile(r"[!?।]|\.(?!\d)")  # not the point in "2.5"
 
 
@@ -222,11 +225,15 @@ _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
           + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
 _NUM = r"\d+(?:[., ]\d+)*"
 _AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
+_NEXT_PART = re.compile(rf"\s*(?:[,'\-—;:/]\s*)?({_NUM})(?:\s*({_SCALE}))?", re.I)
 # A number held at the end of a token (a scale word or its next part may follow) is at
 # most this long. A longer chain of numbers is no real amount: it is dropped, never let go
 # unchecked, and so is a scale word or number arriving straight after it.
 MAX_NUMBER_TAIL = 64
 _CHAIN_MARKS = frozenset(".,:/")  # marks inside a number: "20,000", "2.5"
+# Marks a listener doesn't hear between the parts of a spoken amount: "1 lakh, 20 hazaar"
+# and "1 hazaar'600" are one amount each (a sentence's "." does end it).
+_AMOUNT_JOINERS = frozenset(",'-—;:/")
 _SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
 _SCALES_LOWER = sorted({w.lower() for w in SCALE_WORDS})
 _INDIC_SCALES_LOWER = [w for w in _SCALES_LOWER if not w.isascii()]
@@ -290,13 +297,17 @@ def _amount_tail(text: str) -> int | None:
         if _is_digit(c):
             k -= 1
             first = k
-        elif c in _CHAIN_MARKS or c.isspace():
+        elif c in _CHAIN_MARKS or c in _AMOUNT_JOINERS or c.isspace():
             k -= 1
         elif (n := _scale_before(text, k)):
             k -= n
             first = k
         else:
             break
+    if first is not None and first > 0 and text[first - 1] == "." and _is_digit(text[first]):
+        first -= 1  # "...5": ".5" is the number, and the next token may go on with it
+    elif first is None and not word and text.endswith("."):
+        first = len(text.rstrip("."))  # "..." may lead ".5": wait for the next token
     return first
 
 
@@ -306,7 +317,7 @@ def _touches_end(held: str) -> bool:
     rest = held.rstrip()
     if not rest:
         return False
-    if _is_digit(rest[-1]) or rest[-1] in _CHAIN_MARKS:
+    if _is_digit(rest[-1]) or rest[-1] in _CHAIN_MARKS or rest[-1] in _AMOUNT_JOINERS:
         return True
     j = len(rest)
     while j > 0 and _is_letter(rest[j - 1]):
@@ -339,9 +350,10 @@ def _boundary_end(text: str, final: bool) -> tuple[int, bool]:
             i += 1
             last = i
         elif c in _CHAIN_MARKS:
-            if i + 1 < n and _is_digit(text[i + 1]):
-                i += 1
-            elif i + 1 == n and not final:
+            j = i + 1 if c != "." else n - len(text[i:].lstrip("."))  # past "...": "...5" too
+            if j < n and _is_digit(text[j]):
+                i = j
+            elif j == n and not final:
                 return last, True
             else:
                 break
@@ -382,7 +394,7 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
     value, end = first * last, m.end()
     readings = [(end, value)]
     while True:
-        m = _AMOUNT_PART.match(text, end)
+        m = _NEXT_PART.match(text, end)  # after a scale word: "1 lakh, 20 hazaar" goes on
         n = _to_number(m.group(1)) if m else None
         if n is None:
             break
@@ -637,8 +649,12 @@ class AnswerStream:
                 self.num_tail, text = text[start:], text[:start]
         return self._split(self._check_numbers(text))
 
-    def _is_allowed(self, value: float | None) -> bool:
-        return value is not None and any(abs(value - a) <= max(0.5, abs(a) * 0.005) for a in self.allowed)
+    def _is_allowed(self, value: float | None, strict: bool = False) -> bool:
+        """Near a number our code produced: within rounding (half a unit), or, `strict`,
+        within 0.5% (".600" is 0.6, not near an allowed 1)."""
+        return value is not None and any(
+            abs(value - a) <= (abs(a) * 0.005 + 1e-9 if strict else max(0.5, abs(a) * 0.005))
+            for a in self.allowed)
 
     def _distance(self, value: float) -> float:
         return min(abs(value - a) for a in self.allowed)
@@ -648,7 +664,7 @@ class AnswerStream:
         ("1 हज़ार 600") is one amount: kept whole if allowed (the longest reading that
         is), otherwise dropped whole, scale words included."""
         out, pos = [], 0
-        while (m := _MODEL_DIGITS.search(text, pos)) is not None:
+        while (m := _ANSWER_DIGITS.search(text, pos)) is not None:
             out.append(text[pos:m.start()])
             readings = spoken_amount_readings(text, m.start())
             if readings:
@@ -667,7 +683,7 @@ class AnswerStream:
                     self.digits_dropped += 1
                     pos = readings[0][0]
                 continue
-            if self._is_allowed(_to_number(m.group(0))):
+            if self._is_allowed(_to_number(m.group(0)), strict=m.group(0).startswith(".")):
                 out.append(m.group(0))
             else:
                 self.digits_dropped += 1
