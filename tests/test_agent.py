@@ -1272,4 +1272,4 @@ def test_gold_loan_kind_shows_the_loan_card_like_no_kind(fresh_store, monkeypatc
             args["kind"] = kind
         tools["record_terms"].invoke(args)
         shown.append(cards.get("terms", {}).get("type"))
-    assert shown[0] and shown[0] == shown[1]
+    assert shown == ["question", "question"]  # unknown period: ask, never a figure
