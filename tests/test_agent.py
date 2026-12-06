@@ -1614,3 +1614,34 @@ def test_new_notice_lines_exist_in_every_tier_one_language():
             card = whispers.compose_notice(event, lang)
             assert card["headline"] and card["speak"] and not any(c.isdigit() for c in card["headline"])
         assert whispers.memory_line("receipt_loans_only", lang)[0]
+
+
+# --- a rate with its period, before any amount is said ------------------------------
+
+
+RATE_ONLY = {"rate_value": 5, "rate_basis": "percent", "rate_period": "month"}
+
+
+def test_rate_only_deal_has_its_yearly_rate():
+    assert agent.cost_figures(dict(RATE_ONLY)) == {"annual_rate": 60}
+    assert 60 in agent.numbers_of(dict(RATE_ONLY))
+    assert agent.cost_figures({"rate_value": 5, "rate_period": "unknown"}) == {}
+
+
+def test_yearly_rate_is_said_before_any_amount(monkeypatch, fresh_store):
+    """5% a month, no amount yet: the answer still gives 60% a year, whether the model
+    quotes it or uses the placeholder, with no tool called this turn."""
+    for answer in ("महीने का 5% साल का 60% बैठता है।", "महीने का 5% साल का {annual_rate} बैठता है।"):
+        model = ScriptedModel(script=[AIMessage(content=answer)])
+        monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+        session = {"id": "s", "owner": "o", "lang": "hi", "deal": dict(RATE_ONLY), "memory": {}}
+        events = collect(session, "महीने का पाँच परसेंट, ले लूँ?", fresh_store)
+        assert "60%" in events[-1]["text"], events[-1]["text"]
+
+
+def test_percent_sign_after_a_percent_placeholder_is_not_doubled():
+    values = agent.deal_placeholders(dict(RATE_ONLY), "hi-Latn")
+    for pieces in (["saal ka {annual_rate}% hai."], ["saal ka {annual_rate}", "%", " hai."]):
+        out = agent.AnswerStream(dict(values), {5.0, 60.0})
+        text = "".join(out.feed(p)[0] for p in pieces) + out.finish()[0]
+        assert text == "saal ka 60% hai.", text
