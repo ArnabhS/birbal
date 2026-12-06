@@ -56,7 +56,7 @@ def test_user_signed_receipt_then_other_side_signs(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
     r = fresh_store.save_user_signed(deal, TERMS, "Toh tay hua...", "hi-Latn")
     assert r["status"] == "borrower_only" and r["terms_fingerprint"] == store_mod.terms_fingerprint(
-        TERMS, "Toh tay hua...", "hi-Latn")
+        TERMS, "Toh tay hua...", "hi-Latn", r["fp_salt"])
     assert r["share_token"] and r["kind"] == "loan" and r["user_confirmed_at"] and r["fingerprint"]
     signed = fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", "")
     assert signed["status"] == "signed_both"
@@ -129,3 +129,39 @@ def test_old_databases_get_the_new_columns(tmp_path):
     assert s.receipts(1)[0]["status"] == "legacy"
     deal = s.create_deal("o", "", "en")
     assert s.save_user_signed(deal, TERMS, "x", "en")["status"] == "borrower_only"
+
+
+def test_salt_changes_the_fingerprint_and_is_deterministic():
+    f = store_mod.terms_fingerprint
+    assert f(TERMS, "x", "en", "a") != f(TERMS, "x", "en", "b")
+    assert f(TERMS, "x", "en", "a") == f(TERMS, "x", "en", "a")
+
+
+def test_same_terms_for_two_owners_get_different_fingerprints_and_unique_lookup(fresh_store):
+    a = fresh_store.save_user_signed(fresh_store.create_deal("o1", "", "en"), TERMS, "x", "en")
+    b = fresh_store.save_user_signed(fresh_store.create_deal("o2", "", "en"), TERMS, "x", "en")
+    assert a["terms_fingerprint"] != b["terms_fingerprint"] and a["fp_salt"] != b["fp_salt"]
+    assert fresh_store.receipt_by_fingerprint(a["terms_fingerprint"])["id"] == a["id"]
+    assert fresh_store.owner_of_receipt(
+        fresh_store.receipt_by_fingerprint(b["terms_fingerprint"])["id"]) == "o2"
+
+
+def test_a_given_salt_is_kept_and_reproduces_the_fingerprint(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "en")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "en", salt="s" * 32)
+    assert r["fp_salt"] == "s" * 32
+    assert r["terms_fingerprint"] == store_mod.terms_fingerprint(store_mod.receipt_terms(TERMS), "x", "en", "s" * 32)
+
+
+def test_unique_index_rejects_a_duplicate_fingerprint(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "en")
+    fresh_store.save_user_signed(deal, TERMS, "x", "en", salt="same")
+    with pytest.raises(sqlite3.IntegrityError):
+        fresh_store.save_user_signed(deal, TERMS, "x", "en", salt="same")
+
+
+def test_legacy_rows_with_empty_fingerprints_do_not_collide(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "en")
+    fresh_store.add_receipt(deal, TERMS, "x", "en", "", "t", "2026-01-01T00:00:00+00:00")
+    fresh_store.add_receipt(deal, TERMS, "y", "en", "", "t", "2026-01-02T00:00:00+00:00")
+    assert fresh_store.receipt_by_fingerprint("") is None
