@@ -2343,3 +2343,93 @@ def test_a_letter_that_changes_length_in_lower_case_does_not_shift_a_scale_word(
     for pieces in _splits(text):
         display, _ = _stream(pieces, allowed={1, 600, 100000})
         assert not any(c.isdigit() for c in display), (pieces, display)
+
+
+# --- fix round 2 --------------------------------------------------------------------------
+
+
+def test_a_rupee_term_with_its_own_foreign_currency_becomes_money(fresh_store, monkeypatch):
+    """I4: a currency on the term itself (none on the call) makes a rupee term money too."""
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    term = _term(name="amount", value=1000000, unit="rupees", quote="one million dollars", label="Amount")
+    term["currency"] = "usd"
+    _tools(session, fresh_store, "one million dollars loan at five percent a year")["record_terms"].invoke({
+        "kind": "loan", "rate_value": 5, "rate_period": "year", "period_said": "a year", "terms": [term]})
+    saved, = session["deal"]["terms"]
+    assert saved["unit"] == "money" and saved["currency"] == "USD"
+
+
+def test_a_rupee_term_with_an_inr_currency_stays_rupees(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    term = _term(name="fee", value=500, unit="rupees", quote="500 rupees", label="Fee")
+    term["currency"] = "INR"
+    _tools(session, fresh_store, "a fee of 500 rupees")["record_terms"].invoke({"kind": "partnership", "terms": [term]})
+    saved, = session["deal"]["terms"]
+    assert saved["unit"] == "rupees" and "currency" not in saved
+
+
+@pytest.mark.parametrize("text,allowed,display,spoken", [
+    # N1: an unknown or empty placeholder is not there: the number around it is one number.
+    ("kul 1{zz}600 rupaye.", {1, 600}, "kul  rupaye.", "kul  rupaye."),
+    ("kul 1{}600 rupaye.", {1, 600}, "kul  rupaye.", "kul  rupaye."),
+    ("kul 1{zz} hazaar 600.", {1, 1000, 600}, "kul .", "kul ."),
+    ("kul 3{nope} {months} mahine.", {3, 12}, "kul 12 mahine.", "kul 12 mahine."),
+    ("kul 1{zz}600 rupaye.", {1600}, "kul 1600 rupaye.", "kul 1600 rupaye."),
+])
+def test_an_unknown_placeholder_does_not_split_a_number(text, allowed, display, spoken):
+    for pieces in _splits(text):
+        d, sentences = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+        assert " ".join(sentences) == spoken, (pieces, sentences)
+
+
+@pytest.mark.parametrize("text,display,spoken", [
+    # N2: two figures written together never glue, in speech as in display.
+    ("Kul {months}{interest} byaaj.", "Kul 12₹7,200 byaaj.", "Kul 12 7 hazaar 200 rupaye byaaj."),
+    ("Kul {months}{principal} byaaj.", "Kul 12₹20,000 byaaj.", "Kul 12 20 hazaar rupaye byaaj."),
+    ("Kul {months}{months} mahine.", "Kul 12 12 mahine.", "Kul 12 12 mahine."),
+])
+def test_two_figures_written_together_are_spoken_apart(text, display, spoken):
+    values = {**LIST_VALUES, "principal": ("₹20,000", "20 hazaar rupaye")}
+    for pieces in _splits(text):
+        d, sentences = _stream(pieces, values, {12, 7200, 20000})
+        assert d == display, (pieces, d)
+        assert " ".join(sentences) == spoken, (pieces, sentences)
+
+
+@pytest.mark.parametrize("sep", ["٫", "٬", "，", "．", "⁄", "'", "’", "ʼ",
+                                 "·", "′", "_", "}", "⠀", "\U0001f642"])
+def test_a_separator_outside_the_allowlist_never_splits_an_amount(sep):
+    """Security (a): any character outside the allowlist between two digits goes, so the
+    digits are one number, checked whole."""
+    for text in (f"kul 1{sep}600 rupaye", f"kul ١{sep}٦٠٠ rupaye"):
+        for pieces in _splits(text):
+            display, _ = _stream(pieces, allowed={1, 600})
+            assert not any(c.isdigit() for c in display), (pieces, display)
+
+
+@pytest.mark.parametrize("text", [
+    # Security (b): blank symbols, marks on a space or punctuation, and emoji are no boundary.
+    "kul 1⠀{months} mahine", "kul {months}⠀5 mahine",
+    "kul 1 ̀{months} mahine", "kul {months} ̀5 mahine",
+    "kul 1.́{months} mahine", "kul {months},́5 mahine",
+    "kul 1\U0001f642{months} mahine", "kul {months}\U0001f6425 mahine",
+    "kul 1 ⠀ {months} mahine", "kul {months}ʼ5 mahine", "kul {months}'5 mahine",
+])
+def test_blank_symbols_and_stray_marks_do_not_separate_a_number_from_a_figure(text):
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, LIST_VALUES, {1, 5, 12})
+        assert display == "kul 12 mahine", (pieces, display)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Kul 🙂 byaaj.", "Kul byaaj."),
+    ("*Kul* byaaj — ₹ (approx) 'theek' \"haan\"; 100% / 2!", "Kul byaaj — ₹ (approx) 'theek' \"haan\"; % / !"),
+    ("a…b–c·d", "abcd"),
+    ("॥ यह साफ़ है ॥", "॥ यह साफ़ है ॥"),
+])
+def test_only_allowlisted_characters_reach_the_screen(text, expected):
+    for pieces in _splits(text):
+        assert _stream(pieces)[0] == expected, pieces
