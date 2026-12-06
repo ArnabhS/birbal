@@ -494,7 +494,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     def calculate(name: str, label: str, expression: str, inputs: dict[str, float],
                   unit: Literal["rupees", "percent", "months", "years", "count", "times", "number"]) -> dict:
-        def refuse(reason: str, message: str, **extra) -> dict:
+        def refuse(reason: str, message: str) -> dict:
             log("calculate", unit=unit, inputs=len(inputs or {}), refused=reason)
             return {"error": message}
 
@@ -537,7 +537,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                 deal_view = {k: v for k, v in deal().items() if k != "results"}
                 saved = {k: numbers[k] for k in used if k in results and numbers[k] == results[k]}
                 explicit = {k: v for k, v in numbers.items() if k not in saved}
-                unheard = heard_inputs(explicit, heard_text, lang_in, deal_view)
+                unheard = heard_inputs(explicit, heard_text, lang_in, deal())
                 if unheard:
                     return refuse("unheard", "these inputs were never said, saved or worked out: "
                                              + ", ".join(sorted(unheard)) + ". Ask the user instead of guessing.")
@@ -548,7 +548,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         if heard_text is not None:
             from .parser import lexicon
             if not lexicon.for_lang(lang_in):
-                unverified = digits_unfound(explicit, heard_text, deal_view)
+                unverified = digits_unfound(explicit, heard_text, deal())
         funcs = sorted(calls)
         log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-",
             unverified=len(unverified))

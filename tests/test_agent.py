@@ -1090,3 +1090,10 @@ def test_websocket_numbers_arrive_as_code_produced_text(with_llm, monkeypatch):
     deltas = "".join(e["text"] for e in events if e["type"] == "ask_delta")
     assert deltas == "Saal ka 36% hai."
     assert events[-1]["text"] == "Saal ka 36% hai."
+
+
+def test_an_input_equal_to_an_earlier_result_counts_as_heard(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {"results": {"valuation": 8000000}}}
+    out = _tools(session, fresh_store, "what about the round")["calculate"].invoke(
+        {"name": "tenth", "label": "T", "unit": "rupees", "expression": "v / 10", "inputs": {"v": 8000000}})
+    assert out == {"shown": True} and session["deal"]["results"]["tenth"] == 800000
