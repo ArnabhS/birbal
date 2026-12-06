@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import math
-import re
 from typing import Callable
 
 from backend import calculator
@@ -133,16 +132,24 @@ def _walk(node: ast.AST, inputs: dict[str, float]) -> float:
     raise FormulaError("this kind of expression is not allowed")
 
 
+def _parse(expression: str) -> ast.Expression:
+    # Comments, line continuations and control characters could make the text
+    # people read differ from what is computed, so they are refused outright.
+    if "#" in expression or "\\" in expression or any(ord(c) < 32 or ord(c) == 127 for c in expression):
+        raise FormulaError("formula has characters that are not allowed")
+    try:
+        return ast.parse(expression.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        raise FormulaError("cannot read the formula") from error
+
+
 def evaluate(expression: str, inputs: dict[str, float]) -> float:
     """Compute `expression` over `inputs`; raise FormulaError if it is unsafe or fails."""
     if len(expression) > MAX_CHARS:
         raise FormulaError("formula too long")
     if len(inputs) > MAX_INPUTS:
         raise FormulaError("too many inputs")
-    try:
-        tree = ast.parse(expression.strip(), mode="eval")
-    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
-        raise FormulaError("cannot read the formula") from error
+    tree = _parse(expression)
     try:
         result = _walk(tree, inputs)
     except (ZeroDivisionError, OverflowError, ValueError, RecursionError, TypeError) as error:
@@ -154,7 +161,32 @@ def evaluate(expression: str, inputs: dict[str, float]) -> float:
     return result
 
 
+_SIGNS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "×", ast.Div: "÷", ast.Mod: "mod", ast.Pow: "^"}
+
+
+def _show(node: ast.AST, shown: dict[str, str]) -> str:
+    if isinstance(node, ast.Expression):
+        return _show(node.body, shown)
+    if isinstance(node, ast.Constant):
+        return str(node.value)
+    if isinstance(node, ast.Name):
+        return shown.get(node.id, node.id)
+    if isinstance(node, ast.UnaryOp):
+        return ("-" if isinstance(node.op, ast.USub) else "+") + _wrap(node.operand, shown)
+    if isinstance(node, ast.BinOp):
+        sign = _SIGNS[type(node.op)]
+        return f"{_wrap(node.left, shown)} {sign} {_wrap(node.right, shown)}"
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return f"{node.func.id}({', '.join(_show(a, shown) for a in node.args)})"
+    raise FormulaError("this kind of expression is not allowed")
+
+
+def _wrap(node: ast.AST, shown: dict[str, str]) -> str:
+    text = _show(node, shown)
+    return f"({text})" if isinstance(node, (ast.BinOp, ast.UnaryOp)) else text
+
+
 def pretty(expression: str, shown: dict[str, str]) -> str:
-    """The formula as people read it: inputs by their display text, × and ÷ for * and /."""
-    text = re.sub(r"[A-Za-z_]\w*", lambda m: shown.get(m.group(0), m.group(0)), expression)
-    return text.replace("**", "^").replace("*", "×").replace("/", "÷")
+    """The formula as people read it, built from the same parse `evaluate` uses:
+    inputs by their display text (never function names), × and ÷ for * and /."""
+    return _show(_parse(expression), shown)
