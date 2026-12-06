@@ -39,6 +39,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat": "{extra} zyada lautana. Saal ka {annual}% hai.",
         "flat_no_months": "{extra} zyada lautana.",
         "ask_period": "Poochho: mahine ka ya saal ka?",
+        "needs_ai": "Is tarah ki deal ke liye AI key chahiye",
         "ask_amount": "Poochho: kul kitna dena hai?",
         "ask_principal": "Poochho: kitne paise milenge?",
         "ask_rate": "Poochho: byaaj kitna lagega?",
@@ -71,6 +72,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat": "{extra} ज़्यादा लौटाना। साल का {annual}% है।",
         "flat_no_months": "{extra} ज़्यादा लौटाना।",
         "ask_period": "पूछो: महीने का या साल का?",
+        "needs_ai": "इस तरह की डील के लिए AI key चाहिए",
         "ask_amount": "पूछो: कुल कितना देना है?",
         "ask_principal": "पूछो: कितने पैसे मिलेंगे?",
         "ask_rate": "पूछो: ब्याज कितना लगेगा?",
@@ -103,6 +105,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat": "{extra} extra to repay. That's {annual}% a year.",
         "flat_no_months": "{extra} extra to repay.",
         "ask_period": "Ask: per month or per year?",
+        "needs_ai": "This kind of deal needs an AI key",
         "ask_amount": "Ask: how much in total?",
         "ask_principal": "Ask: how much will I get?",
         "ask_rate": "Ask: how much interest?",
@@ -135,6 +138,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat": "{extra} বেশি ফেরত। বছরে {annual}%।",
         "flat_no_months": "{extra} বেশি ফেরত।",
         "ask_period": "জিজ্ঞেস করুন: মাসে না বছরে?",
+        "needs_ai": "এই ধরনের ডিলের জন্য AI কী লাগবে",
         "ask_amount": "জিজ্ঞেস করুন: মোট কত দিতে হবে?",
         "ask_principal": "জিজ্ঞেস করুন: কত টাকা পাবেন?",
         "ask_rate": "জিজ্ঞেস করুন: সুদ কত?",
@@ -378,6 +382,14 @@ def compose_question(missing: str, deal: dict, lang: str) -> dict:
         "speak": spoken,
         "bars": None,
     }
+
+
+def compose_needs_ai(lang: str) -> dict:
+    """The card for a demo that only an AI key can run (a deal that is not a loan)."""
+    lang = template_lang(lang)
+    display, spoken = _fill(lang, "needs_ai", {}, {})
+    return {"type": "question", "event": "needs_ai", "lang": lang, "missing": None, "heard": "",
+            "headline": display, "lines": [], "say": None, "speak": spoken, "bars": None}
 
 
 # --- deal memory: receipts, payments, balance, claims -------------------------------

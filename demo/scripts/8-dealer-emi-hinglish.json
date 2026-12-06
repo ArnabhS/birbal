@@ -1,0 +1,28 @@
+{
+  "id": "8-dealer-emi-hinglish",
+  "lang": "hi-Latn",
+  "title": "Dealer's zero percent EMI on a phone",
+  "needs_ai": true,
+  "voices": {
+    "user": "male",
+    "lender": "female"
+  },
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "Yeh phone athaavan hazaar ka hai. Zero percent byaaj, bas do hazaar file charge."
+    },
+    {
+      "speaker": "user",
+      "text": "EMI kitni hogi?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Barah mahine, har mahine paanch hazaar."
+    },
+    {
+      "speaker": "user",
+      "text": "Theek hai, sochke batata hoon."
+    }
+  ]
+}

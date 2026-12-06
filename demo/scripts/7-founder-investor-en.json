@@ -1,0 +1,28 @@
+{
+  "id": "7-founder-investor-en",
+  "lang": "en",
+  "title": "Founder and investor: ten lakh for ten percent",
+  "needs_ai": true,
+  "voices": {
+    "user": "female",
+    "lender": "male"
+  },
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "I can put in ten lakh rupees for ten percent of your company."
+    },
+    {
+      "speaker": "user",
+      "text": "Is that pre-money or post-money?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Post-money."
+    },
+    {
+      "speaker": "user",
+      "text": "Okay, let me think about it."
+    }
+  ]
+}

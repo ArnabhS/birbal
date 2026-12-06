@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import { LANGUAGES, t } from "../lib/i18n.js";
 import { Icon } from "./Chrome.jsx";
 
-export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
+/** Demos for deals that are not loans run only through the AI, with every kind of deal on. */
+export const aiKindsReady = (config) => !!(config?.llm?.provider && config?.llm?.all_kinds);
+
+export function DemoPanel({ lang, samples, aiReady, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
   const [text, setText] = useState("");
   const input = useRef(null);
   useEffect(() => {
@@ -28,21 +31,28 @@ export function DemoPanel({ lang, samples, playing, paused, onPause, onPlay, onS
       <h3 className="label m-0 mt-4 text-ink">{t(lang, "playDeal")}</h3>
       <p className="m-0 mt-1 font-serif text-[15px] italic leading-snug text-ink-soft lg:text-base">{t(lang, "playDealHint")}</p>
       <ul className="my-2 grid list-none gap-1.5 p-0">
-        {samples.map((sample) => (
+        {samples.map((sample) => {
+          const locked = !!sample.needs_ai && !aiReady;
+          return (
           <li key={sample.id}>
             <button
               type="button"
+              disabled={locked}
               onClick={() => onPlay(sample)}
-              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
+              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-paper disabled:hover:text-ink lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
             >
               <span aria-hidden="true" className="grid h-7 w-7 flex-none place-items-center rounded-full bg-sindoor lg:h-8 lg:w-8">
                 <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
               </span>
-              <span className="flex-1">{sample.title}</span>
+              <span className="flex-1">
+                {sample.title}
+                {locked && <span className="mt-0.5 block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, "needsAiKind")}</span>}
+              </span>
               <span className="flex-none font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-ink-soft lg:text-[11px] lg:tracking-[0.1em] group-hover:text-paper/75">{label(sample.lang)}</span>
             </button>
           </li>
-        ))}
+          );
+        })}
       </ul>
       {playing && (
         <div className="flex justify-center gap-3">

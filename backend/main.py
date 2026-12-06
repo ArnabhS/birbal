@@ -86,6 +86,8 @@ def feature_config() -> dict:
             "gemini": llm.gemini_configured(),
             "groq": llm.groq_configured(),
             "openrouter": llm.openrouter_configured(),
+            # True when the agent saves any kind of deal (MONEY_KINDS=all): the non-loan demos need it.
+            "all_kinds": agent.all_kinds_on(),
         },
     }
 
@@ -455,8 +457,14 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         switched = heard_lang != session["lang"]
         session["lang"] = heard_lang
         waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
-        # Demo script lines always go to the rules: they play exactly as written and tested.
-        use_ai = agent.available() and not waiting and not msg.get("demo")
+        # Demo script lines go to the rules: they play exactly as written and tested. The
+        # non-loan demos (`demo_ai`) are the exception: only the AI can run them, so without
+        # an AI key (or MONEY_KINDS=all) they get a "needs an AI key" card.
+        if msg.get("demo") and msg.get("demo_ai") and not (agent.available() and agent.all_kinds_on()):
+            return {"type": "result", "id": msg.get("id"), "transcript": text, "highlights": [],
+                    "deal": public_deal(session.get("deal") or {}), "confidence": "needs_ai",
+                    "whisper": whispers.compose_needs_ai(session["lang"]), "timings": {}, "server_ms": 0}
+        use_ai = agent.available() and not waiting and (not msg.get("demo") or bool(msg.get("demo_ai")))
         reply = ai_turn(session, text) if use_ai else run_live(session, text)
         reply["id"] = msg.get("id")
         if switched:
@@ -621,6 +629,8 @@ async def live_socket(websocket: WebSocket) -> None:
                 msg[field] = raw_msg[field][:32]
         if raw_msg.get("demo") is True:  # a demo script line: answered by the rules
             msg["demo"] = True
+            if raw_msg.get("demo_ai") is True:  # a non-loan demo: the AI answers it
+                msg["demo_ai"] = True
         for field in ("id", "deal_id"):
             value = raw_msg.get(field)
             if isinstance(value, (int, str)) and not isinstance(value, bool):
@@ -658,7 +668,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 continue
             kind = msg.get("type")
             ai_text = None
-            if kind == "utterance" and agent.available() and not msg.get("demo"):
+            if kind == "utterance" and agent.available() and (not msg.get("demo") or (msg.get("demo_ai") and agent.all_kinds_on())):
                 # What arrived while we were busy, up to MAX_INBOX in all: the queue and
                 # this backlog together stay bounded (the reader waits when the queue fills).
                 while not inbox.empty() and len(backlog) < MAX_INBOX:
