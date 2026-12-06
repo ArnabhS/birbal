@@ -105,9 +105,13 @@ _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
 _NUM = r"[0-9०-९০-৯]+(?:[.,][0-9०-९০-৯]+)*"
 _AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
 # A number at the end of a token that a scale word could still follow: "1", "1 हज़ार ",
-# "1 lakh 20 ha". The last group is a word in progress.
-_AMOUNT_TAIL = re.compile(rf"[0-9०-९০-৯][0-9०-९০-৯.,:/]*(?:\s*(?:{_SCALE}|[0-9०-९০-৯][0-9०-९০-৯.,:/]*))*"
-                          r"\s*([A-Za-z\u0900-\u0965\u0970-\u09E5\u09F0-\u09FF]*)$", re.I)
+# "1 lakh 20 ha". The last group is a word in progress. Every quantifier is possessive
+# (nothing is given back), so the model's own digits can never make it backtrack, and
+# it only looks at the last MAX_NUMBER_TAIL characters.
+_DIGITS_RUN = r"[0-9०-९০-৯][0-9०-९০-৯.,:/]*+"
+_AMOUNT_TAIL = re.compile(rf"{_DIGITS_RUN}(?:\s*+(?:{_SCALE}|{_DIGITS_RUN}))*+"
+                          r"\s*+([A-Za-z\u0900-\u0965\u0970-\u09E5\u09F0-\u09FF]*+)$", re.I)
+MAX_NUMBER_TAIL = 64  # a held number longer than this is let go at once
 
 
 def _scale_value(word: str) -> float:
@@ -149,9 +153,11 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
 def _amount_tail(text: str) -> int | None:
     """Where a number that may still go on (a scale word or its next part to come)
     starts at the end of `text`, or None."""
-    m = _AMOUNT_TAIL.search(text)
-    if not m:
-        return None
+    window = max(0, len(text) - MAX_NUMBER_TAIL)
+    m = _AMOUNT_TAIL.search(text, window)
+    if not m or (m.start() == window and window and not text[window - 1].isspace()
+                 and _is_word_char(text[window - 1])):
+        return None  # none, or longer than the window: let it go now
     word = m.group(1).lower()
     if word and not any(w.lower().startswith(word) for w in SCALE_WORDS):
         return None
