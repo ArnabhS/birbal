@@ -375,12 +375,13 @@ def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
                     _known_numbers(deal, allow_constants))
 
 
-def digits_unfound(inputs: dict[str, float], heard: str, deal: dict) -> list[str]:
+def digits_unfound(inputs: dict[str, float], heard: str, deal: dict,
+                   allow_constants: bool = True) -> list[str]:
     """For languages without our lexicon: names whose value is not written as digits
     (ASCII, Devanagari or Bengali) in the heard text. Weaker than `heard_inputs`, so
     the caller marks such a result unverified rather than refusing it."""
     said = [n for n in (_to_number(m) for m in _MODEL_DIGITS.findall(heard)) if n is not None]
-    return _unfound(inputs, said, _known_numbers(deal, True))
+    return _unfound(inputs, said, _known_numbers(deal, allow_constants))
 
 
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
@@ -534,10 +535,9 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                 numbers[key] = float(results[key])
             numbers = {k: v for k, v in numbers.items() if k in used}
             if heard_text is not None:
-                deal_view = {k: v for k, v in deal().items() if k != "results"}
                 saved = {k: numbers[k] for k in used if k in results and numbers[k] == results[k]}
                 explicit = {k: v for k, v in numbers.items() if k not in saved}
-                unheard = heard_inputs(explicit, heard_text, lang_in, deal())
+                unheard = heard_inputs(explicit, heard_text, lang_in, deal(), allow_constants=False)
                 if unheard:
                     return refuse("unheard", "these inputs were never said, saved or worked out: "
                                              + ", ".join(sorted(unheard)) + ". Ask the user instead of guessing.")
@@ -548,7 +548,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         if heard_text is not None:
             from .parser import lexicon
             if not lexicon.for_lang(lang_in):
-                unverified = digits_unfound(explicit, heard_text, deal())
+                unverified = digits_unfound(explicit, heard_text, deal(), allow_constants=False)
         funcs = sorted(calls)
         log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-",
             unverified=len(unverified))

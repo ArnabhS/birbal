@@ -213,6 +213,57 @@ def _has_input(node: ast.AST) -> bool:
     return any(_has_input(child) for child in ast.iter_child_nodes(node))
 
 
+_FACTORS = [f for c in (1, 2, 4, 12, 52, 365)
+            for f in (c, 1 / c, c / 100, 100 / c, c * 100, 1 / (c * 100))]
+
+
+def _close(value: float, pool) -> bool:
+    return any(abs(value - p) <= 1e-9 * max(1.0, abs(p)) for p in pool)
+
+
+def _run(node: ast.AST, kinds: tuple, sign: int, out: list) -> None:
+    """Flatten a run of one operator family (`* /` or `+ -`) into (operand, sign) pairs."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, kinds):
+        _run(node.left, kinds, sign, out)
+        flips = isinstance(node.op, (ast.Div, ast.Sub))
+        _run(node.right, kinds, -sign if flips else sign, out)
+    else:
+        out.append((node, sign))
+
+
+def _runs_ok(node: ast.AST) -> bool:
+    """Constants chained in one run must fold to a plain conversion factor (for * and /)
+    or a plain constant (for + and -): `a * 100 * 100` and `a + 100 + 100` are refused."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div, ast.Add, ast.Sub)):
+        multiplicative = isinstance(node.op, (ast.Mult, ast.Div))
+        kinds = (ast.Mult, ast.Div) if multiplicative else (ast.Add, ast.Sub)
+        operands: list = []
+        _run(node, kinds, 1, operands)
+        folded = 1.0 if multiplicative else 0.0
+        count = 0
+        for leaf, sign in operands:
+            if _has_input(leaf):
+                if not _runs_ok(leaf):
+                    return False
+                continue
+            try:
+                value = _walk(leaf, {})
+            except (FormulaError, ArithmeticError, ValueError, TypeError):
+                return False
+            count += 1
+            if multiplicative:
+                folded *= value if sign > 0 else 1 / value if value else float("nan")
+            else:
+                folded += value * sign
+        if count:
+            if multiplicative and not _close(abs(folded), _FACTORS):
+                return False
+            if not multiplicative and not (_close(folded, CONSTANTS) or _close(-folded, CONSTANTS)):
+                return False
+        return True
+    return all(_runs_ok(child) for child in ast.iter_child_nodes(node))
+
+
 def constant_parts_ok(expression: str) -> bool:
     """False if any part made only of numbers (no input names) works out to something
     other than a plain constant: `a * (100 * 100)` would otherwise make up a factor."""
@@ -228,4 +279,4 @@ def constant_parts_ok(expression: str) -> bool:
             return False
         if value not in CONSTANTS and not (isinstance(node, ast.UnaryOp) and -value in CONSTANTS):
             return False
-    return True
+    return _runs_ok(tree)

@@ -1095,5 +1095,13 @@ def test_websocket_numbers_arrive_as_code_produced_text(with_llm, monkeypatch):
 def test_an_input_equal_to_an_earlier_result_counts_as_heard(fresh_store):
     session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {"results": {"valuation": 8000000}}}
     out = _tools(session, fresh_store, "what about the round")["calculate"].invoke(
-        {"name": "tenth", "label": "T", "unit": "rupees", "expression": "v / 10", "inputs": {"v": 8000000}})
-    assert out == {"shown": True} and session["deal"]["results"]["tenth"] == 800000
+        {"name": "tenth", "label": "T", "unit": "rupees", "expression": "v / 100", "inputs": {"v": 8000000}})
+    assert out == {"shown": True} and session["deal"]["results"]["tenth"] == 80000
+
+
+def test_an_input_equal_to_a_constant_still_has_to_be_heard(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    call = {"name": "scaled", "label": "S", "unit": "number", "expression": "a * factor",
+            "inputs": {"a": 500000, "factor": 100}}
+    assert "error" in _tools(session, fresh_store, "five lakh")["calculate"].invoke(call)
+    assert _tools(session, fresh_store, "five lakh, 100 times")["calculate"].invoke(call) == {"shown": True}
