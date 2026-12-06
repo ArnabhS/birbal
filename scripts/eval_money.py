@@ -9,11 +9,14 @@ MONEY_KINDS=all, in a fresh session and a throwaway SQLite store. Words are neve
 logged unless LOG_TRANSCRIPTS=1.
 
 Metrics (totals are hits / expected):
-  figures_right        each expected figure is found, within 0.5% or 1 rupee, among the deal's
-                       results, the loan cost figures, or a calculation card's figure. Matched by
+  figures_right        each expected figure is found, within 0.5% (or 1 rupee when the
+                       expected value is 100+), among the deal's results, computed cost figures
+                       (interest, rates, total, extra; not input echoes), or a calculation card's figure. Matched by
                        value, not name: the model picks the names of figures it works out.
-  asked_when_unclear   each expected term is in the deal's `unclear` list (names equal or one
-                       contains the other), or a question card was shown in that conversation.
+  asked_when_unclear   per conversation with asks: a question card was shown or `unclear` is
+                       non-empty, and no expected-unclear term got a value in the saved terms.
+  asked_term_matched   stricter, per expected term: an `unclear` entry shares a word with the term
+                       (split on "_") or with the conversation's optional `ask_words` synonyms.
   silent_on_small_talk each turn in silent_turns gave no answer text and no card.
   digits_dropped       digits the server stripped from the model's own text, read from the
                        ask.end event stream_answer logs (obs.event is wrapped to count them).
@@ -25,6 +28,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -45,8 +49,11 @@ LOAN_FIELDS = ("principal", "rate_value", "instalment", "instalment_count", "dur
                "deduction", "total_repayable")
 
 
-def close(a, b) -> bool:
-    return abs(a - b) <= max(1.0, 0.005 * abs(b))
+def close(got, want) -> bool:
+    """Within 0.5% relative, or within 1 rupee when the expected value is 100 or more."""
+    if abs(got - want) <= 0.005 * abs(want):
+        return True
+    return abs(want) >= 100 and abs(got - want) <= 1.0
 
 
 def number_in(text) -> float | None:
@@ -62,9 +69,14 @@ def numeric(v) -> float | None:
     return number_in(v)
 
 
+# Computed cost figures only: input echoes (principal, months, count, instalment) are left out.
+COMPUTED = ("interest", "annual_rate", "effective_rate", "total", "extra", "bank_interest")
+
+
 def found_figures(deal: dict, cards: list[dict]) -> list[float]:
     values = [numeric(v) for v in (deal.get("results") or {}).values()]
-    values += [numeric(v) for v in agent.cost_figures(deal).values()]
+    costs = agent.cost_figures(deal)
+    values += [numeric(costs[k]) for k in COMPUTED if k in costs]
     values += [number_in(c.get("figure")) for c in cards if c.get("type") == "calc"]
     return [v for v in values if v is not None]
 
@@ -85,43 +97,69 @@ def term_matches(expected, values: list) -> bool:
     return False
 
 
-def asked(term: str, deal: dict, cards: list[dict]) -> bool:
-    if any(c.get("type") == "question" for c in cards):
-        return True
-    return any(term in (u.get("term") or "") or (u.get("term") or "") in term
-               for u in deal.get("unclear") or [] if u.get("term"))
+def words(name: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", (name or "").lower()) if w}
 
 
-async def play(conv: dict, dropped: list[int]) -> dict:
+def ask_vocabulary(conv: dict) -> set[str]:
+    out = set(w.lower() for w in conv.get("ask_words") or [])
+    for term in conv["expect"].get("asks") or []:
+        out |= words(term)
+    return out
+
+
+def asked_when_unclear(conv: dict, deal: dict, cards: list[dict]) -> bool:
+    """A question card or an unclear entry exists, and no expected-unclear term got a value."""
+    shown = any(c.get("type") == "question" for c in cards) or bool(deal.get("unclear"))
+    vocab = ask_vocabulary(conv)
+    for t in deal.get("terms") or []:
+        if t.get("value") not in (None, "", "unknown") and words(t.get("name")) & vocab:
+            return False
+    for key in LOAN_FIELDS + ("rate_period",):
+        if deal.get(key) not in (None, "", "unknown") and words(key) & vocab:
+            return False
+    return shown
+
+
+def asked_term(term: str, conv: dict, deal: dict) -> bool:
+    vocab = words(term) | set(w.lower() for w in conv.get("ask_words") or [])
+    return any(words(u.get("term")) & vocab for u in deal.get("unclear") or [])
+
+
+async def play(conv: dict) -> dict:
     session = {"id": "eval-" + conv["id"], "owner": "eval-" + conv["id"], "lang": conv["lang"],
                "deal": {}, "memory": {}, "history": []}
     store = get_store()
-    turns, all_cards, errors = [], [], 0
+    turns, all_cards = [], []
     for i, turn in enumerate(conv["turns"]):
         text, answer, cards, error = turn["text"], "", [], None
         async for ev in agent.stream_answer(session, text, store, log_id=(session["id"], i)):
             if ev["type"] == "ask_end":
                 answer, cards, error = ev.get("text") or "", ev.get("cards") or [], ev.get("error")
-        errors += bool(error)
         all_cards += cards
-        turns.append({"answer": bool(answer.strip()), "cards": len(cards)})
+        turns.append({"answer": bool(answer.strip()), "cards": len(cards), "error": bool(error)})
         session["history"].append(("user", text))
         said = " ".join([answer] + [c.get("speak") or "" for c in cards]).strip()
         if said:
             session["history"].append(("assistant", said))
-    return {"deal": session["deal"], "cards": all_cards, "turns": turns, "errors": errors}
+    return {"deal": session["deal"], "cards": all_cards, "turns": turns,
+            "errors": sum(t["error"] for t in turns)}
 
 
 def score(conv: dict, run: dict) -> dict:
+    """An errored conversation (a provider failure, or an exception) misses every metric it touches."""
     expect, deal, cards = conv["expect"], run["deal"], run["cards"]
+    bad = bool(run["errors"])
     have = found_figures(deal, cards)
-    figures = [any(close(v, float(want)) for v in have) for want in (expect.get("figures") or {}).values()]
-    asks = [asked(t, deal, cards) for t in expect.get("asks") or []]
+    figures = [not bad and any(close(v, float(want)) for v in have)
+               for want in (expect.get("figures") or {}).values()]
+    asks = [not bad and asked_when_unclear(conv, deal, cards)] if expect.get("asks") else []
+    matched = [not bad and asked_term(t, conv, deal) for t in expect.get("asks") or []]
     values = saved_values(deal)
-    terms = [term_matches(v, values) for v in (expect.get("terms") or {}).values()]
-    silent = [not (run["turns"][i]["answer"] or run["turns"][i]["cards"])
+    terms = [not bad and term_matches(v, values) for v in (expect.get("terms") or {}).values()]
+    silent = [not run["turns"][i]["error"] and not (run["turns"][i]["answer"] or run["turns"][i]["cards"])
               for i in expect.get("silent_turns") or []]
-    return {"figures": figures, "asks": asks, "terms": terms, "silent": silent}
+    return {"figures": figures, "asks": asks, "matched": matched, "terms": terms, "silent": silent}
 
 
 def main() -> int:
@@ -148,30 +186,40 @@ def main() -> int:
 
     obs.event = counting
 
-    totals = {k: [0, 0] for k in ("figures_right", "asked_when_unclear", "silent_on_small_talk", "terms")}
+    keys = ("figures_right", "asked_when_unclear", "asked_term_matched", "silent_on_small_talk", "terms")
+    totals = {k: [0, 0] for k in keys}
     failures = 0
-    for n, conv in enumerate(convs):
-        if n and args.pause:
-            time.sleep(args.pause)
-        before = dropped[0]
-        started = time.perf_counter()
-        run = asyncio.run(play(conv, dropped))
-        s = score(conv, run)
-        for key, vals in (("figures_right", s["figures"]), ("asked_when_unclear", s["asks"]),
-                          ("silent_on_small_talk", s["silent"]), ("terms", s["terms"])):
-            totals[key][0] += sum(vals)
-            totals[key][1] += len(vals)
-        failures += run["errors"]
-        part = lambda hits: f"{sum(hits)}/{len(hits)}"  # noqa: E731
-        print(f"{conv['id']:<38} {conv['category']:<16} figures {part(s['figures'])} "
-              f"asked {part(s['asks'])} silent {part(s['silent'])} terms {part(s['terms'])} "
-              f"dropped {dropped[0] - before} errors {run['errors']} "
-              f"{round(time.perf_counter() - started)}s")
+    try:
+        for n, conv in enumerate(convs):
+            if n and args.pause:
+                time.sleep(args.pause)
+            before = dropped[0]
+            started = time.perf_counter()
+            try:
+                run = asyncio.run(play(conv))
+            except Exception as err:  # one bad conversation never stops the run
+                run = {"deal": {}, "cards": [], "errors": 1,
+                       "turns": [{"answer": False, "cards": 0, "error": True}] * len(conv["turns"])}
+                print(f"  {conv['id']}: {type(err).__name__}")
+            s = score(conv, run)
+            for key, vals in zip(keys, (s["figures"], s["asks"], s["matched"], s["silent"], s["terms"])):
+                totals[key][0] += sum(vals)
+                totals[key][1] += len(vals)
+            failures += run["errors"]
+            part = lambda hits: f"{sum(hits)}/{len(hits)}"  # noqa: E731
+            print(f"{conv['id']:<38} {conv['category']:<16} figures {part(s['figures'])} "
+                  f"asked {part(s['asks'])} term {part(s['matched'])} silent {part(s['silent'])} "
+                  f"terms {part(s['terms'])} dropped {dropped[0] - before} "
+                  f"{'ERR ' if run['errors'] else ''}{round(time.perf_counter() - started)}s")
+    finally:
+        obs.event = original
+        shutil.rmtree(TMP, ignore_errors=True)
     print("-" * 60)
     for key, (hit, want) in totals.items():
-        print(f"{key:<22} {hit}/{want}")
+        pct = f"{round(100 * hit / want)}%" if want else "n/a"
+        print(f"{key:<22} {hit}/{want}  {pct}")
     print(f"{'digits_dropped':<22} {dropped[0]}")
-    print(f"{'turns_with_ai_error':<22} {failures}")
+    print(f"{'errors':<22} {failures}")
     return 0
 
 
