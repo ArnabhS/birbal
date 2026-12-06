@@ -104,30 +104,39 @@ function Earbuds({ className = "" }) {
 const NAV = [["#earbuds", "Earbuds"], ["#language", "Auto language"], ["#languages", "Languages"], ["#how", "How it works"], ["#trust", "Trust"]];
 
 function Nav() {
-  const [solid, setSolid] = useState(false);
+  const [solid, setSolid] = useState(false); // past the hero: the white pill, with the button
+  const [lifted, setLifted] = useState(false); // scrolling inside the hero: just a light blur
   useEffect(() => {
-    const on = () => setSolid(window.scrollY > 24);
-    on(); window.addEventListener("scroll", on, { passive: true });
-    return () => window.removeEventListener("scroll", on);
+    const on = () => {
+      const hero = document.getElementById("hero");
+      const end = (hero ? hero.offsetHeight : window.innerHeight) - 96;
+      setLifted(window.scrollY > 24);
+      setSolid(window.scrollY > end);
+    };
+    on(); window.addEventListener("scroll", on, { passive: true }); window.addEventListener("resize", on);
+    return () => { window.removeEventListener("scroll", on); window.removeEventListener("resize", on); };
   }, []);
-  // At the top: a full-width bar. After a scroll: it narrows into a floating navy pill.
+  // At the top: a transparent full-width bar. Past the hero: it narrows into a white floating pill and
+  // "Try our product" joins it (the hero has its own button until then).
   return (
     <header className="fixed inset-x-0 top-0 z-40 flex justify-center">
       <div
         style={{ maxWidth: solid ? 1100 : "100%", marginTop: solid ? 12 : 0, ...(solid ? {} : { paddingLeft: "clamp(20px, 3vw, 56px)", paddingRight: "clamp(12px, 3vw, 56px)" }) }}
-        className={`flex w-full items-center justify-between gap-3 py-2 pr-2 transition-[max-width,margin,border-radius,background-color,box-shadow,padding] duration-500 ease-out ${solid ? "backdrop-blur-xl" : ""} ${solid
-          ? "mx-3 rounded-full border border-rule bg-card/90 pl-5 shadow-float lg:pl-8"
-          : "rounded-none border-b border-transparent bg-transparent"}`}>
-        <a href="#top" aria-label="Birbal, back to top" className={`text-ink`}><Wordmark /></a>
+        className={`flex w-full items-center justify-between gap-3 py-2 pr-2 transition-[max-width,margin,border-radius,background-color,box-shadow,padding] duration-500 ease-out ${solid
+          ? "mx-3 rounded-full border border-rule bg-card/90 pl-5 shadow-float backdrop-blur-xl lg:pl-8"
+          : `rounded-none border-b bg-transparent ${lifted ? "border-rule/60 backdrop-blur-md" : "border-transparent"}`}`}>
+        <a href="#top" aria-label="Birbal, back to top" className="text-ink"><Wordmark /></a>
         <div className={solid ? "contents" : "flex items-center gap-3 lg:gap-6"}>
-        <nav aria-label="Sections" className="hidden items-center gap-1 lg:flex">
-          {NAV.map(([href, label]) => (
-            <a key={href} href={href} className={`rounded-full px-4 py-2 text-[15px] font-semibold transition-colors duration-300 text-ink-soft hover:bg-ink/5 hover:text-ink`}>{label}</a>
-          ))}
-        </nav>
-        <a href={APP} className={`btn !min-h-[44px] border-2 transition-colors duration-300 border-ink bg-ink text-paper hover:border-ledger hover:bg-ledger`}>
-          Try our product <ArrowRight size={16} strokeWidth={2.4} aria-hidden="true" />
-        </a>
+          <nav aria-label="Sections" className="hidden items-center gap-1 lg:flex">
+            {NAV.map(([href, label]) => (
+              <a key={href} href={href} className="rounded-full px-4 py-2 text-[15px] font-semibold text-ink-soft transition-colors duration-300 hover:bg-ink/5 hover:text-ink">{label}</a>
+            ))}
+          </nav>
+          {solid && (
+            <a href={APP} className="btn lp-pop !min-h-[44px] border-2 border-ink bg-ink text-paper transition-colors duration-300 hover:border-ledger hover:bg-ledger">
+              Try our product <ArrowRight size={16} strokeWidth={2.4} aria-hidden="true" />
+            </a>
+          )}
         </div>
       </div>
     </header>
@@ -365,7 +374,7 @@ function EarbudsStage() {
 function Hero() {
   const scripts = [["अ", "Hindi"], ["অ", "Bengali"], ["A", "English"], ["த", "Tamil"], ["+8", "more"]];
   return (
-    <section className="relative flex min-h-[100svh] flex-col overflow-hidden pt-[72px] lg:h-[100svh] lg:min-h-[580px]">
+    <section id="hero" className="relative flex min-h-[100svh] flex-col overflow-hidden pt-[72px] lg:h-[100svh] lg:min-h-[580px]">
       <div aria-hidden="true" className="pointer-events-none absolute -left-40 top-20 h-[520px] w-[520px] rounded-full bg-haldi/25 blur-3xl" />
       <div className="relative mx-auto grid w-full max-w-[1360px] flex-1 items-center gap-8 px-5 py-5 lg:grid-cols-[1.08fr_1fr] lg:gap-16 lg:px-10">
         <div>
