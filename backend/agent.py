@@ -89,6 +89,18 @@ def results_of(deal: dict) -> dict[str, dict]:
     return out
 
 
+def deal_placeholders(deal: dict, lang: str) -> dict[str, tuple[str, str]]:
+    """Placeholders the deal on screen already answers: its cost figures (the yearly
+    rate as soon as a rate and its period are known) and its verified results. Lets the
+    model say "{annual_rate}" in a later phrase without calling a tool again."""
+    lang = whispers.template_lang(lang)
+    values = {key: placeholder_forms(key, value, lang) for key, value in cost_figures(deal).items()}
+    for name, r in results_of(deal).items():
+        if not r["unverified"]:
+            values[name] = placeholder_forms(name, r["value"], lang, r["unit"])
+    return values
+
+
 def _result_numbers(deal: dict) -> set[float]:
     """Results our checks could trace to what was heard (unverified ones never count)."""
     return {r["value"] for r in results_of(deal).values() if not r["unverified"]}
@@ -102,6 +114,7 @@ def numbers_of(deal: dict) -> set[float]:
     found |= _result_numbers(deal)
     cost = calculator.deal_cost(deal) or {}
     found |= {float(v) for v in cost.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    found |= {float(v) for v in cost_figures(deal).values()}
     return found
 
 
@@ -170,6 +183,7 @@ class AnswerStream:
         self.display = ""
         self.spoken_sentence = ""
         self.after_money = False
+        self.after_percent = False  # "{annual_rate}%": the placeholder already has its "%"
         self.money_tail = ""
         self.digits_dropped = 0  # numbers the model wrote itself (removed)
 
@@ -197,6 +211,7 @@ class AnswerStream:
             display += d
             self.spoken_sentence += s
             self.after_money = name in MONEY_KEYS
+            self.after_percent = d.endswith("%")
         self.display += display
         return display, sentences
 
@@ -222,6 +237,9 @@ class AnswerStream:
             text = _CURRENCY_AFTER.sub("", self.money_tail)
             self.money_tail = ""
             self.after_money = False
+        if self.after_percent and text:
+            text = text[1:] if text.startswith("%") else text
+            self.after_percent = False
         text, self.num_tail = self.num_tail + text, ""
         tail = None if final else _TRAILING_NUMBER.search(text)
         if tail:  # "23" now, ",600" in the next token
@@ -291,8 +309,14 @@ FIGURE_KEYS = {"principal": "principal", "received": "received", "annual_rate": 
 def cost_figures(deal: dict) -> dict:
     """The deal's cost from calculator.py, keyed by placeholder name."""
     cost = calculator.deal_cost(deal) or {}
-    return {name: cost[key] for key, name in FIGURE_KEYS.items()
-            if isinstance(cost.get(key), (int, float))}
+    figures = {name: cost[key] for key, name in FIGURE_KEYS.items()
+               if isinstance(cost.get(key), (int, float))}
+    # A rate with its period already has a yearly rate, before any amount is said
+    # ("5% a month" is 60% a year).
+    if ("annual_rate" not in figures and _is_number(deal.get("rate_value"))
+            and deal.get("rate_period") in calculator.PERIODS_PER_YEAR):
+        figures["annual_rate"] = calculator.annual_rate(deal["rate_value"], deal["rate_period"])
+    return figures
 
 
 # "What if" words: terms in such a phrase are a question, not the deal.
@@ -1064,7 +1088,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
     first_token_timeout = llm.timeout_seconds()
     deal_before = dict(session.get("deal") or {})
     for provider, model in models:
-        values: dict[str, tuple[str, str]] = {}
+        values = deal_placeholders(deal_before, session["lang"])  # the tools add this turn's
         cards: dict[str, dict] = {}
         session["deal"] = dict(deal_before)
         allowed = numbers_of(deal_before)  # numbers our code produced: the model may quote them
