@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { en, t } from "../lib/i18n.js";
-import { cx, duration, inr } from "../lib/text.js";
+import { cx, duration, inr, isLoanKind, termValue } from "../lib/text.js";
 import { ReplyCard, TranscriptLine } from "./Cards.jsx";
 import { BirbalAvatar } from "./BirbalAvatar.jsx";
 import { Icon } from "./Chrome.jsx";
@@ -74,7 +74,33 @@ function Slot({ slot, lang }) {
   );
 }
 
+function TermRows({ deal, lang }) {
+  const unclear = new Set((deal.unclear || []).map((u) => u.term));
+  return (
+    <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2">
+      {deal.terms.map((term) => (
+        <div key={term.name} className="min-w-0 border-b border-dashed border-rule pb-1.5">
+          <dt className="label">
+            {term.label}
+            {term.unverified && <span className="ml-1.5 text-ink-soft">{t(lang, "unverified")}</span>}
+          </dt>
+          <dd className="m-0 mt-0.5 flex items-center gap-1">
+            <span className="poster break-words text-[22px] leading-none tabular-nums">{termValue(term.value, term.unit)}</span>
+            {unclear.has(term.name) && (
+              <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm text-ink">?</span>
+            )}
+          </dd>
+        </div>
+      ))}
+      {deal.terms.length === 0 && (deal.unclear || []).map((u) => (
+        <span key={u.term} className="font-serif text-base italic text-ink-soft">{t(lang, "notHeard")}</span>
+      ))}
+    </dl>
+  );
+}
+
 export function DealSheet({ deal, lang, onNewDeal }) {
+  const generic = !isLoanKind(deal.kind);
   return (
     <section aria-labelledby="sheet-title" className="pinned mt-5 px-4 pb-4 pt-3">
       <div className="mb-2 flex items-center justify-between border-b border-rule pb-2">
@@ -84,16 +110,19 @@ export function DealSheet({ deal, lang, onNewDeal }) {
           {t(lang, "newDealShort")}
         </button>
       </div>
-      <dl className="m-0 grid grid-cols-3">
-        {slots(deal, lang).map((slot) => <Slot key={slot.label} slot={slot} lang={lang} />)}
-      </dl>
+      {generic && <p className="label m-0 mb-2 text-ink">{deal.kind}</p>}
+      {generic ? <TermRows deal={{ ...deal, terms: deal.terms || [] }} lang={lang} /> : (
+        <dl className="m-0 grid grid-cols-3">
+          {slots(deal, lang).map((slot) => <Slot key={slot.label} slot={slot} lang={lang} />)}
+        </dl>
+      )}
     </section>
   );
 }
 
 export function hasTerms(deal) {
-  return Boolean(deal) && ["principal", "rate_value", "instalment", "price_per_gram", "total_repayable"]
-    .some((k) => deal[k] !== undefined);
+  return Boolean(deal) && (Boolean(deal.terms?.length) || ["principal", "rate_value", "instalment", "price_per_gram", "total_repayable"]
+    .some((k) => deal[k] !== undefined));
 }
 
 // --- first visit: the voice orb, front and centre -------------------------------------------

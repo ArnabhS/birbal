@@ -16,6 +16,19 @@ export function normWord(word) {
 /** 840 -> "840 ms", 1530 -> "1.5 s" */
 export const duration = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+/** Mirror of the backend's is_loan_kind: no kind, or any word of it is "loan". */
+export function isLoanKind(kind) {
+  if (!kind || !String(kind).trim()) return true;
+  return String(kind).toLowerCase().split(/\W+/).includes("loan");
+}
+
+/** A term's value shown by its unit, with Indian digit grouping. */
+export function termValue(value, unit) {
+  if (unit === "text" || typeof value !== "number") return String(value);
+  const n = Number.isInteger(value) ? value.toLocaleString("en-IN") : String(Math.round(value * 100) / 100);
+  return unit === "rupees" ? `₹${n}` : unit === "percent" ? `${n}%` : n;
+}
+
 export const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
 
 export function formatPct(x) {

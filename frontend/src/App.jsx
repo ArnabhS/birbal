@@ -16,13 +16,19 @@ import {
   speakAndWait, stopSpeaking,
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
-import { storageGet, storageSet, wisprClientId } from "./lib/text.js";
+import { isLoanKind, storageGet, storageSet, wisprClientId } from "./lib/text.js";
 import { ScribeSTT } from "./lib/scribe_stt.js";
 import { pauseCloud, resumeCloud, speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MEMORY_REFRESH = ["receipt_saved", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
+
+// The other person's role word: the lender in a loan, else what the server heard.
+function otherSideWord(deal, ui) {
+  if (isLoanKind(deal?.kind)) return t(ui, "lender");
+  return deal.other_side || t(ui, "roleOtherFallback");
+}
 
 export default function App() {
   const [lang, setLang] = useState(() => storageGet("birbal.lang") || defaultLanguage());
@@ -160,7 +166,7 @@ export default function App() {
     if (msg.lang && now.current.lang === "auto") setHeardLang(msg.lang);
     if (msg.deal) setDeal(msg.deal);
     if (msg.transcript) {
-      const speakerLabel = speaker ? t(now.current.ui, speaker === "lender" ? "lender" : "you") : "";
+      const speakerLabel = speaker ? speaker === "lender" ? otherSideWord(msg.deal, now.current.ui) : t(now.current.ui, "you") : "";
       setLines((ls) => [...ls, {
         id: io.current.lineId++, kind: "said", text: msg.transcript, highlights: msg.highlights, speakerLabel,
       }]);
