@@ -77,3 +77,18 @@ def test_home_tailoring_business_script():
     assert cards[1]["headline"] == "115% saal" and "₹5,000 zyada" in cards[1]["lines"][0]
     assert cards[3]["headline"] == "61% saal" and "₹3,000 zyada" in cards[3]["lines"][0]
     assert cards[4]["headline"] == "Toh tay hua: ₹15,000, ₹450 har hafte, 40 kist."
+
+
+def test_money_eval_file_is_well_formed():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    data = json.loads((root / "docs/eval/money_kinds.json").read_text(encoding="utf-8"))
+    cats = [c["category"] for c in data["conversations"]]
+    for cat in ["loan", "emi", "equity", "shop_credit", "profit_share", "supplier_credit", "compare", "small_talk"]:
+        assert cats.count(cat) >= 2, cat
+    assert len(cats) >= 24
+    for c in data["conversations"]:
+        assert c["turns"] and set(c["expect"]) <= {"terms", "asks", "figures", "silent_turns"}
+        assert all(t["speaker"] in ("user", "other") for t in c["turns"])
