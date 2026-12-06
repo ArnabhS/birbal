@@ -336,6 +336,14 @@ async def scribe_token(request: Request) -> JSONResponse:
     return JSONResponse(token, headers={"Cache-Control": "no-store"})
 
 
+def without_quotes(deal: dict) -> dict:
+    """The deal without any term's `quote` (heard words), which is never kept."""
+    if not isinstance(deal.get("terms"), list):
+        return deal
+    return {**deal, "terms": [{k: v for k, v in t.items() if k != "quote"} if isinstance(t, dict) else t
+                              for t in deal["terms"]]}
+
+
 def new_session(owner: str | None) -> dict:
     """A live session; with an owner cookie, the deal heard so far is restored."""
     sid = uuid.uuid4().hex
@@ -343,7 +351,7 @@ def new_session(owner: str | None) -> dict:
                "lang": "hi-Latn", "deal": {}, "memory": {}, "history": []}
     saved = get_store().load_live(owner, LIVE_DEAL_KEPT) if owner else None
     if saved:
-        session["deal"] = saved.get("deal") if isinstance(saved.get("deal"), dict) else {}
+        session["deal"] = without_quotes(saved["deal"]) if isinstance(saved.get("deal"), dict) else {}
         session["memory"] = saved.get("memory") if isinstance(saved.get("memory"), dict) else {}
     return session
 
@@ -351,10 +359,7 @@ def new_session(owner: str | None) -> dict:
 def save_session(session: dict) -> None:
     """Keep the deal heard so far (terms and receipt-flow state, never words)."""
     if session.get("has_owner_cookie"):
-        deal = {k: v for k, v in (session.get("deal") or {}).items() if k != "source_spans"}
-        if isinstance(deal.get("terms"), list):  # heard words (a term's quote) are never kept
-            deal["terms"] = [{k: v for k, v in t.items() if k != "quote"} if isinstance(t, dict) else t
-                             for t in deal["terms"]]
+        deal = without_quotes({k: v for k, v in (session.get("deal") or {}).items() if k != "source_spans"})
         get_store().save_live(session["owner"], {"deal": deal, "memory": session.get("memory") or {}})
 
 
