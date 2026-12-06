@@ -1727,3 +1727,47 @@ def test_streamed_indic_answer_is_shown_and_spoken_whole(lang, text, monkeypatch
     assert "".join(e["text"] for e in events if e["type"] == "ask_delta") == text
     assert events[-1]["text"] == text
     assert " ".join(e["speak"] for e in events if e["type"] == "ask_sentence") == text
+
+
+# --- spoken-style amounts: "1 हज़ार 600" is one number (session fix 2) -------------------
+
+@pytest.mark.parametrize("text,allowed,expected", [
+    # Allowed: the whole amount is kept, as written.
+    ("कुल 1 हज़ार 600 रुपये।", {1600}, "कुल 1 हज़ार 600 रुपये।"),
+    ("कुल 2 करोड़ रुपये।", {20000000}, "कुल 2 करोड़ रुपये।"),
+    ("Total 1 lakh 20 hazaar rupaye.", {120000}, "Total 1 lakh 20 hazaar rupaye."),
+    ("Total 1 lakh 20 hazaar 50 rupaye.", {120050}, "Total 1 lakh 20 hazaar 50 rupaye."),
+    ("Bas 20 hazaar.", {20000}, "Bas 20 hazaar."),
+    ("মোট ১ হাজার ৬০০ টাকা।", {1600}, "মোট ১ হাজার ৬০০ টাকা।"),
+    ("মোট 2 লাখ টাকা।", {200000}, "মোট 2 লাখ টাকা।"),
+    ("That is 1 million.", {1000000}, "That is 1 million."),
+    ("That is 3 crore.", {30000000}, "That is 3 crore."),
+    # Not allowed: the whole phrase goes, scale words included.
+    ("कुल 1 हज़ार 600 रुपये।", set(), "कुल  रुपये।"),
+    ("Total 1 lakh 20 hazaar rupaye.", {20}, "Total  rupaye."),
+    ("মোট ১ হাজার ৬০০ টাকা।", {600}, "মোট  টাকা।"),
+    ("That is 5 thousand.", set(), "That is ."),
+    # The longest reading that our code produced wins: 20,000, then 3 on its own.
+    ("20 हज़ार 3 रुपये सैकड़ा।", {20000, 3}, "20 हज़ार 3 रुपये सैकड़ा।"),
+    ("20 हज़ार 3 रुपये सैकड़ा।", {20000}, "20 हज़ार  रुपये सैकड़ा।"),
+])
+def test_a_number_with_a_scale_word_is_one_amount(text, allowed, expected):
+    assert _stream([text], allowed=allowed)[0] == expected
+    for pieces in _splits(text):
+        assert _stream(pieces, allowed=allowed)[0] == expected, pieces
+
+
+def test_a_dropped_spoken_amount_counts_once():
+    out = agent.AnswerStream({}, set())
+    out.feed("कुल 1 हज़ार 600 रुपये।")
+    out.finish()
+    assert out.digits_dropped == 1
+
+
+def test_digits_before_ordinary_words_are_released():
+    """A number held in case a scale word follows is let go once a different word comes."""
+    out = agent.AnswerStream({}, {36})
+    display, _ = out.feed("Rate 36")
+    assert display == "Rate "
+    display, _ = out.feed(" hai.")
+    assert display == "36 hai."
