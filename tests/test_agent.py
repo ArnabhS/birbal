@@ -220,9 +220,12 @@ def test_yes_with_nothing_waiting_shows_nothing(fresh_store, monkeypatch):
 def test_prompt_is_short_and_says_what_is_awaited():
     session = session_with_deal()
     prompt = agent.system_prompt(session)
-    assert len(prompt) < 1000 and "Waiting" not in prompt
+    assert len(prompt) < 1100 and "Waiting" not in prompt
+    assert "money conversation" in prompt and "loan deal" not in prompt
     session["memory"]["flow"] = {"lender_at": None, "user_at": None}
-    assert "Waiting for: the borrower to say yes" in agent.system_prompt(session)
+    assert "Waiting for: the user to confirm the receipt" in agent.system_prompt(session)
+    session["memory"] = {"pending_payment": {"amount": 600}}
+    assert "Waiting for: the other side to confirm the payment" in agent.system_prompt(session)
 
 
 def test_provider_needs_key_and_model(no_llm, monkeypatch):
@@ -1246,3 +1249,27 @@ def test_generic_only_deal_asks_no_loan_question(fresh_store, monkeypatch):
     out = tools["record_terms"].invoke({"kind": "equity investment", "terms": [
         _term("investment", 1000000, "ten lakh", "Investment", unit="rupees"), _term()]})
     assert cards == {} and out["complete"] and len(session["deal"]["terms"]) == 2
+
+
+def test_is_loan_kind_reads_any_loan_word():
+    for kind in (None, "", "loan", "Gold Loan", "personal-loan", "loan, gold"):
+        assert agent.is_loan_kind(kind), kind
+    for kind in ("equity investment", "vehicle EMI", "loaner"):
+        assert not agent.is_loan_kind(kind), kind
+
+
+def test_gold_loan_kind_shows_the_loan_card_like_no_kind(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    shown = []
+    for kind in ("gold loan", None):
+        session = _gen_session()
+        cards = {}
+        tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards,
+                                                     phrase="20000 at 3 rupaye sainkda")}
+        args = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred",
+                "rate_period": "unknown", "said_by": "other"}
+        if kind:
+            args["kind"] = kind
+        tools["record_terms"].invoke(args)
+        shown.append(cards.get("terms", {}).get("type"))
+    assert shown[0] and shown[0] == shown[1]
