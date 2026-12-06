@@ -863,3 +863,25 @@ def test_a_long_query_is_cleaned_fast(query):
 ])
 def test_the_query_loses_more_contact_and_name_forms(query, deal, expected):
     assert agent.clean_search_query(query, deal) == expected
+
+
+@pytest.mark.parametrize("snippet, value, quote, ok", [
+    ("A fee of.5% applies.", 5, "fee of.5%", False),
+    ("A fee of,500 applies.", 500, "fee of,500", False),
+    ("Fee Rs.5,000 per year.", 5000, "Rs.5,000", True),
+    ("Fee rs.5000 per year.", 5000, "rs.5000", True),
+    ("Fee INR.500 per year.", 500, "INR.500", True),
+    ("Fee Re.1 per gram.", 1, "Re.1", True),
+    ("Fee USD.20 a month.", 20, "USD.20", True),
+    ("Fee Rp.500 a day.", 500, "Rp.500", True),
+    ("Fee ₹.500 a day.", 500, "₹.500", True),
+    ("Fee Mrs.500 a day.", 500, "Mrs.500", False),
+])
+def test_a_point_before_a_web_number_is_fine_only_after_a_currency(fresh_store, with_search, monkeypatch,
+                                                                   snippet, value, quote, ok):
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards, results=[{**RESULT, "snippet": snippet}])
+    out = tools["calculate"].invoke({"name": "fee", "label": "Fee", "unit": "number",
+                                     "expression": "fee * 2", "inputs": {"fee": value},
+                                     "sources": {"fee": quote}})
+    assert (out == {"shown": True}) is ok, out
