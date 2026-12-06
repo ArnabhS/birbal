@@ -2225,3 +2225,49 @@ def test_a_rupee_term_in_a_foreign_currency_call_becomes_money(fresh_store, monk
                         label="Amount")]})
     term, = session["deal"]["terms"]
     assert term["unit"] == "money" and term["currency"] == "USD"
+
+
+# --- security review of round 1 -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("scale", [
+    "la​kh", "la­kh", "haz‍aar", "thou⁠sand",          # Latin
+    "हज़​ार", "ह­ज़ार", "ला‍ख",                             # Devanagari
+    "হা­জার", "হাজ‌ার", "লা​খ",                            # Bengali
+])
+def test_an_invisible_character_inside_a_scale_word_does_not_split_the_amount(scale):
+    text = f"kul 1 {scale} 600"
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, allowed={1, 600, 1000, 100000})
+        assert not any(c.isdigit() for c in display), (pieces, display)
+
+
+def test_a_joiner_inside_an_ordinary_word_is_kept():
+    text = "র‍্যাব"  # ZWJ for the ya-phala form, no scale word
+    assert _stream([text])[0] == text
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    ("kul 1{months} mahine", {1, 12}, "kul 12 mahine"),
+    ("kul 1{months} mahine", {12}, "kul 12 mahine"),
+    ("kul {months}1 mahine", {1, 12}, "kul 12 mahine"),
+    ("kul {months}1 mahine", {12}, "kul 12 mahine"),
+    ("kul {months}.5 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul 1 हज़ार{months} mahine", {1000, 12}, "kul 12 mahine"),
+    ("kul 1 {months} mahine", {1, 12}, "kul 1 12 mahine"),     # a space keeps them apart
+    ("kul {months}. Phir 1 baar.", {1, 12}, "kul 12. Phir 1 baar."),
+    ("{months}{months} mahine", {12}, "12 12 mahine"),          # two figures never glue
+])
+def test_a_model_digit_touching_a_placeholder_is_dropped(text, allowed, display):
+    for pieces in _splits(text):
+        d, sentences = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+
+
+@pytest.mark.parametrize("space", [" ", " ", " ", "　", " ", " ", " "])
+def test_every_non_ascii_space_between_digits_is_grouping(space):
+    text = f"kul 1{space}600 rupaye"
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, allowed={1, 600})
+        assert not any(c.isdigit() for c in display), (pieces, display)
+    assert _stream([text], allowed={1600})[0] == "kul 1,600 rupaye"
