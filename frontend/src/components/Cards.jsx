@@ -78,7 +78,7 @@ function webDate(published) {
     : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** "Rate from example.com, 6 Dec 2026": where a web number came from, linked. */
+/** "From example.com, 6 Dec 2026": where a web number came from, linked. */
 function WebSource({ source, lang }) {
   const [before, after = ""] = t(lang, "webSource").split("{site}");
   const date = webDate(source.published);
