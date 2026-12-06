@@ -106,22 +106,29 @@ const NAV = [["#earbuds", "Earbuds"], ["#language", "Auto language"], ["#languag
 function Nav() {
   const [solid, setSolid] = useState(false);
   useEffect(() => {
-    const on = () => setSolid(window.scrollY > 12);
+    const on = () => setSolid(window.scrollY > 24);
     on(); window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
   }, []);
+  // At the top: a full-width bar. After a scroll: it narrows into a floating navy pill.
   return (
-    <header className="sticky top-3 z-40 mx-auto mt-3 max-w-[1360px] px-3 lg:px-10">
-      <div className={`flex items-center justify-between gap-3 rounded-full border py-2 pl-5 pr-2 backdrop-blur-xl transition-all duration-300 ${solid ? "border-rule bg-card/85 shadow-float" : "border-transparent bg-transparent"}`}>
-        <a href="#top" aria-label="Birbal, back to top" className="text-ink"><Wordmark /></a>
+    <header className="fixed inset-x-0 top-0 z-40 flex justify-center">
+      <div
+        style={{ maxWidth: solid ? 1100 : "100%", marginTop: solid ? 12 : 0, ...(solid ? {} : { paddingLeft: "max(20px, calc((100% - 1280px) / 2))", paddingRight: "max(12px, calc((100% - 1280px) / 2))" }) }}
+        className={`flex w-full items-center justify-between gap-3 py-2 pr-2 transition-[max-width,margin,border-radius,background-color,box-shadow,padding] duration-500 ease-out ${solid ? "backdrop-blur-xl" : ""} ${solid
+          ? "mx-3 rounded-full border border-rule bg-card/90 pl-5 shadow-float lg:pl-8"
+          : "rounded-none border-b border-transparent bg-transparent"}`}>
+        <a href="#top" aria-label="Birbal, back to top" className={`text-ink`}><Wordmark /></a>
+        <div className={solid ? "contents" : "flex items-center gap-3 lg:gap-6"}>
         <nav aria-label="Sections" className="hidden items-center gap-1 lg:flex">
           {NAV.map(([href, label]) => (
-            <a key={href} href={href} className="rounded-full px-4 py-2 text-[14px] font-semibold text-ink-soft transition-colors hover:bg-ink/5 hover:text-ink">{label}</a>
+            <a key={href} href={href} className={`rounded-full px-4 py-2 text-[15px] font-semibold transition-colors duration-300 text-ink-soft hover:bg-ink/5 hover:text-ink`}>{label}</a>
           ))}
         </nav>
-        <a href={APP} className="btn-primary !min-h-[44px] hover:!bg-ledger hover:!border-ledger">
+        <a href={APP} className={`btn !min-h-[44px] border-2 transition-colors duration-300 border-ink bg-ink text-paper hover:border-ledger hover:bg-ledger`}>
           Try our product <ArrowRight size={16} strokeWidth={2.4} aria-hidden="true" />
         </a>
+        </div>
       </div>
     </header>
   );
@@ -141,7 +148,7 @@ function Hero() {
       {/* Spotlight: a warm haldi light that follows the pointer (static on touch). */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0"
         style={{ background: "radial-gradient(520px circle at var(--mx, 70%) var(--my, 20%), rgba(230,176,75,.20), transparent 62%)" }} />
-      <div className="relative mx-auto grid max-w-[1360px] items-center gap-10 px-5 lg:px-10 pb-10 pt-6 lg:grid-cols-[1.15fr_1fr] lg:gap-24 xl:gap-32 lg:pb-16 lg:pt-8">
+      <div className="relative mx-auto grid max-w-[1360px] items-center gap-10 px-5 lg:px-10 pb-8 pt-[88px] lg:grid-cols-[1.15fr_1fr] lg:gap-24 xl:gap-32 lg:pb-10 lg:pt-[92px]">
         <div>
           <p className="lp-pop mb-6 inline-flex items-center gap-2 rounded-full border border-rule bg-card/80 py-1.5 pl-2 pr-4 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft shadow-soft">
             <span className="grid h-6 w-6 place-items-center rounded-full bg-ink text-paper"><Ear size={14} aria-hidden="true" /></span>
