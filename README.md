@@ -48,6 +48,8 @@ docker compose up
 
 Then open **http://localhost:3000** in Chrome. No keys and no `.env` file are needed; the first build takes a minute or two.
 
+**The lender signs on their own phone** by scanning the QR on the receipt. A phone can't open your laptop's `localhost`, so for that step set `PUBLIC_URL` to the laptop's address on your Wi-Fi (for example `PUBLIC_URL=http://192.168.1.20:3000` in `.env`), or use the live link. To try the lender's side on one computer, open the link in a private window or a second browser profile: the browser that made the receipt can't sign as the lender.
+
 **Try it in 60 seconds:** open the app, press *Moneylender loan* in the demo panel and watch Birbal ask, then show **36% saal**. No key or mic needed.
 <!-- TODO: add the live Render link here once it is final -->
 
@@ -137,7 +139,7 @@ What is built today towards this: the spoken whisper, a receipt both people hear
 - **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to Gemini (or Groq, then OpenRouter, as backups). Never audio. On Gemini's free tier, Google may use what is sent to improve its products. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after an hour without a change.
 - **With a Tavily key**, the AI may search the web for a general fact. Only the AI's search query goes to Tavily: never audio. Birbal removes numbers, amounts in words, emails and links written the usual way, phone numbers and the names it has recorded, and the AI is told never to search for people or the user's details. The query is not logged unless `LOG_TRANSCRIPTS=1`.
 - **Deals, receipts and payments are saved in the app's database on the server**, tied to your browser by a cookie, so visitors to a shared link only see their own deals. Nothing is shared with banks. The deal you are in the middle of (its terms, not your words) is kept there for 6 hours, so reloading the page doesn't lose it; *New deal* clears it.
-- **When the lender signs a receipt from the QR on their own phone**, the first name they type and the phone number, if they give one, are saved with that receipt in the same database on our server. The number is not checked, never logged and never sent to the AI, and *Reset demo data* deletes it with your deals. The borrower's screen is told only that the lender signed or said no. The QR link works once, for 2 minutes.
+- **When the lender signs a receipt from the QR on their own phone**, the first name they type (needed only to say yes) and the phone number, if they give one, are saved with that receipt in the same database on our server. The number is not checked, never logged and never sent to the AI, and *Reset demo data* deletes it with your deals. The borrower's screen is told only that the lender signed or said no. The QR link works once, for 2 minutes.
 - Logs record each request's steps and timings, never keys or audio. What was said is logged only with `LOG_TRANSCRIPTS=1`, meant for local debugging and never for the live link.
 
 ## How it works
