@@ -27,6 +27,9 @@ NAME_MAX = 40
 # A host as a browser would send it: a name or IPv4 address, or [IPv6], and a port.
 _HOST = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+# Counted as private by Python but never a computer on the local network: benchmarking
+# (198.18.0.0/15) and documentation (2001:db8::/32) ranges.
+_NOT_A_LAN = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("2001:db8::/32"))
 # Direction marks that could reorder how a name reads (RLO and friends), and line breaks.
 _BIDI = re.compile("[\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 
@@ -64,6 +67,8 @@ def _local_http_host(host: str) -> bool:
     try:
         addr = ipaddress.ip_address(host)
     except ValueError:
+        return False
+    if addr.is_unspecified or any(addr in net for net in _NOT_A_LAN if net.version == addr.version):
         return False
     return addr.is_private or addr.is_loopback or addr.is_link_local
 

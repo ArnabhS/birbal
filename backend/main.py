@@ -364,9 +364,13 @@ PRIVATE_PAGE = {**NO_STORE, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "n
 SIGN_GLOBAL_LIMIT = 600
 _sign_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=SIGN_GLOBAL_LIMIT)
 _sign_peek_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=SIGN_GLOBAL_LIMIT)
-# "Naya QR" per owner: each one stores a token and draws a QR.
-SIGN_QR_PER_MINUTE = 6
-_sign_qr_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_MINUTE, window=60, global_limit=SIGN_GLOBAL_LIMIT)
+# "Naya QR": each one stores a token and draws a QR. Limited per owner and per address, with
+# no shared cap: owner ids are free to make, so a shared cap would let one script block every
+# borrower. Counted only when a receipt is waiting (asking with nothing to sign costs nothing).
+SIGN_QR_PER_MINUTE = 6       # per owner (browser)
+SIGN_QR_PER_ADDRESS = 20     # per client address, however many owners it makes
+_sign_qr_owner_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_MINUTE, window=60, global_limit=None)
+_sign_qr_address_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_ADDRESS, window=60, global_limit=None)
 
 
 def check_public_url() -> None:
@@ -665,13 +669,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         except (TypeError, ValueError):
             deal_id = None
         session.setdefault("memory", {})
-        if _sign_qr_limiter.allow(session["owner"]):
-            card = memory.sign_qr_card(session, get_store(), deal_id)
-            if card.get("event") == "receipt_sign_qr":
+        card = memory.sign_qr_card(session, get_store(), deal_id)
+        if card.get("event") == "receipt_sign_qr":
+            # The address first, so made-up owners can't fill the per-owner table from one address.
+            if (_sign_qr_address_limiter.allow(session.get("client_key") or "unknown")
+                    and _sign_qr_owner_limiter.allow(session["owner"])):
                 attach_sign_qr(session, card)
-        else:
-            obs.event("sign.qr", made=False, reason="rate limited")
-            card = memory.qr_wait_card(session)
+            else:
+                obs.event("sign.qr", made=False, reason="rate limited")
+                card = memory.qr_wait_card(session)
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}
@@ -864,6 +870,7 @@ async def live_socket(websocket: WebSocket) -> None:
     session = await asyncio.to_thread(new_session, owner)
     # Where the other side's phone will reach this app, for the sign link in the QR.
     session["public_base"] = signing.public_base(websocket.headers, str(websocket.base_url))
+    session["client_key"] = stt_wispr.client_key(client_ip(websocket))  # for the new-QR limit
     s = obs.short(session["id"])
     obs.event("ws.connect", s=s, returning=bool(owner),
               restored=[k for k in session["deal"] if k != "source_spans"])
