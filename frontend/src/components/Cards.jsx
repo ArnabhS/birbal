@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 
 import { t } from "../lib/i18n.js";
+import TripleTap from "./TripleTap.jsx";
 import { cx, duration, formatPct, normWord } from "../lib/text.js";
 
 // --- transcript ------------------------------------------------------------------------
@@ -159,17 +160,8 @@ export function WhisperCard({ whisper: w, lang, latency }) {
 
 // --- the spoken receipt: a stamped passbook entry ---------------------------------------------------
 
-function Stamp({ label, done, tapLabel, onTap }) {
-  if (done) {
-    return <span role="img" aria-label={label} className="stamp motion-safe:animate-stamp-in">{label}</span>;
-  }
-  return (
-    <span className="inline-flex min-h-tap items-center">
-      {onTap && (
-        <button type="button" className="btn-quiet px-4 text-sm" onClick={onTap}>{tapLabel}</button>
-      )}
-    </span>
-  );
+function Stamp({ label }) {
+  return <span role="img" aria-label={label} className="stamp motion-safe:animate-stamp-in">{label}</span>;
 }
 
 /** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
@@ -183,8 +175,12 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
       </div>
       <p className="m-0 font-serif text-[21px] italic leading-[1.2] lg:text-[26px]">{r.readback}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
-        <Stamp label={t(lang, "youYes")} done={saved || r.user} tapLabel={t(lang, "tapYou")}
-          onTap={onTap && (() => onTap("user"))} />
+        {saved || r.user ? (
+          <Stamp label={t(lang, "youYes")} />
+        ) : (
+          onTap && r.tap && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
+            countWord={t(lang, "tapsCount")} onConfirm={() => onTap(r.fingerprint)} />
+        )}
       </div>
       {saved && (
         <>
@@ -206,13 +202,17 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
 
 /** Deal-memory replies: receipt steps, balance, mismatch, payment questions. */
 export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
-  if (w.event === "receipt_readback" || w.event === "receipt_confirm") {
+  if (w.event === "receipt_readback") {
     return <ReceiptCard receipt={w.receipt} lang={lang} note={w.lines?.[0]} onTap={onTap} />;
   }
-  if (w.event === "receipt_saved" || w.event === "play_receipt") {
+  // A spoken yes, or a tap on an older version: the read-back stays on screen with its button.
+  if ((w.event === "receipt_tap_needed" || w.event === "receipt_stale") && w.receipt) {
+    return <ReceiptCard receipt={w.receipt} lang={lang} note={w.headline} onTap={onTap} />;
+  }
+  if (w.event === "receipt_user_signed" || w.event === "play_receipt") {
     return (
       <ReceiptCard receipt={w.receipt} lang={lang} saved onPlay={onPlay}
-        note={w.event === "receipt_saved" ? w.headline : undefined} />
+        note={w.event === "receipt_user_signed" ? w.headline : undefined} />
     );
   }
   if (w.event === "mismatch") {

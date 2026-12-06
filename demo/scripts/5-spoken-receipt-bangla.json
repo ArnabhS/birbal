@@ -21,7 +21,7 @@
     },
     {
       "speaker": "user",
-      "text": "হ্যাঁ, সব ঠিক আছে।"
+      "action": "triple_tap"
     },
     {
       "speaker": "user",
