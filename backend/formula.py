@@ -204,6 +204,15 @@ def literals(expression: str) -> set[float]:
     }
 
 
+def _has_input(node: ast.AST) -> bool:
+    """Does this part use an input name? A call's own function name does not count."""
+    if isinstance(node, ast.Name):
+        return True
+    if isinstance(node, ast.Call):
+        return any(_has_input(arg) for arg in node.args)
+    return any(_has_input(child) for child in ast.iter_child_nodes(node))
+
+
 def constant_parts_ok(expression: str) -> bool:
     """False if any part made only of numbers (no input names) works out to something
     other than a plain constant: `a * (100 * 100)` would otherwise make up a factor."""
@@ -211,7 +220,7 @@ def constant_parts_ok(expression: str) -> bool:
     for node in ast.walk(tree):
         if not isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Call)):
             continue
-        if any(isinstance(n, ast.Name) for n in ast.walk(node)):
+        if _has_input(node):
             continue
         try:
             value = _walk(node, {})

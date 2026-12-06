@@ -62,3 +62,9 @@ def test_constant_parts_must_be_plain_constants():
     assert not formula.constant_parts_ok("a * (100 * 100)")
     assert not formula.constant_parts_ok("a * (12 / 100)")
     assert not formula.constant_parts_ok("100 * 365")
+
+
+def test_constant_only_calls_are_checked_too():
+    assert not formula.constant_parts_ok("a * annualise(2, 12)")
+    assert formula.constant_parts_ok("a * max(100, 365)")
+    assert formula.constant_parts_ok("pmt(a / 12, 12, b)")
