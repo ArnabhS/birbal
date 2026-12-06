@@ -46,12 +46,19 @@ _HONORIFIC = re.compile(
 # words is set aside (the AI path keeps it as a money term with its code). "taka" is not
 # here: in Bengali it means rupees.
 _FOREIGN_CURRENCY_WORDS = (
-    "dollar dollars usd euro euros eur pound pounds gbp sterling dirham dirhams aed riyal "
+    "dollar dollars doller dolar dalar usd euro euros eur pound pounds gbp sterling dirham dirhams aed riyal "
     "riyals sar yen jpy yuan cny rmb dinar dinars kwd ringgit myr sgd cad aud "
     "डॉलर डालर यूरो पाउंड पौंड दिरहम रियाल येन दीनार "
     "ডলার ইউরো পাউন্ড দিরহাম রিয়াল ইয়েন দিনার"
 ).split()
 _CURRENCY_SIGNS = {"$": " dollar ", "€": " euro ", "£": " pound ", "¥": " yen "}
+# Rupee amounts a phrase in another currency never sets (fail closed: the dollar word may
+# be anywhere, "one million US dollars", "bees hazaar chahiye, dollar mein"). The rate,
+# periods and counts are still read.
+_RUPEE_AMOUNT_KEYS = ("principal", "instalment", "instalment_period", "deduction",
+                      "total_repayable", "price_per_gram")
+# Also a Hindi word ("sar pe karz"): set aside only right next to a number.
+_ONLY_NEXT_TO_A_NUMBER = {"sar"}
 _NOT_NAMES = {"Haan", "Han", "Theek", "Thik", "Accha", "Achha", "Acha", "Nahi", "Nahin", "Bhai",
               "Arre", "Are", "Okay", "Sahi", "Bilkul", "Chalo", "Dekho", "Suno", "Aap", "Main"}
 
@@ -157,19 +164,41 @@ def parse_terms(text: str, lang: str) -> Terms | None:
             terms["counterparty"] = m.group(1)
             break
 
+    if _mentions_foreign_currency(tokens):
+        for key in _RUPEE_AMOUNT_KEYS:
+            terms.pop(key, None)  # type: ignore[misc]
+            spans_out.pop(key, None)
+
     if spans_out:
         terms["source_spans"] = spans_out
     return terms
 
 
+def _foreign_words() -> set[str]:
+    return {normalize(w) for w in _FOREIGN_CURRENCY_WORDS}
+
+
+def _mentions_foreign_currency(tokens: list[str]) -> bool:
+    """A foreign currency word anywhere in the phrase, with an Indian case ending too
+    ("डॉलरों", "ডলারে", "দিরহামের")."""
+    foreign = _foreign_words() - _ONLY_NEXT_TO_A_NUMBER
+    indian = [w for w in foreign if not w.isascii()]
+    return any(t in foreign or (not t.isascii() and any(t.startswith(w) for w in indian))
+               for t in tokens)
+
+
 def _set_aside_foreign_amounts(u: _Utterance) -> None:
     """A number with a foreign currency word right before or after it ("one million
     dollars", "USD 500", "বিশ হাজার ডলার") is claimed here, so no rule reads it as rupees."""
-    foreign = {normalize(w) for w in _FOREIGN_CURRENCY_WORDS}
+    foreign = _foreign_words()
     for span in u.spans:
-        around = (span.start - 1, span.end)
-        if any(0 <= i < len(u.tokens) and u.tokens[i] in foreign for i in around):
+        before, after = span.start - 1, span.end
+        if after < len(u.tokens) and u.tokens[after] in foreign:
             u.used_spans.add(span.start)
+        elif before >= 0 and u.tokens[before] in foreign:
+            # "dollar teen rupaye sainkda": a rate after the currency word is still a rate.
+            if u.tag(u.next_sig(span.end - 1, {lx.CUR})) not in (lx.PH, lx.PCT, lx.INTEREST):
+                u.used_spans.add(span.start)
 
 
 # --- rules -----------------------------------------------------------------
