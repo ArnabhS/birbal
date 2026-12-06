@@ -23,10 +23,15 @@ function tokenFromPath() {
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
-/** A refused request, as a page state. */
+/** A refused request, as a page state: each reason has its own message. */
 function stateFor(status, error) {
   if (status === 410) return "expired";
-  if (status === 409) return error === "already answered" ? "answered" : "superseded";
+  if (status === 409) {
+    if (error === "already answered") return "answered";
+    if (error === "superseded") return "superseded";
+    return "mismatch"; // "fingerprint mismatch"
+  }
+  if (status === 403 && error === "same browser") return "samebrowser";
   if (status === 429) return "busy";
   return "offline";
 }
@@ -137,10 +142,11 @@ function SignPage() {
     speak(view.readback, languageInfo(lang).locale, { rate: 0.95, onEnd: () => setReading(false) });
   };
 
+  // A name is needed to say yes; saying no needs none (a name given is still checked).
   const answer = async (yes) => {
     const cleanName = name.replace(/\s+/g, " ").trim();
     const cleanPhone = phone.replace(/[\s-]/g, "");
-    if (!cleanName || cleanName.length > NAME_MAX) {
+    if ((yes && !cleanName) || cleanName.length > NAME_MAX) {
       setFieldError("name");
       nameRef.current?.focus();
       return;
@@ -178,7 +184,9 @@ function SignPage() {
     nolink: [t(lang, "signNoLink"), t(lang, "signAskNew")],
     expired: [t(lang, "signExpired"), t(lang, "signAskNew")],
     superseded: [t(lang, "signSuperseded"), t(lang, "signAskNew")],
+    mismatch: [t(lang, "signMismatch"), t(lang, "signAskNew")],
     answered: [t(lang, "signAnswered"), null],
+    samebrowser: [t(lang, "signSameBrowser"), t(lang, "signSameBrowserBody")],
   }[state];
 
   return (
@@ -229,7 +237,7 @@ function SignPage() {
               <span className="font-semibold">{t(lang, "signName")}</span>
               <input ref={nameRef} type="text" autoComplete="given-name" maxLength={NAME_MAX} value={name}
                 onChange={(e) => setName(e.target.value)} aria-invalid={fieldError === "name"}
-                aria-describedby={fieldError === "name" ? "name-error" : undefined}
+                aria-describedby={fieldError === "name" ? "name-error stored-hint" : "stored-hint"}
                 className="min-h-tap rounded border-2 border-ink bg-card px-3 text-lg text-ink" />
               {fieldError === "name" && <span id="name-error" role="alert" className="text-sindoor">{t(lang, "signBadName")}</span>}
             </label>
@@ -237,11 +245,12 @@ function SignPage() {
               <span className="font-semibold">{t(lang, "signPhone")}</span>
               <input ref={phoneRef} type="tel" inputMode="tel" autoComplete="tel" maxLength={20} value={phone}
                 onChange={(e) => setPhone(e.target.value)} aria-invalid={fieldError === "phone"}
-                aria-describedby={fieldError === "phone" ? "phone-error phone-hint" : "phone-hint"}
+                aria-describedby={fieldError === "phone" ? "phone-error stored-hint" : "stored-hint"}
                 className="min-h-tap rounded border-2 border-ink bg-card px-3 text-lg tabular-nums text-ink" />
-              <span id="phone-hint" className="text-sm text-ink-soft">{t(lang, "signPhoneHint")}</span>
               {fieldError === "phone" && <span id="phone-error" role="alert" className="text-sindoor">{t(lang, "signBadPhone")}</span>}
             </label>
+            {/* Both the name and the number are kept: say so under both. */}
+            <p id="stored-hint" className="m-0 -mt-2 text-sm text-ink-soft">{t(lang, "signStoredHint")}</p>
             <div className="mt-1 grid gap-3">
               <button type="submit" className="btn-primary min-h-[56px] w-full text-lg" disabled={state === "sending"}>
                 {state === "sending" ? t(lang, "signSending") : t(lang, "signYes")}
