@@ -893,13 +893,13 @@ def test_monthly_payment_figures_for_how_much_a_month(fresh_store):
     values = {}
     tools = {t.name: t for t in agent.make_tools(session, fresh_store, values, {})}
     inputs = {"principal": 20000, "rate_value": 2, "months": 12}
-    tools["calculate"].invoke({"name": "monthly", "label": "A month", "unit": "rupees",
+    tools["calculate"].invoke({"name": "per_month", "label": "A month", "unit": "rupees",
                                "expression": "(principal + principal * rate_value / 100 * months) / months",
                                "inputs": inputs})   # (20,000 + 4,800) / 12
-    tools["calculate"].invoke({"name": "monthly_interest", "label": "Interest a month", "unit": "rupees",
+    tools["calculate"].invoke({"name": "interest_per_month", "label": "Interest a month", "unit": "rupees",
                                "expression": "principal * rate_value / 100", "inputs": inputs})
-    assert session["deal"]["results"]["monthly_interest"] == 400
-    assert values["monthly"][0] == "₹2,067"
+    assert session["deal"]["results"]["interest_per_month"] == 400
+    assert values["per_month"][0] == "₹2,067"
 
 
 # --- the calculate tool -----------------------------------------------------------------
@@ -922,8 +922,8 @@ def test_calculate_refuses_a_number_nobody_said(fresh_store):
     cards = {}
     tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards, phrase="ten lakh for ten percent")}
     out = tools["calculate"].invoke({"name": "v", "label": "V", "unit": "rupees",
-                                     "expression": "a / b", "inputs": {"a": 1000000, "b": 0.07}})
-    assert "error" in out and "b" in out["error"] and cards == {}
+                                     "expression": "a / rate_guess", "inputs": {"a": 1000000, "rate_guess": 0.07}})
+    assert "error" in out and "rate_guess" in out["error"] and cards == {}
 
 
 def test_calculate_refuses_a_number_hidden_in_the_formula(fresh_store):
@@ -965,3 +965,128 @@ def test_heard_inputs_constants_flag():
     deal = {}
     assert agent.heard_inputs({"x": 12}, "nothing", "en", deal) == []
     assert agent.heard_inputs({"x": 12}, "nothing", "en", deal, allow_constants=False) == ["x"]
+
+
+def _tools(session, store, phrase, cards=None, values=None, earlier=""):
+    return {t.name: t for t in agent.make_tools(session, store, {} if values is None else values,
+                                                {} if cards is None else cards, phrase=phrase, earlier=earlier)}
+
+
+def test_a_later_phrase_builds_on_an_earlier_result_by_name(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "deal": {}, "memory": {}}
+    first = _tools(session, fresh_store, "ten lakh for ten percent")["calculate"].invoke(
+        {"name": "valuation", "label": "V", "unit": "rupees", "expression": "investment / stake",
+         "inputs": {"investment": 1000000, "stake": 0.10}})
+    assert first == {"shown": True}
+    out = _tools(session, fresh_store, "after a twenty percent round")["calculate"].invoke(
+        {"name": "kept", "label": "Kept", "unit": "rupees",
+         "expression": "valuation * (1 - cut / 100)", "inputs": {"cut": 20}})
+    assert out == {"shown": True} and session["deal"]["results"]["kept"] == 8000000
+
+
+def test_an_explicit_input_named_like_a_result_wins_only_if_heard(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {"results": {"base": 50}}}
+    tools = _tools(session, fresh_store, "make it 80 now")
+    tools["calculate"].invoke({"name": "heardone", "label": "H", "unit": "number",
+                               "expression": "base + 1", "inputs": {"base": 80}})
+    tools["calculate"].invoke({"name": "guessone", "label": "G", "unit": "number",
+                               "expression": "base + 1", "inputs": {"base": 77}})
+    assert session["deal"]["results"]["heardone"] == 81 and session["deal"]["results"]["guessone"] == 51
+
+
+def test_calculate_what_if_uses_the_heard_number_not_the_deals(fresh_store):
+    session = session_with_deal()
+    cards = {}
+    tools = _tools(session, fresh_store, "agar 6 mahine mein lautaun", cards)
+    expr = "principal * rate_value / 100 * months"
+    tools["calculate"].invoke({"name": "whatif", "label": "Byaaj", "unit": "rupees", "expression": expr,
+                               "inputs": {"principal": 20000, "rate_value": 3, "months": 6}})
+    card = cards["calc:whatif"]
+    assert card["figure"] == "₹3,600" and card["figure"] != "₹7,200"
+    assert session["deal"]["results"]["whatif"] == 3600
+
+
+def test_card_figure_and_spoken_use_the_unit_forms(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "bees hazaar aur teen", cards)
+    tools["calculate"].invoke({"name": "big", "label": "Raqam", "unit": "rupees",
+                               "expression": "a * 100", "inputs": {"a": 20000}})
+    tools["calculate"].invoke({"name": "pct", "label": "Dar", "unit": "percent",
+                               "expression": "a * 12", "inputs": {"a": 3}})
+    tools["calculate"].invoke({"name": "mult", "label": "Guna", "unit": "times",
+                               "expression": "a * 2", "inputs": {"a": 3}})
+    assert cards["calc:big"]["figure"] == "₹20,00,000"
+    assert cards["calc:big"]["spoken"] == "Raqam: 20 lakh rupaye"
+    assert cards["calc:pct"]["figure"] == "36%" and cards["calc:pct"]["spoken"] == "Dar: 36%"
+    assert cards["calc:mult"]["figure"] == "6 guna"
+
+
+def test_calculate_refuses_formulas_made_only_of_constants(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "ten lakh", cards)
+    base = {"label": "X", "unit": "number"}
+    for expr in ("100 * 365", "a * (100 * 100 * 2)", "a * (12 / 100)"):
+        out = tools["calculate"].invoke({**base, "name": "x", "expression": expr, "inputs": {"a": 1000000}})
+        assert "error" in out, expr
+    assert cards == {}
+
+
+def test_calculate_refuses_reserved_names(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "ten lakh", cards)
+    for name in ("interest", "annual_rate", "months", "receipt_date"):
+        out = tools["calculate"].invoke({"name": name, "label": "X", "unit": "number",
+                                         "expression": "a * 2", "inputs": {"a": 1000000}})
+        assert "error" in out, name
+    assert cards == {}
+
+
+def test_calculate_in_a_language_without_a_lexicon_flags_unverified(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "ta", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "கடன் 20000 ரூபாய்", cards)
+    ok = tools["calculate"].invoke({"name": "one", "label": "A", "unit": "rupees",
+                                    "expression": "a * 2", "inputs": {"a": 20000}})
+    odd = tools["calculate"].invoke({"name": "two", "label": "B", "unit": "rupees",
+                                     "expression": "a * 2", "inputs": {"a": 35000}})
+    assert ok == odd == {"shown": True}
+    assert "unverified" not in cards["calc:one"] and cards["calc:two"]["unverified"] is True
+
+
+def test_calculate_logs_a_refusal_not_a_success(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    logged = []
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {},
+             lambda tool, **a: logged.append((tool, a)), phrase="ten lakh")}
+    tools["calculate"].invoke({"name": "v", "label": "SECRET", "unit": "rupees",
+                               "expression": "a / rate_guess", "inputs": {"a": 1000000, "rate_guess": 0.07}})
+    assert logged == [("calculate", {"unit": "rupees", "inputs": 2, "refused": "unheard"})]
+
+
+def test_websocket_numbers_arrive_as_code_produced_text(with_llm, monkeypatch):
+    full = {"principal": 20000, "rate_value": 3, "rate_basis": "per_hundred", "rate_period": "month",
+            "duration_months": 12, "period_said": "mahine ka"}
+    model = ScriptedModel(script=[
+        tool_call("record_terms", full),                       # first phrase: saves, shows the card
+        tool_call("record_terms", {"duration_months": 12}),    # a repeat: figures, no card
+        AIMessage(content="Saal ka {annual_rate} hai."),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        for uid, text in ((5, "Bees hazaar, teen rupaye sainkda, mahine ka, ek saal"),
+                          (6, "bola tha na, ek saal ka")):
+            events = []
+            ws.send_json({"type": "utterance", "id": uid, "text": text})
+            while True:
+                e = ws.receive_json()
+                events.append(e)
+                if e["type"] == "ask_end":
+                    break
+    deltas = "".join(e["text"] for e in events if e["type"] == "ask_delta")
+    assert deltas == "Saal ka 36% hai."
+    assert events[-1]["text"] == "Saal ka 36% hai."
