@@ -37,10 +37,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-os.environ["MONEY_KINDS"] = "all"
-TMP = tempfile.mkdtemp(prefix="birbal-eval-")
-os.environ["DB_PATH"] = os.path.join(TMP, "eval.db")
-
 from backend import agent, obs  # noqa: E402
 from backend.adapters import llm  # noqa: E402
 from backend.store import get_store  # noqa: E402
@@ -101,23 +97,20 @@ def words(name: str) -> set[str]:
     return {w for w in re.split(r"[^a-z0-9]+", (name or "").lower()) if w}
 
 
-def ask_vocabulary(conv: dict) -> set[str]:
-    out = set(w.lower() for w in conv.get("ask_words") or [])
-    for term in conv["expect"].get("asks") or []:
-        out |= words(term)
-    return out
-
-
 def asked_when_unclear(conv: dict, deal: dict, cards: list[dict]) -> bool:
-    """A question card or an unclear entry exists, and no expected-unclear term got a value."""
+    """A question card or an unclear entry exists, and no expected-unclear term was guessed.
+    A saved name guesses ask term T when its words include all of T's words ("rate_period"
+    guesses "period"; "rate_value" guesses nothing). ask_words are not used here."""
     shown = any(c.get("type") == "question" for c in cards) or bool(deal.get("unclear"))
-    vocab = ask_vocabulary(conv)
-    for t in deal.get("terms") or []:
-        if t.get("value") not in (None, "", "unknown") and words(t.get("name")) & vocab:
-            return False
-    for key in LOAN_FIELDS + ("rate_period",):
-        if deal.get(key) not in (None, "", "unknown") and words(key) & vocab:
-            return False
+    asks = [words(t) for t in conv["expect"].get("asks") or []]
+
+    def guessed(name, value) -> bool:
+        return value not in (None, "", "unknown") and any(a and words(name) >= a for a in asks)
+
+    if any(guessed(t.get("name"), t.get("value")) for t in deal.get("terms") or []):
+        return False
+    if any(guessed(k, deal.get(k)) for k in LOAN_FIELDS + ("rate_period",)):
+        return False
     return shown
 
 
@@ -163,6 +156,10 @@ def score(conv: dict, run: dict) -> dict:
 
 
 def main() -> int:
+    # Set up here, not at import, so tests can import the scoring helpers without side effects.
+    os.environ["MONEY_KINDS"] = "all"
+    tmp = tempfile.mkdtemp(prefix="birbal-eval-")
+    os.environ["DB_PATH"] = os.path.join(tmp, "eval.db")
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", help="a conversation id or a category")
     parser.add_argument("--pause", type=float, default=0.0, help="seconds between conversations (rate limits)")
@@ -213,7 +210,7 @@ def main() -> int:
                   f"{'ERR ' if run['errors'] else ''}{round(time.perf_counter() - started)}s")
     finally:
         obs.event = original
-        shutil.rmtree(TMP, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
     print("-" * 60)
     for key, (hit, want) in totals.items():
         pct = f"{round(100 * hit / want)}%" if want else "n/a"

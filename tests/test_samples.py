@@ -98,3 +98,27 @@ def test_money_eval_file_is_well_formed():
                    for v in c["expect"].get("figures", {}).values())
         asks = c["expect"].get("asks", [])
         assert isinstance(asks, list) and all(isinstance(a, str) for a in asks)
+
+
+def _eval_script():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts/eval_money.py"
+    spec = importlib.util.spec_from_file_location("eval_money", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_asked_when_unclear_counts_only_guessed_ask_terms():
+    ev = _eval_script()
+    period = {"expect": {"asks": ["period"]}, "ask_words": ["period", "month", "rate"]}
+    unclear = [{"term": "rate_period", "question": "q"}]
+    heard = {"principal": 50000, "rate_value": 2, "unclear": unclear}
+    assert ev.asked_when_unclear(period, heard, []) is True
+    assert ev.asked_when_unclear(period, {**heard, "rate_period": "month"}, []) is False
+    emi = {"expect": {"asks": ["count"]}, "ask_words": ["count", "instalment"]}
+    deal = {"instalment": 6000, "unclear": [{"term": "instalment_count", "question": "q"}]}
+    assert ev.asked_when_unclear(emi, deal, []) is True
+    assert ev.asked_when_unclear(emi, {**deal, "instalment_count": 6}, []) is False
