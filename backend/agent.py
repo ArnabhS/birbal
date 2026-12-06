@@ -53,7 +53,6 @@ TEXT_KEYS = {"receipt_date"}
 
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
 _SENTENCE_END = re.compile(r"[!?।]|\.(?![0-9])")  # not the point in "2.5"
-_TRAILING_NUMBER = re.compile(r"[0-9०-९০-৯][0-9०-९০-৯.,:/]*$")
 
 
 def _is_word_char(c: str) -> bool:
@@ -83,6 +82,80 @@ def _strip_currency(text: str) -> str:
             if not after or not _is_word_char(after[0]) or not _is_word_char(word[-1]):
                 return after
     return text
+
+
+# Indian scale words: "1 हज़ार 600", "1 lakh 20 hazaar", "২ লাখ" are one amount each.
+# (The forms whispers.spoken_amount writes, and the lexicons' multipliers.)
+SCALE_WORDS = {
+    "thousand": 1e3, "thousands": 1e3, "hazaar": 1e3, "hazar": 1e3, "hajar": 1e3,
+    "hajaar": 1e3, "hazzar": 1e3, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "lacs": 1e5,
+    "laakh": 1e5, "million": 1e6, "millions": 1e6, "crore": 1e7, "crores": 1e7, "karod": 1e7,
+    "karor": 1e7,
+    # Hindi, with and without the nukta, precomposed or not (ज़ ज़, ड़ ड़).
+    "\u0939\u091c\u093c\u093e\u0930": 1e3, "\u0939\u095b\u093e\u0930": 1e3, "हजार": 1e3, "लाख": 1e5,
+    "\u0915\u0930\u094b\u0921\u093c": 1e7, "\u0915\u0930\u094b\u095c": 1e7, "करोड": 1e7,
+    "হাজার": 1e3, "লাখ": 1e5, "লক্ষ": 1e5, "কোটি": 1e7,
+}
+_LATIN_SCALES = sorted((w for w in SCALE_WORDS if w.isascii()), key=len, reverse=True)
+_INDIC_SCALES = sorted((w for w in SCALE_WORDS if not w.isascii()), key=len, reverse=True)
+# Latin words end at a non-letter ("lakhs" is its own entry); Indian ones may take a
+# case ending ("হাজারের").
+_SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
+          + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
+_NUM = r"[0-9०-९০-৯]+(?:[.,][0-9०-९০-৯]+)*"
+_AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
+# A number at the end of a token that a scale word could still follow: "1", "1 हज़ार ",
+# "1 lakh 20 ha". The last group is a word in progress.
+_AMOUNT_TAIL = re.compile(rf"[0-9०-९০-৯][0-9०-९০-৯.,:/]*(?:\s*(?:{_SCALE}|[0-9०-९০-৯][0-9०-९০-৯.,:/]*))*"
+                          r"\s*([A-Za-z\u0900-\u0965\u0970-\u09E5\u09F0-\u09FF]*)$", re.I)
+
+
+def _scale_value(word: str) -> float:
+    return SCALE_WORDS.get(word.lower(), 0.0)
+
+
+def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
+    """Readings of a spoken-style amount starting at `pos` ("1 हज़ार 600"), longest
+    first, as (end, value). Empty unless the first number has a scale word. Each further
+    part needs a smaller scale ("1 lakh 20 hazaar"); a last bare number must be below the
+    scale before it ("1 hazaar 600"; "20 hazaar 3 rupaye sainkda" also reads as 20,000)."""
+    m = _AMOUNT_PART.match(text, pos)
+    if not m or not m.group(2):
+        return []
+    first = _to_number(m.group(1))
+    if first is None:
+        return []
+    last = _scale_value(m.group(2))
+    value, end = first * last, m.end()
+    readings = [(end, value)]
+    while True:
+        m = _AMOUNT_PART.match(text, end)
+        n = _to_number(m.group(1)) if m else None
+        if n is None:
+            break
+        if m.group(2):
+            scale = _scale_value(m.group(2))
+            if scale >= last or n * scale >= last:
+                break
+            value, last, end = value + n * scale, scale, m.end()
+            readings.append((end, value))
+            continue
+        if n < last:
+            readings.append((m.end(), value + n))
+        break
+    return readings[::-1]
+
+
+def _amount_tail(text: str) -> int | None:
+    """Where a number that may still go on (a scale word or its next part to come)
+    starts at the end of `text`, or None."""
+    m = _AMOUNT_TAIL.search(text)
+    if not m:
+        return None
+    word = m.group(1).lower()
+    if word and not any(w.lower().startswith(word) for w in SCALE_WORDS):
+        return None
+    return m.start()
 _DIGIT_MAP = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
 
 
@@ -265,17 +338,45 @@ class AnswerStream:
             text = text[1:] if text.startswith("%") else text
             self.after_percent = False
         text, self.num_tail = self.num_tail + text, ""
-        tail = None if final else _TRAILING_NUMBER.search(text)
-        if tail:  # "23" now, ",600" in the next token
-            self.num_tail, text = tail.group(0), text[:tail.start()]
-        return self._split(_MODEL_DIGITS.sub(self._check_number, text))
+        start = None if final else _amount_tail(text)
+        if start is not None:  # "23" now, ",600" or " हज़ार 600" in the next token
+            self.num_tail, text = text[start:], text[:start]
+        return self._split(self._check_numbers(text))
 
-    def _check_number(self, m: re.Match) -> str:
-        value = _to_number(m.group(0))
-        if value is not None and any(abs(value - a) <= max(0.5, abs(a) * 0.005) for a in self.allowed):
-            return m.group(0)
-        self.digits_dropped += 1
-        return ""
+    def _is_allowed(self, value: float | None) -> bool:
+        return value is not None and any(abs(value - a) <= max(0.5, abs(a) * 0.005) for a in self.allowed)
+
+    def _distance(self, value: float) -> float:
+        return min(abs(value - a) for a in self.allowed)
+
+    def _check_numbers(self, text: str) -> str:
+        """Keep the numbers our code produced, drop the rest. A number with a scale word
+        ("1 हज़ार 600") is one amount: kept whole if allowed (the longest reading that
+        is), otherwise dropped whole, scale words included."""
+        out, pos = [], 0
+        while (m := _MODEL_DIGITS.search(text, pos)) is not None:
+            out.append(text[pos:m.start()])
+            readings = spoken_amount_readings(text, m.start())
+            if readings:
+                # The reading nearest a number our code produced; the longest on a tie
+                # ("20 hazaar 3" is near 20,000 too, but "20 hazaar" is exact).
+                fits = [(self._distance(v), i, end) for i, (end, v) in enumerate(readings)
+                        if self._is_allowed(v)]
+                if fits:
+                    end = min(fits)[2]
+                    out.append(text[m.start():end])
+                    pos = end
+                else:
+                    self.digits_dropped += 1
+                    pos = readings[0][0]
+                continue
+            if self._is_allowed(_to_number(m.group(0))):
+                out.append(m.group(0))
+            else:
+                self.digits_dropped += 1
+            pos = m.end()
+        out.append(text[pos:])
+        return "".join(out)
 
     def _split(self, text: str) -> tuple[str, list[str]]:
         sentences = []
