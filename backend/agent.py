@@ -52,8 +52,52 @@ RATE_KEYS = {"annual_rate", "effective_rate", "bank_rate", "rate_value"}
 COUNT_KEYS = {"months", "count"}
 TEXT_KEYS = {"receipt_date"}
 
-_MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
-_SENTENCE_END = re.compile(r"[!?।]|\.(?![0-9])")  # not the point in "2.5"
+# Digits in every script (Unicode Nd: Devanagari, Bengali, Gujarati, Tamil, Arabic-Indic,
+# full-width...): a number the model writes in any of them is checked.
+_MODEL_DIGITS = re.compile(r"\d+(?:[.,:/]\d+)*")
+_SENTENCE_END = re.compile(r"[!?।]|\.(?!\d)")  # not the point in "2.5"
+
+
+def _is_digit(c: str) -> bool:
+    return unicodedata.category(c) == "Nd"
+
+
+# Spaces used to group digits ("1 600" with a thin space): read as a comma between digits.
+_GROUPING_SPACES = frozenset("\u2009\u202f\u2007")
+
+
+def _normalise_invisible(text: str) -> str:
+    """Invisible characters can't glue or split an amount. A format character (Unicode
+    Cf: zero-width space, joiners, word joiner) stays only between two letters or marks,
+    where Indian scripts use it; anywhere else it goes. A thin or narrow space between
+    two digits reads as digit grouping ("1,600")."""
+    if not any(unicodedata.category(c) == "Cf" or c in _GROUPING_SPACES for c in text):
+        return text
+    kept = [c for c in text]
+    n = len(kept)
+    # The nearest character that is not a format character, on each side.
+    prev, nxt = [None] * n, [None] * n
+    last = None
+    for i, c in enumerate(kept):
+        prev[i] = last
+        if unicodedata.category(c) != "Cf":
+            last = c
+    last = None
+    for i in range(n - 1, -1, -1):
+        nxt[i] = last
+        if unicodedata.category(kept[i]) != "Cf":
+            last = kept[i]
+    out = []
+    for i, c in enumerate(kept):
+        if unicodedata.category(c) == "Cf":
+            if prev[i] is not None and nxt[i] is not None and _is_letter(prev[i]) and _is_letter(nxt[i]):
+                out.append(c)
+        elif c in _GROUPING_SPACES and prev[i] is not None and nxt[i] is not None \
+                and _is_digit(prev[i]) and _is_digit(nxt[i]):
+            out.append(",")
+        else:
+            out.append(c)
+    return "".join(out)
 
 
 def _is_word_char(c: str) -> bool:
@@ -103,13 +147,18 @@ _INDIC_SCALES = sorted((w for w in SCALE_WORDS if not w.isascii()), key=len, rev
 # case ending ("হাজারের").
 _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
           + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
-_NUM = r"[0-9०-९০-৯]+(?:[.,][0-9०-९০-৯]+)*"
+_NUM = r"\d+(?:[.,]\d+)*"
 _AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
 # A number held at the end of a token (a scale word or its next part may follow) is at
 # most this long. A longer chain of numbers is no real amount: it is dropped, never let go
 # unchecked, and so is a scale word or number arriving straight after it.
 MAX_NUMBER_TAIL = 64
-_CHAIN_CHARS = frozenset("0123456789०१२३४५६७८९০১২৩৪৫৬৭৮৯.,:/")
+_CHAIN_MARKS = frozenset(".,:/")
+
+
+def _is_chain_char(c: str) -> bool:
+    """A digit in any script, or a mark inside a number ("20,000", "2.5")."""
+    return c in _CHAIN_MARKS or _is_digit(c)
 _SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
 _SPACE_RUN = re.compile(r"\s{2,}")
 
@@ -164,13 +213,13 @@ def _amount_tail(text: str) -> int | None:
         return None
     k = j
     while k > 0:
-        if text[k - 1] in _CHAIN_CHARS or text[k - 1].isspace():
+        if _is_chain_char(text[k - 1]) or text[k - 1].isspace():
             k -= 1
         elif (n := _scale_before(text, k)):
             k -= n
         else:
             break
-    first = next((i for i in range(k, j) if text[i].isdigit()), None)
+    first = next((i for i in range(k, j) if _is_digit(text[i])), None)
     return first
 
 
@@ -179,7 +228,7 @@ def _chain_end(text: str) -> int:
     spaces left out)."""
     i = last = 0
     while i < len(text):
-        if text[i] in _CHAIN_CHARS:
+        if _is_chain_char(text[i]):
             i += 1
             last = i
         elif text[i].isspace():
@@ -228,12 +277,10 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
     return readings[::-1]
 
 
-_DIGIT_MAP = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
-
-
 def _to_number(text: str) -> float | None:
-    """'23,600' -> 23600.0; Devanagari and Bengali digits too. Dates and ratios -> None."""
-    plain = text.translate(_DIGIT_MAP).replace(",", "").rstrip(".")
+    """'23,600' -> 23600.0; digits in any script ("२०", "૨૦", "２０"). Dates and ratios -> None."""
+    plain = "".join(str(unicodedata.digit(c)) if _is_digit(c) else c for c in text)
+    plain = plain.replace(",", "").rstrip(".")
     if ":" in plain or "/" in plain:
         return None
     try:
@@ -376,6 +423,11 @@ class AnswerStream:
                 break  # wait for the rest of the placeholder
             name = self.pending[1:close].strip()
             self.pending = self.pending[close + 1:]
+            # A placeholder ends any number or currency word in progress: what is held is
+            # checked and let go now, before the figure, never glued on after it.
+            d, done = self._model_text("", final=True)
+            display += d
+            sentences += done
             d, s = self.values.get(name, ("", ""))
             display += d
             self.spoken_sentence += s
@@ -410,7 +462,7 @@ class AnswerStream:
         if self.after_percent and text:
             text = text[1:] if text.startswith("%") else text
             self.after_percent = False
-        text, self.num_tail = _collapse_spaces(self.num_tail + text), ""
+        text, self.num_tail = _collapse_spaces(_normalise_invisible(self.num_tail + text)), ""
         if self.drop_amount:  # straight after a dropped number: its scale words and digits go too
             rest = text[_chain_end(text):]
             word = rest.strip().lower()
@@ -445,10 +497,13 @@ class AnswerStream:
             out.append(text[pos:m.start()])
             readings = spoken_amount_readings(text, m.start())
             if readings:
-                # The reading nearest a number our code produced; the longest on a tie
-                # ("20 hazaar 3" is near 20,000 too, but "20 hazaar" is exact).
+                # Fail closed: the whole amount (the longest reading) must be near a number
+                # our code produced, or all of it goes; "1 हज़ार 600" is never let through
+                # as an allowed 1,000 and an allowed 600. When it is near one, the reading
+                # nearest wins, the longest on a tie ("20 hazaar 3" is near 20,000, but
+                # "20 hazaar" is exact; the 3 is then checked on its own).
                 fits = [(self._distance(v), i, end) for i, (end, v) in enumerate(readings)
-                        if self._is_allowed(v)]
+                        if self._is_allowed(v)] if self._is_allowed(readings[0][1]) else []
                 if fits:
                     end = min(fits)[2]
                     out.append(text[m.start():end])

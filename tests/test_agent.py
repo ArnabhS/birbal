@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import unicodedata
 
 import pytest
 from fastapi.testclient import TestClient
@@ -2093,3 +2094,68 @@ def test_a_stalled_answer_sees_a_change_to_nested_results(monkeypatch, fresh_sto
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", StallsAfterAResult(script=[]))])
     events = collect(session, "kitna hua?", fresh_store)
     assert events[-1]["cards"] and events[-1]["cards"][0]["type"] == "whisper"
+
+
+# --- review fix round 1 -----------------------------------------------------------------
+
+LIST_VALUES = {"interest": ("₹7,200", "7 hazaar 200 rupaye"), "bank_interest": ("₹1,400", "1 hazaar 400 rupaye"),
+               "months": ("12", "12")}
+
+
+@pytest.mark.parametrize("text,allowed,display,spoken", [
+    # C1: a number held before a placeholder stays before it.
+    ("1. {interest} byaaj.\n2. {bank_interest} bank mein.", {1, 2, 7200, 1400},
+     "1. ₹7,200 byaaj.\n2. ₹1,400 bank mein.", "7 hazaar 200 rupaye byaaj. 1 hazaar 400 rupaye bank mein."),
+    ("kul 1 {months} mahine", {1, 12}, "kul 1 12 mahine", "kul 1 12 mahine"),
+    ("kul 5 {months} mahine", {12}, "kul  12 mahine", "kul  12 mahine"),
+    # M1: the space after a money placeholder stays between the two figures.
+    ("{interest} {months} mahine", {7200, 12}, "₹7,200 12 mahine", "7 hazaar 200 rupaye 12 mahine"),
+    ("{interest} rupaye {months} mahine", {7200, 12}, "₹7,200 12 mahine", "7 hazaar 200 rupaye 12 mahine"),
+])
+def test_a_placeholder_ends_any_number_or_currency_word_in_progress(text, allowed, display, spoken):
+    for pieces in _splits(text):
+        d, sentences = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+        assert " ".join(sentences) == spoken, (pieces, sentences)
+
+
+@pytest.mark.parametrize("text,allowed,expected", [
+    # I1: a spoken amount nobody produced never passes as two allowed parts.
+    ("कुल 1 हज़ार 600 रुपये।", {1000, 600}, "कुल  रुपये।"),
+    ("kul 1 lakh 30 hazaar.", {100000, 30000}, "kul ."),
+    ("মোট ১ হাজার ৬০০ টাকা।", {1000, 600}, "মোট  টাকা।"),
+    # A shorter reading is kept only when the whole one is within tolerance of an allowed
+    # number: "20 हज़ार 3" (20,003) is near 20,000.
+    ("20 हज़ार 3 रुपये।", {20000}, "20 हज़ार  रुपये।"),
+])
+def test_a_spoken_amount_fails_closed(text, allowed, expected):
+    for pieces in _splits(text):
+        assert _stream(pieces, allowed=allowed)[0] == expected, pieces
+
+
+@pytest.mark.parametrize("text", [
+    "કુલ ૨૦,૦૦૦ રૂપિયા",   # Gujarati
+    "மொத்தம் ௨௦௦௦௦",        # Tamil
+    "کل ۲۰۰۰۰ روپے",        # Extended Arabic-Indic (Urdu)
+    "کل ٢٠٠٠٠ روپے",        # Arabic-Indic
+    "kul ２０,０００ rupaye",  # full-width
+])
+def test_answer_digits_in_every_script_are_checked(text):
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, allowed=set())
+        assert not any(unicodedata.category(c) == "Nd" for c in display), (pieces, display)
+    whole, _ = _stream([text], allowed={20000})
+    assert whole == text
+
+
+@pytest.mark.parametrize("text", [
+    "kul 1​600",           # zero-width space between digits
+    "kul 1‍हज़ार‍600",  # zero-width joiners around a scale word
+    "kul 1 600",           # thin space as digit grouping
+    "kul 1 600",           # narrow no-break space
+    "kul 1⁠600",           # word joiner
+])
+def test_invisible_characters_do_not_split_an_amount(text):
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, allowed={1, 600, 1000})
+        assert not any(c.isdigit() for c in display), (pieces, display)
