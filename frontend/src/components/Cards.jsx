@@ -1,7 +1,7 @@
 // The transcript, the whisper card (the one memorable thing), and the deal-memory
 // cards: the stamped receipt, balance, mismatch and short replies.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { t } from "../lib/i18n.js";
 import TripleTap from "./TripleTap.jsx";
@@ -160,13 +160,91 @@ export function WhisperCard({ whisper: w, lang, latency }) {
 
 // --- the spoken receipt: a stamped passbook entry ---------------------------------------------------
 
-function Stamp({ label }) {
-  return <span role="img" aria-label={label} className="stamp motion-safe:animate-stamp-in">{label}</span>;
+function Stamp({ label, tone = "bank" }) {
+  return (
+    <span role="img" aria-label={label}
+      className={cx("stamp motion-safe:animate-stamp-in", tone === "sindoor" && "border-sindoor text-sindoor")}>
+      {label}
+    </span>
+  );
+}
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+/** Seconds left until `until` (a Date.now() time), ticking once a second. */
+function useSecondsLeft(until) {
+  const left = () => (until ? Math.max(0, Math.round((until - Date.now()) / 1000)) : 0);
+  const [value, setValue] = useState(left);
+  useEffect(() => {
+    setValue(left());
+    if (!until) return undefined;
+    const timer = setInterval(() => {
+      const now = left();
+      setValue(now);
+      if (now <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return value;
+}
+
+/** The QR the other side scans with their own phone camera to sign this version. The
+ *  link works once, for 2 minutes; "New QR code" makes another. */
+function SignQr({ sign, lang, onNewQr }) {
+  const left = useSecondsLeft(sign?.until);
+  const [copied, setCopied] = useState(false);
+  const live = sign?.svg && left > 0;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(sign.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* no clipboard (plain http): the QR still works */ }
+  };
+  return (
+    <div className="mt-4 border-t border-dashed border-rule pt-3">
+      <p className="label m-0 text-ink">{t(lang, "qrTitle")}</p>
+      {live ? (
+        <>
+          <p className="m-0 mt-1 font-serif text-lg italic leading-tight">{t(lang, "qrScan")}</p>
+          <div className="mt-3 flex flex-wrap items-end gap-4">
+            <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(sign.svg)}`} alt={t(lang, "qrAlt")}
+              width="208" height="208" className="block h-[208px] w-[208px] rounded border-2 border-ink bg-card" />
+            <div className="grid gap-2">
+              <span className="label normal-case tracking-[0.06em] tabular-nums" aria-live="off">
+                {t(lang, "qrExpiresIn").replace("{time}", clock(left))}
+              </span>
+              {navigator.clipboard && (
+                <button type="button" className="btn-quiet" onClick={copy}>
+                  {copied ? t(lang, "linkCopied") : t(lang, "copyLink")}
+                </button>
+              )}
+              {copied && <span className="sr-only" role="status">{t(lang, "linkCopied")}</span>}
+            </div>
+          </div>
+        </>
+      ) : (
+        sign?.svg && <p role="status" className="m-0 mt-1 font-serif text-lg italic leading-tight">{t(lang, "qrExpired")}</p>
+      )}
+      {!live && onNewQr && (
+        <button type="button" className="btn-primary mt-3" onClick={onNewQr}>{t(lang, "newQr")}</button>
+      )}
+    </div>
+  );
+}
+
+/** Who has signed this version: the borrower's taps, and the other side's answer. */
+function SignStatus({ status, lang }) {
+  if (status === "signed_both") return <Stamp label={t(lang, "lenderYes")} />;
+  if (status === "lender_refused") return <Stamp label={t(lang, "lenderRefused")} tone="sindoor" />;
+  if (status === "borrower_only") return <span className="label normal-case tracking-[0.06em]">{t(lang, "borrowerOnly")}</span>;
+  return null;
 }
 
 /** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
 // `openFp`: the fingerprint of the read-back that is waiting for taps; only its card has the button.
-export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp }) {
+// `sign`: the QR for the other side ({svg, url, until}); `onNewQr` asks the server for a fresh one.
+export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp, sign, onNewQr }) {
   return (
     <section aria-live="polite" className="pinned mt-5 px-4 pb-4 pt-3 motion-safe:animate-card-in lg:px-5 lg:pb-5 lg:pt-4">
       {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
@@ -177,7 +255,10 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
       <p className="m-0 font-serif text-[21px] italic leading-[1.2] lg:text-[26px]">{r.readback}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
         {saved || r.user ? (
-          <Stamp label={t(lang, "youYes")} />
+          <>
+            <Stamp label={t(lang, "youYes")} />
+            {saved && <SignStatus status={r.status} lang={lang} />}
+          </>
         ) : (
           onTap && r.tap && r.fingerprint === openFp && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
             countWord={t(lang, "tapsCount")} onConfirm={() => onTap(r.fingerprint)} />
@@ -195,14 +276,18 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
             </a>
             {onPlay && <button type="button" className="btn-quiet" onClick={onPlay}>{t(lang, "playReceipt")}</button>}
           </div>
+          {r.status === "borrower_only" && (sign?.svg || onNewQr) && <SignQr sign={sign} lang={lang} onNewQr={onNewQr} />}
         </>
       )}
     </section>
   );
 }
 
+// Cards that show a saved receipt, with the note to put above it.
+const SAVED_RECEIPT_EVENTS = ["receipt_user_signed", "receipt_sign_qr", "receipt_signed_both", "receipt_lender_refused", "play_receipt"];
+
 /** Deal-memory replies: receipt steps, balance, mismatch, payment questions. */
-export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp }) {
+export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr }) {
   if (w.event === "receipt_readback") {
     return <ReceiptCard receipt={w.receipt} lang={lang} note={w.lines?.[0]} onTap={onTap} openFp={openFp} />;
   }
@@ -210,10 +295,12 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp }) {
   if ((w.event === "receipt_tap_needed" || w.event === "receipt_stale") && w.receipt) {
     return <ReceiptCard receipt={w.receipt} lang={lang} note={w.headline} onTap={onTap} openFp={openFp} />;
   }
-  if (w.event === "receipt_user_signed" || w.event === "play_receipt") {
+  if (SAVED_RECEIPT_EVENTS.includes(w.event) && w.receipt) {
+    const sign = w.sign_qr_svg ? { svg: w.sign_qr_svg, url: w.sign_url, until: w.sign_until } : null;
     return (
       <ReceiptCard receipt={w.receipt} lang={lang} saved onPlay={onPlay}
-        note={w.event === "receipt_user_signed" ? w.headline : undefined} />
+        note={w.event === "play_receipt" ? undefined : w.headline}
+        sign={sign} onNewQr={onNewQr ? () => onNewQr(w.receipt.deal_id) : undefined} />
     );
   }
   if (w.event === "mismatch") {
@@ -268,7 +355,7 @@ export function AskCard({ ask, lang }) {
 }
 
 /** Whichever card a server reply calls for. Scrolls itself into view. */
-export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, still = false }) {
+export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, onNewQr, still = false }) {
   const ref = useRef(null);
   const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
@@ -278,7 +365,9 @@ export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, still
   }, [key]);
   return (
     <div ref={ref}>
-      {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} openFp={openFp} />}
+      {whisper.type === "memory" && (
+        <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} openFp={openFp} onNewQr={onNewQr} />
+      )}
       {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
       {whisper.type === "calc" && <CalcCard card={whisper} lang={lang} />}
       {(whisper.type === "whisper" || whisper.type === "question") && (

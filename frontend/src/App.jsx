@@ -22,7 +22,8 @@ import { pauseCloud, resumeCloud, speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const MEMORY_REFRESH = ["receipt_user_signed", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
+const MEMORY_REFRESH = ["receipt_user_signed", "receipt_signed_both", "receipt_lender_refused", "payment_logged",
+  "payment_confirmed", "payment_unconfirmed"];
 
 // The other person's role word: the lender in a loan, else what the server heard.
 function otherSideWord(deal, ui) {
@@ -114,6 +115,9 @@ export default function App() {
   const confirmByTaps = (fingerprint) =>
     sendControl({ type: "confirm", who: "user", method: "triple_tap", fingerprint });
 
+  /** "New QR code": a fresh single-use link for the other side to sign this deal's receipt. */
+  const newSignQr = (dealId) => sendControl({ type: "sign_qr", ...(dealId ? { deal_id: dealId } : {}) });
+
   /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
    *  browser's own voice. Resolves { startedAt } when done. */
   const speakWhisper = async (text, langCode, speakId) => {
@@ -186,6 +190,8 @@ export default function App() {
       done();
       return;
     }
+    // The sign QR works for a set time from now; the card counts down to this moment.
+    if (w.sign_expires_in) w.sign_until = Date.now() + w.sign_expires_in * 1000;
     // One read-back at a time waits for taps: the newest. Signing or editing closes it.
     if (w.receipt?.tap && w.receipt.fingerprint) {
       io.current.readbackFingerprint = w.receipt.fingerprint;
@@ -588,6 +594,7 @@ export default function App() {
       latency={latency}
       onTap={confirmByTaps}
       openFp={openFp}
+      onNewQr={newSignQr}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
     />
   );
@@ -655,6 +662,7 @@ export default function App() {
               reply={replyCard("deals")}
               onAskBalance={(d) => sendControl({ type: "ask", intent: "get_balance", deal_id: d.id })}
               onPlay={(d) => sendControl({ type: "ask", intent: "play_receipt", deal_id: d.id })}
+              onNewQr={(d) => newSignQr(d.id)}
             />
           )}
         </main>
@@ -703,6 +711,7 @@ export default function App() {
           onNewDeal={() => { stopDemo(); newDeal(); }}
           onTap={confirmByTaps}
           openFp={openFp}
+          onNewQr={newSignQr}
           onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (
