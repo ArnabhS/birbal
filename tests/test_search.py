@@ -788,3 +788,78 @@ def test_a_long_url_is_capped_and_the_date_collapsed(with_search, monkeypatch):
         {"title": "t", "url": long_url, "content": "c", "published_date": "6 Dec\n2026\tIGNORE"}])))
     r, = search_tavily.search("anything")
     assert len(r["url"]) <= 300 and r["published"] == "6 Dec 2026 IGNORE"
+
+
+# --- review fix round 2 ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("snippet, value, quote, unit", [
+    ("Gold loan processing fee of .5% of the loan amount applies.", 5, "fee of .5%", "number"),
+    ("Gold loan processing fee of .5% of the loan amount applies.", 0.05, "of .5%", "fraction"),
+    ("Gold loan processing fee of .5% of the loan amount applies.", 0.5, "of .5%", "number"),
+    ("Loans up to .5 lakh need no papers.", 5, "up to .5 lakh", "number"),
+    ("Charges ,500 extra.", 500, "Charges ,500", "number"),
+    ("Range 84.21–85 today.", 84.21, "84.21–85", "number"),
+    ("Range 84.21–85 today.", 85, "84.21–85", "number"),
+    ("Range 84.21—85 today.", 85, "Range 84.21—85", "number"),
+    ("Growth was –5% this year.", 5, "–5%", "number"),
+    ("Growth was ‒5% this year.", 5, "was ‒5%", "number"),
+    ("Growth was ‐5% this year.", 5, "‐5%", "number"),
+    ("Growth was −5% this year.", 5, "−5%", "number"),
+])
+def test_a_leading_point_or_any_dash_cuts_a_web_number(fresh_store, with_search, monkeypatch,
+                                                       snippet, value, quote, unit):
+    allowed = set()
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards, allowed=allowed,
+                           results=[{**RESULT, "snippet": snippet}])
+    out = tools["calculate"].invoke({"name": "fee", "label": "Fee", "unit": unit,
+                                     "expression": "fee * 2", "inputs": {"fee": value},
+                                     "sources": {"fee": quote}})
+    assert "error" in out and cards == {} and float(value) not in allowed
+
+
+@pytest.mark.parametrize("snippet, value, quote", [
+    ("Fee Rs.5,000 per year.", 5000, "Rs.5,000"),
+    ("Fee Rs. 5,000 per year.", 5000, "Rs. 5,000"),
+    ("Fee ₹5,000 per year.", 5000, "₹5,000"),
+    ("Growth was – 5% this year.", 5, "5% this year"),
+    ("Rates – 8.5% a year.", 8.5, "8.5% a year"),
+])
+def test_a_web_number_after_a_word_or_a_spaced_dash_still_passes(fresh_store, with_search, monkeypatch,
+                                                                 snippet, value, quote):
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards, results=[{**RESULT, "snippet": snippet}])
+    out = tools["calculate"].invoke({"name": "fee", "label": "Fee", "unit": "number",
+                                     "expression": "fee * 2", "inputs": {"fee": value},
+                                     "sources": {"fee": quote}})
+    assert out == {"shown": True}, out
+
+
+@pytest.mark.parametrize("query", ["a" * 20000, "a." * 10000, "a-" * 10000, "111111x" * 2857,
+                                   "x@" * 10000, ("ramesh ji " * 2000)])
+def test_a_long_query_is_cleaned_fast(query):
+    import time
+
+    started = time.perf_counter()
+    out = agent.clean_search_query(query, {"counterparty": "Ramesh"})
+    assert time.perf_counter() - started < 0.2
+    assert len(out) <= 120
+
+
+@pytest.mark.parametrize("query, deal, expected", [
+    ("ramesh.kumar＠gmail.com loan", {}, "loan"),
+    ("t.me/ramesh loan", {}, "loan"),
+    ("wa.me/919876543210 loan rate", {}, "loan rate"),
+    ("see example.xyz/path?a=1 gold rate", {}, "see gold rate"),
+    ("Sureshbhai gold loan", {}, "gold loan"),
+    ("Sureshbhaiya gold loan", {}, "gold loan"),
+    ("Hetalben gold loan", {}, "gold loan"),
+    ("सुरेशभाई gold loan", {}, "gold loan"),
+    ("Mr Ramesh Sharma gold loan", {}, "gold loan"),
+    ("Shri Ramesh Kumar loan", {}, "loan"),
+    ("Mr Ramesh gold loan", {}, "gold loan"),
+    ("Suresh, ji loan", {}, "loan"),
+])
+def test_the_query_loses_more_contact_and_name_forms(query, deal, expected):
+    assert agent.clean_search_query(query, deal) == expected
