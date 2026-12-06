@@ -16,10 +16,14 @@ export function normWord(word) {
 /** 840 -> "840 ms", 1530 -> "1.5 s" */
 export const duration = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-/** Mirror of the backend's is_loan_kind: no kind, or any word of it is "loan". */
+// Loan words in Tier 1 languages, spelled without the nukta dot (backend agent.LOAN_WORDS).
+const LOAN_WORDS = new Set(["loan", "karz", "karza", "qarz", "qarza", "कर्ज", "ऋण", "लोन", "ঋণ", "লোন", "কর্জ"]);
+
+/** Mirror of the backend's is_loan_kind: no kind, or any word of it is a loan word. */
 export function isLoanKind(kind) {
-  if (!kind || !String(kind).trim()) return true;
-  return String(kind).toLowerCase().split(/[^\p{L}\p{N}_]+/u).includes("loan");
+  const words = String(kind ?? "").normalize("NFC").toLowerCase().replace(/[\u093C\u09BC]/g, "")
+    .split(/[^\p{L}\p{M}\p{N}_]+/u).filter(Boolean);
+  return words.length === 0 || words.some((w) => LOAN_WORDS.has(w));
 }
 
 /** A term's value shown by its unit, with Indian digit grouping. */

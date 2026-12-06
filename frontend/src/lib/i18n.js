@@ -157,6 +157,7 @@ const EN = {
   unverifiedWhy: "Birbal couldn't match this number to what was said",
   roleOtherFallback: "Other side",
   needsAiKind: "This kind of deal needs an AI key",
+  kindsOff: "Turned off on this server",
   connecting: "Connecting…",
   offline: "Connection lost. Reconnecting…",
 };
@@ -264,6 +265,7 @@ const STRINGS = {
     unverifiedWhy: "Birbal yeh number kahi gayi baat se mila nahi paaya",
     roleOtherFallback: "Saamne wale",
     needsAiKind: "Is tarah ki deal ke liye AI key chahiye",
+    kindsOff: "Is server par band hai",
   },
   hi: {
     tabDeal: "अभी की डील",
@@ -368,6 +370,7 @@ const STRINGS = {
     unverifiedWhy: "बीरबल यह संख्या कही गई बात से मिला नहीं पाया",
     roleOtherFallback: "सामने वाले",
     needsAiKind: "इस तरह की डील के लिए AI key चाहिए",
+    kindsOff: "इस सर्वर पर बंद है",
   },
   en: {},
   bn: {
@@ -473,6 +476,7 @@ const STRINGS = {
     unverifiedWhy: "বীরবল এই সংখ্যাটা বলা কথার সঙ্গে মেলাতে পারেনি",
     roleOtherFallback: "সামনের জন",
     needsAiKind: "এই ধরনের ডিলের জন্য AI কী লাগবে",
+    kindsOff: "এই সার্ভারে বন্ধ",
   },
 };
 
