@@ -3,7 +3,8 @@
 import { t } from "../lib/i18n.js";
 import { cx, inr } from "../lib/text.js";
 
-// Who has signed the latest receipt version (older receipts have no status to show).
+// Who has signed the latest receipt version (older receipts have no status to show). Balance and
+// claims follow the latest version signed by both, if any (ruling S16).
 const SIGN_STATUS = {
   signed_both: ["signedBoth", "border-bank text-bank"],
   borrower_only: ["borrowerOnly", "border-ink-soft text-ink-soft"],
@@ -54,6 +55,9 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
             {t(lang, status[0])}
           </span>
         </p>
+      )}
+      {deal.receipt?.earlier_signed_both && (
+        <p className="m-0 mb-2 font-serif text-lg italic text-bank">{t(lang, "earlierSignedBoth")}</p>
       )}
       {deal.balance !== null && (
         <p className="m-0 mb-1.5 text-lg">

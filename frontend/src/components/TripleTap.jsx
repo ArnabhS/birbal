@@ -42,6 +42,7 @@ export default function TripleTap({ label, ariaLabel, countWord = "taps", onConf
     if (e.key === " ") e.preventDefault(); // some browsers click on Space release
   };
 
+  // touch-manipulation: phones must not read three quick taps as a double-tap zoom.
   return (
     <>
     <button
@@ -50,7 +51,7 @@ export default function TripleTap({ label, ariaLabel, countWord = "taps", onConf
       onClick={tap}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
-      className="btn-primary min-h-[56px] w-full flex-col gap-1 py-2 text-base sm:w-auto sm:min-w-[260px]"
+      className="btn-primary min-h-[56px] w-full touch-manipulation flex-col gap-1 py-2 text-base sm:w-auto sm:min-w-[260px]"
     >
       <span>{label}</span>
       <span aria-hidden="true" className="flex items-center gap-2">
