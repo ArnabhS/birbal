@@ -26,8 +26,10 @@ def fresh_limits(monkeypatch):
         limit=10, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
     monkeypatch.setattr(main, "_sign_peek_limiter", stt_wispr.RateLimiter(
         limit=30, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
-    monkeypatch.setattr(main, "_sign_qr_limiter", stt_wispr.RateLimiter(
-        limit=main.SIGN_QR_PER_MINUTE, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
+    monkeypatch.setattr(main, "_sign_qr_owner_limiter", stt_wispr.RateLimiter(
+        limit=main.SIGN_QR_PER_MINUTE, window=60, global_limit=None))
+    monkeypatch.setattr(main, "_sign_qr_address_limiter", stt_wispr.RateLimiter(
+        limit=main.SIGN_QR_PER_ADDRESS, window=60, global_limit=None))
     monkeypatch.delenv("PUBLIC_URL", raising=False)
 
 
@@ -464,12 +466,15 @@ def test_public_base_prefers_a_valid_public_url(monkeypatch):
     assert signing.public_base({}, "http://evil.example") == "https://birbal.onrender.com"
     monkeypatch.setenv("PUBLIC_URL", "http://localhost:3000")
     assert signing.public_base({}, "http://x") == "http://localhost:3000"
-    for lan in ("http://192.168.1.20:3000", "http://10.0.0.5:3000", "http://birbal-laptop.local:3000"):
+    for lan in ("http://192.168.1.20:3000", "http://10.0.0.5:3000", "http://birbal-laptop.local:3000",
+                "http://[fd00::1]:3000"):
         monkeypatch.setenv("PUBLIC_URL", lan)  # a phone on the same Wi-Fi
         assert signing.public_base({}, "http://x") == lan
 
 
-@pytest.mark.parametrize("bad", ["http://birbal.example", "http://8.8.8.8", "javascript:alert(1)", "https://", "ftp://x.example",
+@pytest.mark.parametrize("bad", ["http://birbal.example", "http://8.8.8.8", "http://0.0.0.0:3000", "http://[::]:3000",
+                                 "http://198.18.0.1", "http://198.19.255.254:3000", "http://[2001:db8::1]:3000",
+                                 "javascript:alert(1)", "https://", "ftp://x.example",
                                  "https://user:pw@x.example", "https://x.example/path?q=1", "https://x.exa mple"])
 def test_public_base_ignores_a_bad_public_url(monkeypatch, bad):
     monkeypatch.setenv("PUBLIC_URL", bad)
@@ -602,3 +607,63 @@ def test_a_bad_public_url_is_logged_once_without_its_value(monkeypatch, events):
     monkeypatch.delenv("PUBLIC_URL")
     main.check_public_url()
     assert events == []
+
+
+# --- fix round 2 ---------------------------------------------------------------------------------------
+
+
+def qr_session(owner, address):
+    """A borrower's /ws session (as live_socket makes it) whose deal has a receipt waiting."""
+    store = store_mod.get_store()
+    signed_receipt(store, owner=owner)
+    session = main.new_session(None)
+    session.update(owner=owner, client_key=address, public_base="http://testserver", lang="hi-Latn")
+    return session
+
+
+def ask_qr(session):
+    return main.handle_message(session, {"type": "sign_qr", "id": 1})["whisper"]["event"]
+
+
+def test_many_minted_owners_from_many_addresses_dont_block_a_real_borrower(monkeypatch):
+    monkeypatch.setattr(signing, "qr_svg", lambda url: "<svg/>")  # the flood needs no drawing
+    for n in range(120):  # 120 owners, 120 addresses, each at its own limit: 720 QR codes
+        flood = qr_session(f"minted-{n}", f"203.0.{n // 250}.{n % 250}")
+        assert [ask_qr(flood) for _ in range(main.SIGN_QR_PER_MINUTE)] == ["receipt_sign_qr"] * main.SIGN_QR_PER_MINUTE
+    assert ask_qr(qr_session("real-borrower", "192.0.2.10")) == "receipt_sign_qr"
+
+
+def test_one_address_minting_owners_is_limited(monkeypatch):
+    monkeypatch.setattr(signing, "qr_svg", lambda url: "<svg/>")
+    got = [ask_qr(qr_session(f"minted-{n}", "198.51.100.9")) for n in range(main.SIGN_QR_PER_ADDRESS + 3)]
+    assert got == ["receipt_sign_qr"] * main.SIGN_QR_PER_ADDRESS + ["receipt_qr_wait"] * 3
+    assert ask_qr(qr_session("neighbour", "198.51.100.10")) == "receipt_sign_qr"
+
+
+def test_asking_with_nothing_waiting_spends_no_limit():
+    idle = main.new_session(None)
+    idle.update(client_key="198.51.100.20", public_base="http://testserver")
+    assert {ask_qr(idle) for _ in range(main.SIGN_QR_PER_ADDRESS + 5)} == {"receipt_nothing_to_sign"}
+    assert ask_qr(qr_session("same-address", "198.51.100.20")) == "receipt_sign_qr"
+
+
+def test_the_socket_keys_new_qr_limits_by_address(monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    seen = []
+    real = main.handle_message
+
+    def spy(session, msg):
+        seen.append(session.get("client_key"))
+        return real(session, msg)
+
+    monkeypatch.setattr(main, "handle_message", spy)
+    with TestClient(app).websocket_connect("/ws", headers={"x-forwarded-for": "192.0.2.55"}) as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+    assert seen and set(seen) == {"192.0.2.55"}
+
+
+def test_rate_limiter_without_a_shared_cap():
+    rl = stt_wispr.RateLimiter(limit=2, window=60, global_limit=None)
+    assert all(rl.allow(f"k{n}") for n in range(1000))
+    assert rl.allow("k1") and not rl.allow("k1")

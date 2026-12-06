@@ -98,9 +98,10 @@ class RateLimiter:
     unlimited Wispr tokens. In memory and bounded: when the table is full it
     drops only expired entries, and refuses new keys rather than resetting.
     If the global cap is used up, browsers fall back to browser speech: that is
-    preferred over letting anyone drain the Wispr quota."""
+    preferred over letting anyone drain the Wispr quota. `global_limit=None`: no shared
+    cap (for keys anyone can make up, where a shared cap would let one visitor block all)."""
 
-    def __init__(self, limit: int = 10, window: float = 60.0, global_limit: int = 60,
+    def __init__(self, limit: int = 10, window: float = 60.0, global_limit: int | None = 60,
                  max_keys: int = 10_000, clock=time.monotonic):
         self.limit, self.window, self.clock = limit, window, clock
         self.global_limit, self.max_keys = global_limit, max_keys
@@ -117,9 +118,10 @@ class RateLimiter:
 
     def _allow(self, key: str) -> bool:
         now = self.clock()
-        self.all_calls = [t for t in self.all_calls if now - t < self.window]
-        if len(self.all_calls) >= self.global_limit:
-            return False
+        if self.global_limit is not None:
+            self.all_calls = [t for t in self.all_calls if now - t < self.window]
+            if len(self.all_calls) >= self.global_limit:
+                return False
         if key not in self.calls and len(self.calls) >= self.max_keys:
             self._prune(now)
             if len(self.calls) >= self.max_keys:
@@ -130,5 +132,6 @@ class RateLimiter:
             return False
         recent.append(now)
         self.calls[key] = recent
-        self.all_calls.append(now)
+        if self.global_limit is not None:
+            self.all_calls.append(now)
         return True
