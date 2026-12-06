@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 DEFAULT_DB_PATH = "/data/birbal.db"
 
@@ -38,7 +40,28 @@ CREATE TABLE IF NOT EXISTS receipts (
     user_confirmed_at TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    terms_fingerprint TEXT NOT NULL DEFAULT '',   -- over terms, read-back and language only
+    status TEXT NOT NULL DEFAULT 'legacy',        -- legacy | borrower_only | signed_both | lender_refused
+    kind TEXT NOT NULL DEFAULT 'loan',
+    share_token TEXT NOT NULL DEFAULT '',
     UNIQUE (deal_id, version)
+);
+CREATE TABLE IF NOT EXISTS signatures (
+    id INTEGER PRIMARY KEY,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    side TEXT NOT NULL,
+    method TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    answer TEXT NOT NULL DEFAULT 'yes',
+    signed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sign_tokens (
+    token TEXT PRIMARY KEY,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT NOT NULL DEFAULT ''
 );
 -- The deal being heard right now, per browser, so a reload or reconnect keeps it.
 -- Extracted terms and receipt-flow state only; never audio or what was said.
@@ -84,6 +107,23 @@ def fingerprint(terms: dict, readback: str, lender_at: str, user_at: str,
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def terms_fingerprint(terms: dict, readback: str, lang: str) -> str:
+    """SHA-256 of what the two sides agree to: the terms, the read-back and the language.
+    No timestamps, so the same agreement always has the same fingerprint."""
+    canonical = json.dumps({"terms": terms, "readback": readback, "lang": lang},
+                           sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+# Columns added to `receipts` after the first release; old databases get them by ALTER TABLE.
+_RECEIPT_MIGRATIONS = (
+    ("terms_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+    ("status", "TEXT NOT NULL DEFAULT 'legacy'"),
+    ("kind", "TEXT NOT NULL DEFAULT 'loan'"),
+    ("share_token", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
 class Store:
     def __init__(self, path: str):
         if path != ":memory:":
@@ -93,6 +133,11 @@ class Store:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.lock = threading.Lock()
         with self.lock:
+            have = {r["name"] for r in self.conn.execute("PRAGMA table_info(receipts)")}
+            if have:  # an existing database: add what it lacks before the schema runs
+                for name, decl in _RECEIPT_MIGRATIONS:
+                    if name not in have:
+                        self.conn.execute(f"ALTER TABLE receipts ADD COLUMN {name} {decl}")
             self.conn.executescript(SCHEMA)
 
     # --- deals ----------------------------------------------------------------
@@ -147,18 +192,145 @@ class Store:
     def _receipt_by_id(self, rid: int) -> dict:
         with self.lock:
             row = self.conn.execute("SELECT * FROM receipts WHERE id = ?", (rid,)).fetchone()
-        return _receipt(row)
+        return self._with_signatures(_receipt(row))
+
+    def _with_signatures(self, r: dict) -> dict:
+        r["signatures"] = self.signatures(r["id"])
+        return r
 
     def receipts(self, deal_id: int) -> list[dict]:
         with self.lock:
             rows = self.conn.execute(
                 "SELECT * FROM receipts WHERE deal_id = ? ORDER BY version", (deal_id,)
             ).fetchall()
-        return [_receipt(r) for r in rows]
+        return [self._with_signatures(_receipt(r)) for r in rows]
 
     def latest_receipt(self, deal_id: int) -> dict | None:
         found = self.receipts(deal_id)
         return found[-1] if found else None
+
+    # --- two-sided signing ------------------------------------------------------------
+
+    def save_user_signed(self, deal_id: int, terms: dict, readback: str, lang: str,
+                         kind: str = "loan") -> dict:
+        """Next receipt version, signed by the user (triple tap); the other side may sign later."""
+        created = now_iso()
+        kept = receipt_terms(terms)
+        tfp = terms_fingerprint(kept, readback, lang)
+        legacy_fp = fingerprint(kept, readback, "", created, created, lang)
+        with self.lock, self.conn:
+            version = self.conn.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM receipts WHERE deal_id = ?", (deal_id,)
+            ).fetchone()[0]
+            rid = self.conn.execute(
+                """INSERT INTO receipts (deal_id, version, terms_json, readback_text, lang,
+                   lender_confirmed_at, user_confirmed_at, fingerprint, created_at,
+                   terms_fingerprint, status, kind, share_token)
+                   VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'borrower_only', ?, ?)""",
+                (deal_id, version, json.dumps(kept, ensure_ascii=False), readback, lang,
+                 created, legacy_fp, created, tfp, kind, secrets.token_urlsafe(16)),
+            ).lastrowid
+            self.conn.execute(
+                "INSERT INTO signatures (receipt_id, side, method, signed_at)"
+                " VALUES (?, 'user', 'triple_tap', ?)",
+                (rid, created),
+            )
+        return self._receipt_by_id(rid)
+
+    def signatures(self, receipt_id: int) -> list[dict]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM signatures WHERE receipt_id = ? ORDER BY id", (receipt_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def issue_sign_token(self, receipt_id: int, fingerprint: str, ttl_seconds: int = 120,
+                         now: datetime | None = None) -> str:
+        now = now or datetime.now(timezone.utc)
+        value = secrets.token_urlsafe(24)
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO sign_tokens (token, receipt_id, fingerprint, expires_at) VALUES (?, ?, ?, ?)",
+                (value, receipt_id, fingerprint, (now + timedelta(seconds=ttl_seconds)).isoformat()),
+            )
+        return value
+
+    def _usable_token(self, value: str, now: datetime) -> dict | None:
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM sign_tokens WHERE token = ?", (value,)).fetchone()
+        if not row or row["used_at"] or datetime.fromisoformat(row["expires_at"]) <= now:
+            return None
+        return dict(row)
+
+    def peek_sign_token(self, token: str, now: datetime | None = None) -> dict | None:
+        """A usable (unused, unexpired) token with its receipt, without using it."""
+        found = self._usable_token(token, now or datetime.now(timezone.utc))
+        if not found:
+            return None
+        return {**found, "receipt": self._receipt_by_id(found["receipt_id"])}
+
+    def use_sign_token(self, token: str, now: datetime | None = None) -> dict | None:
+        """Mark a usable token used and return it; a second call returns None."""
+        now = now or datetime.now(timezone.utc)
+        found = self._usable_token(token, now)
+        if not found:
+            return None
+        with self.lock, self.conn:
+            changed = self.conn.execute(
+                "UPDATE sign_tokens SET used_at = ? WHERE token = ? AND used_at = ''",
+                (now.isoformat(), token),
+            ).rowcount
+        if not changed:
+            return None
+        return {**found, "used_at": now.isoformat(),
+                "receipt": self._receipt_by_id(found["receipt_id"])}
+
+    def sign_other(self, receipt_id: int, fingerprint: str, answer: Literal["yes", "no"],
+                   name: str, phone: str) -> dict:
+        """The other side's answer. Only for the exact version shown, and only once."""
+        if answer not in ("yes", "no"):
+            raise ValueError("answer must be yes or no")
+        with self.lock, self.conn:
+            row = self.conn.execute(
+                "SELECT status, terms_fingerprint FROM receipts WHERE id = ?", (receipt_id,)
+            ).fetchone()
+            if not row:
+                raise ValueError("no such receipt")
+            if row["status"] != "borrower_only":
+                raise ValueError("receipt is not waiting for the other side")
+            if not row["terms_fingerprint"] or row["terms_fingerprint"] != fingerprint:
+                raise ValueError("fingerprint does not match this version")
+            self.conn.execute(
+                """INSERT INTO signatures (receipt_id, side, method, name, phone, answer, signed_at)
+                   VALUES (?, 'other', 'qr_link', ?, ?, ?, ?)""",
+                (receipt_id, name[:40], phone[:20], answer, now_iso()),
+            )
+            self.conn.execute(
+                "UPDATE receipts SET status = ? WHERE id = ?",
+                ("signed_both" if answer == "yes" else "lender_refused", receipt_id),
+            )
+        return self._receipt_by_id(receipt_id)
+
+    def _receipt_where(self, column: str, value: str) -> dict | None:
+        if not value:
+            return None
+        with self.lock:
+            row = self.conn.execute(f"SELECT id FROM receipts WHERE {column} = ?", (value,)).fetchone()
+        return self._receipt_by_id(row["id"]) if row else None
+
+    def receipt_by_fingerprint(self, fp: str) -> dict | None:
+        return self._receipt_where("terms_fingerprint", fp)
+
+    def receipt_by_share_token(self, token: str) -> dict | None:
+        return self._receipt_where("share_token", token)
+
+    def owner_of_receipt(self, receipt_id: int) -> str | None:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT d.owner FROM receipts r JOIN deals d ON d.id = r.deal_id WHERE r.id = ?",
+                (receipt_id,),
+            ).fetchone()
+        return row["owner"] if row else None
 
     # --- payments -------------------------------------------------------------------
 
