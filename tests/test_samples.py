@@ -122,3 +122,10 @@ def test_asked_when_unclear_counts_only_guessed_ask_terms():
     deal = {"instalment": 6000, "unclear": [{"term": "instalment_count", "question": "q"}]}
     assert ev.asked_when_unclear(emi, deal, []) is True
     assert ev.asked_when_unclear(emi, {**deal, "instalment_count": 6}, []) is False
+
+
+def test_non_loan_demos_need_ai_and_have_voices():
+    scripts = {s["id"]: s for s in load_scripts()}
+    for sid in ["7-founder-investor-en", "8-dealer-emi-hinglish", "9-shop-udhaar-hinglish"]:
+        assert scripts[sid]["needs_ai"] is True and set(scripts[sid]["voices"]) == {"user", "lender"}
+        assert 4 <= len(scripts[sid]["turns"]) <= 8

@@ -1,0 +1,28 @@
+{
+  "id": "9-shop-udhaar-hinglish",
+  "lang": "hi-Latn",
+  "title": "Shopkeeper's udhaar with a late charge",
+  "needs_ai": true,
+  "voices": {
+    "user": "female",
+    "lender": "male"
+  },
+  "turns": [
+    {
+      "speaker": "lender",
+      "text": "Chhe hazaar ka saaman abhi le jao. Mahine ke end mein dena, warna do percent mahina lagega."
+    },
+    {
+      "speaker": "user",
+      "text": "Late hua toh kitna lagega?"
+    },
+    {
+      "speaker": "lender",
+      "text": "Do percent har mahine ke hisaab se, bas."
+    },
+    {
+      "speaker": "user",
+      "text": "Theek hai, sochke batata hoon."
+    }
+  ]
+}

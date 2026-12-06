@@ -9,7 +9,7 @@ import {
 } from "./components/Live.jsx";
 import { Icon } from "./components/Chrome.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
-import { DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
+import { aiKindsReady, DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pauseSpeaking, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, resumeSpeaking,
@@ -90,14 +90,14 @@ export default function App() {
   /** Send a final phrase; resolves once its result is shown (and the whisper spoken). */
   // `demo`: a line from a sample script; the server answers it with the fixed rules,
   // so a demo plays exactly as written and tested, and costs no AI quota.
-  const submitUtterance = (text, endedAt = performance.now(), speaker = null, demo = false) => {
+  const submitUtterance = (text, endedAt = performance.now(), speaker = null, demo = false, demoAi = false) => {
     const id = io.current.nextId++;
     const sent = performance.now();
     const done = new Promise((resolve) => io.current.pending.set(id, { endedAt, sent, speaker, done: resolve }));
     trace(`utterance.send #${id} → /ws`, { text, speaker });
     setInterim(null);
     setWorking(true);
-    send({ type: "utterance", id, text, ...(demo ? { demo: true } : {}) });
+    send({ type: "utterance", id, text, ...(demo ? { demo: true } : {}), ...(demoAi ? { demo_ai: true } : {}) });
     return done;
   };
 
@@ -475,6 +475,7 @@ export default function App() {
   };
 
   const playSample = async (sample) => {
+    if (sample.needs_ai && !aiKindsReady(now.current.config)) return; // the panel marks it; nothing to play
     stopListening();
     stopDemo();
     if (now.current.lang !== "auto" && sample.lang !== now.current.lang) changeLanguage(sample.lang);
@@ -532,7 +533,7 @@ export default function App() {
       }
       await holdWhilePaused(run);
       if (io.current.demoRun !== run) return;
-      await submitUtterance(turn.text, performance.now(), turn.speaker, true);
+      await submitUtterance(turn.text, performance.now(), turn.speaker, true, !!sample.needs_ai);
       await sleep(350);
     }
     if (io.current.demoRun === run) {
@@ -649,6 +650,7 @@ export default function App() {
         <DemoPanel
           lang={ui}
           samples={samples}
+          aiReady={aiKindsReady(config)}
           playing={playing}
           paused={paused}
           onPause={togglePause}

@@ -27,7 +27,8 @@ def test_config_with_no_keys(monkeypatch):
     cfg = client_without_keys(monkeypatch).get("/api/config").json()
     assert cfg["speech"] == {"engine": "browser", "wispr": False, "elevenlabs": False}
     assert cfg["voice"] == {"elevenlabs": False}
-    assert cfg["llm"] == {"provider": None, "gemini": False, "groq": False, "openrouter": False}
+    assert cfg["llm"] == {"provider": None, "gemini": False, "groq": False, "openrouter": False,
+                      "all_kinds": False}
 
 
 def test_config_reads_keys_at_request_time_and_never_returns_them(monkeypatch):

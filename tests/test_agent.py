@@ -10,7 +10,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
-from backend import agent
+from backend import agent, main
 from backend.adapters import llm
 from backend.main import app
 
@@ -1273,3 +1273,35 @@ def test_gold_loan_kind_shows_the_loan_card_like_no_kind(fresh_store, monkeypatc
         tools["record_terms"].invoke(args)
         shown.append(cards.get("terms", {}).get("type"))
     assert shown == ["question", "question"]  # unknown period: ask, never a figure
+
+
+def test_ai_demo_line_without_a_key_says_so(no_llm):
+    session = main.new_session("o")
+    reply = main.handle_message(session, {"type": "utterance", "id": 1, "text": "ten lakh for ten percent",
+                                          "demo": True, "demo_ai": True})
+    assert reply["whisper"]["event"] == "needs_ai"
+    assert reply["whisper"]["headline"] == "Is tarah ki deal ke liye AI key chahiye"  # session lang default
+
+
+def test_ai_demo_line_with_a_key_but_loans_only_says_so(with_llm, monkeypatch):
+    monkeypatch.delenv("MONEY_KINDS", raising=False)
+    reply = main.handle_message(main.new_session("o"), {"type": "utterance", "id": 1, "text": "x y",
+                                                        "demo": True, "demo_ai": True})
+    assert reply["whisper"]["event"] == "needs_ai"
+
+
+def test_ai_demo_line_goes_to_the_ai_with_a_key_and_all_kinds(with_llm, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    called = []
+    monkeypatch.setattr(main, "ai_turn", lambda *a, **k: called.append(1) or {"id": None})
+    main.handle_message(main.new_session("o"), {"type": "utterance", "id": 1, "demo": True, "demo_ai": True,
+                                                "text": "ten lakh for ten percent"})
+    assert called == [1]
+
+
+def test_plain_demo_lines_still_use_the_rules_with_a_key(with_llm, monkeypatch):
+    called = []
+    monkeypatch.setattr(main, "ai_turn", lambda *a, **k: called.append(1) or {})
+    main.handle_message(main.new_session("o"), {"type": "utterance", "id": 1, "demo": True,
+                                                "text": "Bees hazaar le lo, teen rupaye sainkda."})
+    assert called == []

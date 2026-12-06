@@ -555,6 +555,107 @@
     ]
    },
    "note": "No deal talk: no answer and no card."
+  },
+  {
+   "id": "demo-founder-investor-en",
+   "category": "equity",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "I can put in ten lakh rupees for ten percent of your company."
+    },
+    {
+     "speaker": "user",
+     "text": "Is that pre-money or post-money?"
+    },
+    {
+     "speaker": "other",
+     "text": "Post-money."
+    },
+    {
+     "speaker": "user",
+     "text": "Okay, let me think about it."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "investment": 1000000
+    },
+    "figures": {
+     "post_money": 10000000,
+     "pre_money": 9000000,
+     "founder_keeps_pct": 90
+    }
+   },
+   "note": "Demo 7. Post-money = 10,00,000 / 10% = 1,00,00,000. Pre-money = 1,00,00,000 - 10,00,000 = 90,00,000. Founder keeps 100 - 10 = 90%."
+  },
+  {
+   "id": "demo-dealer-emi-hinglish",
+   "category": "emi",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Yeh phone athaavan hazaar ka hai. Zero percent byaaj, bas do hazaar file charge."
+    },
+    {
+     "speaker": "user",
+     "text": "EMI kitni hogi?"
+    },
+    {
+     "speaker": "other",
+     "text": "Barah mahine, har mahine paanch hazaar."
+    },
+    {
+     "speaker": "user",
+     "text": "Theek hai, sochke batata hoon."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "instalment": 5000
+    },
+    "figures": {
+     "total_paid": 62000,
+     "extra_cost": 4000
+    }
+   },
+   "note": "Demo 8. 12 x 5,000 = 60,000 (already 2,000 over the 58,000 price, so not really zero percent). Plus file charge 2,000 = 62,000 paid for a 58,000 phone; 4,000 extra. Effective rate (formula.evaluate annualise(rate(12, 5000, 56000), 12), file charge taken up front so 56,000 received) = 13.73% a year; 6.49% if the file charge is ignored. Rate is in this note only, as the basis is a choice."
+  },
+  {
+   "id": "demo-shop-udhaar-hinglish",
+   "category": "shop_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Chhe hazaar ka saaman abhi le jao. Mahine ke end mein dena, warna do percent mahina lagega."
+    },
+    {
+     "speaker": "user",
+     "text": "Late hua toh kitna lagega?"
+    },
+    {
+     "speaker": "other",
+     "text": "Do percent har mahine ke hisaab se, bas."
+    },
+    {
+     "speaker": "user",
+     "text": "Theek hai, sochke batata hoon."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "udhaar": 6000
+    },
+    "figures": {
+     "annual_rate": 24,
+     "late_fee": 120,
+     "total_if_late": 6120
+    }
+   },
+   "note": "Demo 9. 2% a month x 12 = 24% a year. One month late: 6,000 x 2% = 120, so 6,120 to pay."
   }
  ]
 }
