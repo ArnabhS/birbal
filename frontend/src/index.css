@@ -205,3 +205,10 @@
 @keyframes lp-ring3 { from { transform: translateZ(8px) scale(.7); opacity: .85; } to { transform: translateZ(8px) scale(2.3); opacity: 0; } }
 .lp-bob { animation: lp-bob 5s ease-in-out infinite; }
 .lp-ring3 { animation: lp-ring3 2.6s ease-out infinite; }
+
+/* Home page: larger, calmer graph-paper squares (the app keeps its finer grid). */
+html.is-landing body::before {
+  background-size: 100% 100%, 96px 96px, 96px 96px;
+  -webkit-mask-image: radial-gradient(ellipse 110% 90% at 50% 25%, #000 45%, transparent 100%);
+  mask-image: radial-gradient(ellipse 110% 90% at 50% 25%, #000 45%, transparent 100%);
+}

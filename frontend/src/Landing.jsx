@@ -986,7 +986,11 @@ function Footer() {
 
 export default function Landing() {
   const root = useRef(null);
-  useEffect(() => { document.title = "Birbal – a whisper in your ear before you say haan"; }, []);
+  useEffect(() => {
+    document.title = "Birbal – a whisper in your ear before you say haan";
+    document.documentElement.classList.add("is-landing"); // larger graph-paper squares on this page only
+    return () => document.documentElement.classList.remove("is-landing");
+  }, []);
   // One scroll listener feeds the progress bar and the parallax drift (--sy).
   useEffect(() => {
     if (reducedMotion()) return undefined;
