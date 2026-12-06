@@ -100,7 +100,7 @@ Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36
 | **Real** | Speech to text (browser or ElevenLabs Scribe), the parser, the calculator, the spoken receipt and its SHA-256 fingerprint, and the deals and payments saved in the database. |
 | **Scripted** | The demo conversations and the sample lender lines. They are played through the same pipeline as live speech. The loan demos are always answered by the built-in rules, so they play the same every time, with or without keys. The three non-loan demos are answered by the AI (they need an AI key and `MONEY_KINDS=all`), so their answers can vary. |
 | **Not done yet** | Automatic speaker separation, a test of the direct Wispr API with a live key, and a field study. There is no measured accuracy on recorded real speech yet: the tests below check the rules on written phrases, and [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md) has a 20-phrase typed-text check. |
-| **Free-tier limits** | The AI path depends on free quotas. When they run out or a provider is down, Birbal falls back to its rules, and the demo conversations are unaffected. |
+| **Free-tier limits** | The AI path depends on free quotas. When they run out or a provider is down, loans fall back to Birbal's built-in rules, and the loan demos are unaffected. Deals that aren't loans, and the three non-loan demos, show "Birbal can't work this out right now" until the quota resets. |
 
 **Tested with people.** Tested informally by 4 people (two friends, a team member and a family member) in English, Hindi, Hinglish and Bengali. It found a loop bug, missing language detection and UI bugs, all since fixed. These were not scored; the scored results so far are in [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md).
 
