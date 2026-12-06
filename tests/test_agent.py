@@ -2427,9 +2427,25 @@ def test_blank_symbols_and_stray_marks_do_not_separate_a_number_from_a_figure(te
 @pytest.mark.parametrize("text,expected", [
     ("Kul 🙂 byaaj.", "Kul byaaj."),
     ("*Kul* byaaj — ₹ (approx) 'theek' \"haan\"; 100% / 2!", "Kul byaaj — ₹ (approx) 'theek' \"haan\"; % / !"),
-    ("a…b–c·d", "abcd"),
+    ("a…b–c·d", "a...b-cd"),  # mapped, and a mid-line dot goes
     ("॥ यह साफ़ है ॥", "॥ यह साफ़ है ॥"),
 ])
 def test_only_allowlisted_characters_reach_the_screen(text, expected):
     for pieces in _splits(text):
         assert _stream(pieces)[0] == expected, pieces
+
+
+@pytest.mark.parametrize("text,allowed,expected", [
+    ("don’t ‘haan’ “theek” ʼok", set(), "don't 'haan' \"theek\" 'ok"),
+    ("ruko… phir", set(), "ruko... phir"),
+    ("10–12 mahine, −5 nahi", {10, 12, 5}, "10-12 mahine, -5 nahi"),
+    ("1–2 mahine", {1, 2}, "1-2 mahine"),         # an en dash between digits is no new chain
+    ("1–2 mahine", set(), "- mahine"),
+    ("• Byaaj\n• Bank\n · Kul", set(), "- Byaaj\n- Bank\n- Kul"),
+    ("a · b • c", set(), "a b c"),                  # not at a line's start: they go
+    ("kul 1’600 aur 1·600", {1, 600}, "kul  aur "),  # still checked as 1600, after the mapping
+    ("kul 1’600", {1600}, "kul 1600"),
+])
+def test_typographic_punctuation_maps_to_its_plain_form(text, allowed, expected):
+    for pieces in _splits(text):
+        assert _stream(pieces, allowed=allowed)[0] == expected, pieces

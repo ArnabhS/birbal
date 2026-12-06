@@ -76,6 +76,10 @@ _LINE_BREAKS = frozenset("\n\r\x85")
 # looks blank, a separator from another script, an emoji). Not "_", "{" or "}" outside a
 # placeholder, so nothing written can join two numbers unseen.
 ALLOWED_PUNCTUATION = frozenset(".,!?;:'\"()-।॥₹%/—")
+# Typographic forms the model often writes, as their plain form.
+_TYPOGRAPHIC = {"\u2019": "'", "\u2018": "'", "\u02bc": "'", "\u201c": '"', "\u201d": '"',
+                "\u2026": "...", "\u2013": "-", "\u2212": "-"}
+_BULLETS = frozenset("\u2022\u00b7")  # "- " at the start of a line; elsewhere they go
 _NAME_CHARS = str.maketrans("", "", "{}_")  # what a placeholder that never closed leaves
 _PLACEHOLDER_NAME = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ ")
 
@@ -101,7 +105,9 @@ class ModelTextNormaliser:
       in Indian conjuncts too); a mark goes unless its base is a letter.
     - Every other space (no-break, thin, tab...) is a plain space, every line separator a
       newline, and a run of spaces is one (a newline wins).
-    - An apostrophe right after a digit goes ("1'600" is 1600, checked whole).
+    - Typographic forms become plain ones ("’" "'", "…" "...", "–" "-", a bullet at a
+      line's start "- "), then an apostrophe right after a digit goes ("1’600" is 1600,
+      checked whole).
     - "{name}" placeholders pass through whole (ASCII letters, digits, "_" inside); the
       stream removes what is left of one that never closes (_NAME_CHARS)."""
 
@@ -109,51 +115,62 @@ class ModelTextNormaliser:
         self.prev = ""    # the last character let through
         self.base = ""    # the last character let through that is not a mark
         self.in_name = False  # inside "{...}": a placeholder name
+        self.line_start = True  # nothing but spaces since the last line break
 
     def __call__(self, text: str) -> str:
         out: list[str] = []
-        for c in text:
-            category = unicodedata.category(c)
-            if _is_ignorable(c, category):
-                continue
-            if c in _LINE_BREAKS or category in ("Zl", "Zp"):
-                c, category = "\n", "Cc"
-            elif category == "Zs" or c in "\t\x0b\x0c":
-                c, category = " ", "Zs"
-            if self.in_name:
-                if c in _PLACEHOLDER_NAME or c == "}":
-                    self.in_name = c != "}"
+        for raw in text:
+            # Typographic punctuation becomes its plain form first, so the rules below
+            # (an apostrophe after a digit goes) judge the plain form. A bullet starts a
+            # list line ("- "); anywhere else it goes.
+            if raw in _BULLETS:
+                chars = "- " if self.line_start else ""
+            else:
+                chars = _TYPOGRAPHIC.get(raw, raw)
+            for c in chars:
+                category = unicodedata.category(c)
+                if _is_ignorable(c, category):
+                    continue
+                if c in _LINE_BREAKS or category in ("Zl", "Zp"):
+                    c, category = "\n", "Cc"
+                elif category == "Zs" or c in "\t\x0b\x0c":
+                    c, category = " ", "Zs"
+                if self.in_name:
+                    if c in _PLACEHOLDER_NAME or c == "}":
+                        self.in_name = c != "}"
+                        self._put(out, c)
+                        continue
+                    self.in_name = False  # not a placeholder after all: judge it as text
+                if c == "{":
+                    self.in_name = True
                     self._put(out, c)
-                    continue
-                self.in_name = False  # not a placeholder after all: judge it as text
-            if c == "{":
-                self.in_name = True
-                self._put(out, c)
-            elif c in " \n":
-                if self.prev in (" ", "\n"):
-                    if c == "\n" and self.prev == " ":
-                        if out:
-                            out[-1] = "\n"
-                        else:
-                            out.append(c)  # the space went out with the last token
-                        self.prev = self.base = "\n"
-                    continue
-                self._put(out, c)
-            elif category[0] == "M":
-                if _is_kept_letter(unicodedata.category(self.base) if self.base else "Cn"):
-                    out.append(c)
-                    self.prev = c
-            elif _is_kept_letter(category) or category == "Nd":
-                self._put(out, c)
-            elif c in ALLOWED_PUNCTUATION:
-                if c == "'" and self.base and (_is_digit(self.base) or self.base in "{}_"):
-                    continue
-                self._put(out, c)
+                elif c in " \n":
+                    if self.prev in (" ", "\n"):
+                        if c == "\n" and self.prev == " ":
+                            if out:
+                                out[-1] = "\n"
+                            else:
+                                out.append(c)  # the space went out with the last token
+                            self.prev = self.base = "\n"
+                            self.line_start = True
+                        continue
+                    self._put(out, c)
+                elif category[0] == "M":
+                    if _is_kept_letter(unicodedata.category(self.base) if self.base else "Cn"):
+                        out.append(c)
+                        self.prev = c
+                elif _is_kept_letter(category) or category == "Nd":
+                    self._put(out, c)
+                elif c in ALLOWED_PUNCTUATION:
+                    if c == "'" and self.base and (_is_digit(self.base) or self.base in "{}_"):
+                        continue
+                    self._put(out, c)
         return "".join(out)
 
     def _put(self, out: list[str], c: str) -> None:
         out.append(c)
         self.prev = self.base = c
+        self.line_start = c == "\n" or (c == " " and self.line_start)
 
 
 def _is_word_char(c: str) -> bool:
