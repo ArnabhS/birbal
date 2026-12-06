@@ -1874,3 +1874,76 @@ def test_a_long_run_of_digits_streams_fast(text):
         out.finish()
         assert time.perf_counter() - started < 0.5, pieces[0][:20]
         assert len(out.num_tail) <= 64
+
+
+# --- currency: only rupees go into the loan fields (session fix 3) -----------------------
+
+
+def test_a_foreign_amount_is_never_saved_as_rupees(fresh_store, monkeypatch):
+    monkeypatch.delenv("MONEY_KINDS", raising=False)  # loans only: a dollar loan is still a loan
+    session = _gen_session()
+    cards = {}
+    tools = _tools(session, fresh_store, "One million USD at 5 percent a year", cards)
+    out = tools["record_terms"].invoke({"principal": 1000000, "currency": "USD", "kind": "loan"})
+    deal = session["deal"]
+    assert "principal" not in deal
+    term, = deal["terms"]
+    assert term["unit"] == "money" and term["currency"] == "USD" and term["value"] == 1000000
+    assert "quote" not in term
+    assert "only rupee loans get the cost card" in out["note"]
+    assert out["still_needed"] == [] and "terms" not in cards  # no "how much?" question
+
+
+def test_rupees_are_the_default_currency(fresh_store):
+    for currency in (None, "INR", "inr"):
+        session = _gen_session()
+        args = {"principal": 1000000} | ({"currency": currency} if currency else {})
+        _tools(session, fresh_store, "ten lakh")["record_terms"].invoke(args)
+        assert session["deal"]["principal"] == 1000000 and "terms" not in session["deal"]
+
+
+def test_a_currency_that_is_not_a_code_saves_no_amount(fresh_store):
+    session = _gen_session()
+    out = _tools(session, fresh_store, "one million dollars")["record_terms"].invoke(
+        {"principal": 1000000, "currency": "dollars"})
+    assert "principal" not in session["deal"] and "terms" not in session["deal"]
+    assert any("ISO" in note for note in out["ignored"])
+
+
+def test_a_money_term_keeps_its_currency(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    tools = _tools(session, fresh_store, "fifty thousand euros for ten percent, and twenty thousand rupees fee")
+    tools["record_terms"].invoke({"kind": "equity investment", "terms": [
+        _term(name="investment", value=50000, unit="money", quote="fifty thousand euros", label="Investment")
+        | {"currency": "eur"},
+        _term(name="fee", value=20000, unit="money", quote="twenty thousand rupees", label="Fee")
+        | {"currency": "INR"},
+    ]})
+    investment, fee = session["deal"]["terms"]
+    assert investment["unit"] == "money" and investment["currency"] == "EUR"
+    assert fee["unit"] == "rupees" and "currency" not in fee
+
+
+def test_calculate_in_rupees_needs_an_exchange_rate_for_foreign_money(fresh_store):
+    deal = {"terms": [{"name": "principal", "label": "Amount", "value": 1000000, "unit": "money",
+                       "currency": "USD", "said_by": "other"}]}
+    session = _gen_session(deal=deal)
+    cards = {}
+    tools = _tools(session, fresh_store, "one million at 5 percent, a dollar is 84 rupees", cards)
+    out = tools["calculate"].invoke({"name": "yearly", "label": "Yearly interest", "unit": "rupees",
+                                     "expression": "principal * pct / 100",
+                                     "inputs": {"principal": 1000000, "pct": 5}})
+    assert "convert" in out["error"] and "exchange_rate" in out["error"] and cards == {}
+    out = tools["calculate"].invoke({"name": "yearly_usd", "label": "Yearly interest", "unit": "number",
+                                     "expression": "principal * pct / 100",
+                                     "inputs": {"principal": 1000000, "pct": 5}})
+    assert out == {"shown": True}
+    out = tools["calculate"].invoke({"name": "yearly_inr", "label": "Yearly interest", "unit": "rupees",
+                                     "expression": "principal * pct / 100 * exchange_rate",
+                                     "inputs": {"principal": 1000000, "pct": 5, "exchange_rate": 84}})
+    assert out == {"shown": True}
+    # A literal counts too: the dollar amount written in the formula.
+    out = tools["calculate"].invoke({"name": "y2", "label": "Y", "unit": "rupees",
+                                     "expression": "1000000 * 5 / 100", "inputs": {}})
+    assert "convert" in out["error"]
