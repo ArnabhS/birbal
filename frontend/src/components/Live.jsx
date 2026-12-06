@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { en, t } from "../lib/i18n.js";
 import { cx, duration, inr, isLoanKind, termValue } from "../lib/text.js";
-import { ReplyCard, TranscriptLine } from "./Cards.jsx";
+import { ReplyCard, TranscriptLine, UnverifiedChip } from "./Cards.jsx";
 import { BirbalAvatar } from "./BirbalAvatar.jsx";
 import { Icon } from "./Chrome.jsx";
 
@@ -76,13 +76,16 @@ function Slot({ slot, lang }) {
 
 function TermRows({ deal, lang }) {
   const unclear = new Set((deal.unclear || []).map((u) => u.term));
+  const named = new Set(deal.terms.map((x) => x.name));
+  // An unclear term with no row yet gets its own row, so it is never lost.
+  const missing = [...new Set((deal.unclear || []).map((u) => u.term))].filter((n) => !named.has(n));
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2">
       {deal.terms.map((term) => (
         <div key={term.name} className="min-w-0 border-b border-dashed border-rule pb-1.5">
           <dt className="label">
             {term.label}
-            {term.unverified && <span className="ml-1.5 text-ink-soft">{t(lang, "unverified")}</span>}
+            {term.unverified && <UnverifiedChip lang={lang} />}
           </dt>
           <dd className="m-0 mt-0.5 flex items-center gap-1">
             <span className="poster break-words text-[22px] leading-none tabular-nums">{termValue(term.value, term.unit)}</span>
@@ -92,8 +95,13 @@ function TermRows({ deal, lang }) {
           </dd>
         </div>
       ))}
-      {deal.terms.length === 0 && (deal.unclear || []).map((u) => (
-        <span key={u.term} className="font-serif text-base italic text-ink-soft">{t(lang, "notHeard")}</span>
+      {missing.map((name) => (
+        <div key={name} className="min-w-0 border-b border-dashed border-rule pb-1.5">
+          <dt className="label">{name.replace(/_/g, " ")}</dt>
+          <dd className="m-0 mt-0.5">
+            <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm text-ink">?</span>
+          </dd>
+        </div>
       ))}
     </dl>
   );
@@ -121,7 +129,7 @@ export function DealSheet({ deal, lang, onNewDeal }) {
 }
 
 export function hasTerms(deal) {
-  return Boolean(deal) && (Boolean(deal.terms?.length) || ["principal", "rate_value", "instalment", "price_per_gram", "total_repayable"]
+  return Boolean(deal) && (Boolean(deal.terms?.length) || Boolean(deal.unclear?.length) || ["principal", "rate_value", "instalment", "price_per_gram", "total_repayable"]
     .some((k) => deal[k] !== undefined));
 }
 

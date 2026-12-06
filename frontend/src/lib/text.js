@@ -19,14 +19,16 @@ export const duration = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms`
 /** Mirror of the backend's is_loan_kind: no kind, or any word of it is "loan". */
 export function isLoanKind(kind) {
   if (!kind || !String(kind).trim()) return true;
-  return String(kind).toLowerCase().split(/\W+/).includes("loan");
+  return String(kind).toLowerCase().split(/[^\p{L}\p{N}_]+/u).includes("loan");
 }
 
 /** A term's value shown by its unit, with Indian digit grouping. */
 export function termValue(value, unit) {
   if (unit === "text" || typeof value !== "number") return String(value);
+  // Whole rupees for money; other units keep their decimals.
+  if (unit === "rupees") return "₹" + Math.round(value).toLocaleString("en-IN");
   const n = Number.isInteger(value) ? value.toLocaleString("en-IN") : String(Math.round(value * 100) / 100);
-  return unit === "rupees" ? `₹${n}` : unit === "percent" ? `${n}%` : n;
+  return unit === "percent" ? `${n}%` : n;
 }
 
 export const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
