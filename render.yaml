@@ -34,6 +34,8 @@ services:
         value: google/gemma-4-31b-it:free
       - key: LLM_TIMEOUT_SECONDS
         value: "4"
+      - key: MONEY_KINDS
+        value: loan
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_STT_MODEL

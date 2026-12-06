@@ -22,7 +22,10 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
+import os
 from typing import Literal
+
+from pydantic import BaseModel
 
 from . import calculator, formula, notes, obs, whispers
 from .adapters import llm
@@ -70,9 +73,21 @@ def _to_number(text: str) -> float | None:
 def numbers_of(deal: dict) -> set[float]:
     """Every number the deal and its computed cost contain: what the model may quote."""
     found = {float(v) for v in deal.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    found |= _term_numbers(deal)
+    found |= {float(v) for v in (deal.get("results") or {}).values()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)}
     cost = calculator.deal_cost(deal) or {}
     found |= {float(v) for v in cost.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     return found
+
+
+def _term_numbers(deal: dict) -> set[float]:
+    """The numeric values of the deal's generic terms."""
+    return {float(t["value"]) for t in (deal.get("terms") or [])
+            if isinstance(t, dict) and isinstance(t.get("value"), (int, float))
+            and not isinstance(t.get("value"), bool)}
+
+
 _CURRENCY_WORDS = ("rupees", "rupee", "rupaye", "rupay", "rs.", "inr", "₹", "रुपये", "रुपए", "টাকা")
 
 
@@ -345,8 +360,7 @@ def check_period(terms: dict, period_said: str | None, heard: str, deal: dict,
 
 def _known_numbers(deal: dict, allow_constants: bool) -> set[float]:
     known = numbers_of(deal) | {float(v) for v in (deal.get("results") or {}).values()}
-    known |= {float(v) for v in (deal.get("terms") or {}).values()
-              if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    known |= _term_numbers(deal)
     if allow_constants:
         known |= {float(c) for c in formula.CONSTANTS}
     return known
@@ -382,6 +396,92 @@ def digits_unfound(inputs: dict[str, float], heard: str, deal: dict,
     the caller marks such a result unverified rather than refusing it."""
     said = [n for n in (_to_number(m) for m in _MODEL_DIGITS.findall(heard)) if n is not None]
     return _unfound(inputs, said, _known_numbers(deal, allow_constants))
+
+
+# --- generic deal terms (any kind of money deal) --------------------------------------
+
+
+class Term(BaseModel):
+    name: str
+    label: str
+    value: float | str
+    unit: Literal["rupees", "percent", "months", "years", "days", "count", "times", "text"]
+    said_by: Literal["user", "other", "both"]
+    quote: str
+
+
+class Unclear(BaseModel):
+    term: str
+    question: str
+
+
+def all_kinds_on() -> bool:
+    """MONEY_KINDS=all saves any kind of deal; the default, loan, saves only loans."""
+    return os.environ.get("MONEY_KINDS", "loan").strip().lower() == "all"
+
+
+def _no_digits(text: str | None, limit: int | None = None) -> str:
+    plain = "".join(c for c in (text or "") if not c.isdigit())
+    return (plain[:limit] if limit else plain).strip()
+
+
+def _norm(text: str) -> str:
+    return " ".join((text or "").lower().split())
+
+
+def check_generic_terms(terms: list[dict], heard: str, lang: str, deal: dict,
+                        ) -> tuple[list[dict], list[str]]:
+    """Keep the terms whose value was heard: a number must pass the same test as
+    `heard_inputs` (formula constants don't count), a text needs its quote in the heard
+    words. Failures are dropped with a note. Languages without our lexicon can't be
+    checked as closely: their terms are kept, marked `unverified` when not found."""
+    from .memory import amounts
+    from .parser import lexicon
+
+    lexed = bool(lexicon.for_lang(lang))
+    heard_norm = _norm(heard)
+    kept: list[dict] = []
+    notes: list[str] = []
+    for term in terms:
+        value = term["value"]
+        if isinstance(value, str):
+            found = bool(_norm(term.get("quote", ""))) and _norm(term["quote"]) in heard_norm
+            if found or not lexed:
+                kept.append(term if found else {**term, "unverified": True})
+            else:
+                notes.append(f"{term['name']}: its words weren't heard, so it was dropped")
+            continue
+        inputs = {term["name"]: float(value)}
+        if lexed:
+            missing = heard_inputs(inputs, heard, lang, deal, allow_constants=False)
+        else:
+            missing = digits_unfound(inputs, heard, deal, allow_constants=False)
+        if not missing:
+            kept.append(term)
+        elif not lexed:
+            kept.append({**term, "unverified": True})
+        else:
+            notes.append(f"{term['name']}: the number wasn't said, so it was dropped; "
+                         "ask the user instead of guessing")
+    return kept, notes
+
+
+def merge_generic(current: list[dict], new: list[dict]) -> tuple[list[dict], list[str]]:
+    """Merge terms by name. What the user asked for (`said_by` user) never replaces a
+    term already on the deal. Returns the merged list and the names that changed."""
+    merged = [dict(t) for t in current]
+    changed: list[str] = []
+    for term in new:
+        index = next((i for i, t in enumerate(merged) if t.get("name") == term["name"]), None)
+        if index is None:
+            merged.append(dict(term))
+            changed.append(term["name"])
+        elif term.get("said_by") == "user":
+            continue
+        elif {k: v for k, v in merged[index].items()} != term:
+            merged[index] = dict(term)
+            changed.append(term["name"])
+    return merged, changed
 
 
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
@@ -424,7 +524,11 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         deduction: float | None = None,
         total_repayable: float | None = None,
         period_said: str | None = None,
-        said_by: Literal["lender", "borrower", "both"] | None = None,
+        said_by: Literal["user", "other", "both"] | None = None,
+        kind: str | None = None,
+        other_side: str | None = None,
+        terms: list[Term] | None = None,
+        unclear: list[Unclear] | None = None,
     ) -> dict:
         """Save the deal's terms as they now stand: what the lender offers, or what the
         borrower asked for once the lender agrees ("20,000 chahiye" then "le lo"). Not a
@@ -433,12 +537,22 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         rate_period: the period the rate is for ("chhe mahine ka 10%" = half_year;
         "do quarter ka" = half_year). Never assume one: if no period was said, pass
         unknown and Birbal asks. period_said: the exact words, as heard, that gave the
-        period ("mahine ka", "quarterly", "সালের"); empty if none. said_by: lender (an
-        offer), borrower (an ask: it changes nothing already agreed until the lender
-        says yes), or both (agreed). deduction: rupees cut
+        period ("mahine ka", "quarterly", "সালের"); empty if none. said_by: other (the
+        other side's offer), user (the user's ask: it changes nothing already agreed until
+        the other side says yes), or both (agreed). kind: what sort of deal this is, in a
+        few words, no names of people ("loan" is a money loan with interest and keeps the
+        loan fields above; anything else, such as "equity investment" or "vehicle EMI",
+        uses terms). other_side: the other person's role in the user's language, no
+        names. terms: any other named term of the deal, each with a snake_case name, a
+        label, its value and unit, who said it, and the quote: the exact words as heard.
+        Only what was said; never work out a figure. unclear: what could not be told
+        (a term whose basis or period is missing), each with the question for the user to
+        ask the other side, written without numbers. deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
         the rate. Shows the cost, or the question to ask, on screen. When the deal is
         complete, returns the cost as {placeholders}."""
+        generic_in = [t.model_dump() if isinstance(t, Term) else dict(t) for t in (terms or [])]
+        unclear_in = [u.model_dump() if isinstance(u, Unclear) else dict(u) for u in (unclear or [])]
         terms = {k: v for k, v in {
             "principal": principal, "rate_value": rate_value, "rate_basis": rate_basis,
             "rate_period": rate_period, "instalment": instalment,
@@ -446,12 +560,13 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             "duration_months": duration_months, "deduction": deduction,
             "total_repayable": total_repayable,
         }.items() if v is not None}
+        loan_terms = bool(terms)
         if "rate_value" in terms:
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
         log("record_terms", **terms, period_quoted=bool(period_said and period_said.strip()),
-            said_by=said_by)
-        if said_by == "borrower":
+            said_by=said_by, kind_given=bool(kind), generic=len(generic_in), unclear=len(unclear_in))
+        if said_by == "user":
             # "I want it at 2%": the borrower's ask isn't the deal. It may fill a term not
             # heard yet, never change one the deal already has.
             held = [k for k in list(terms) if k in deal() and terms[k] != deal()[k]]
@@ -467,6 +582,20 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                                     session["lang"])
         if ignored:
             log("record_terms.checked", kept=",".join(sorted(terms)) or "-", ignored=len(ignored))
+        kind_clean = _no_digits(kind, 40)
+        side_clean = _no_digits(other_side, 24)
+        generic_note = None
+        generic_changed: list[str] = []
+        if kind_clean.lower() == "loan" and not generic_in and not unclear_in:
+            kind_clean = ""
+        wants_generic = bool(generic_in or unclear_in or (kind_clean and kind_clean.lower() != "loan"))
+        if wants_generic and not all_kinds_on():
+            generic_note = "only loans are saved for now; say nothing about the other terms"
+            generic_in, unclear_in, kind_clean, side_clean = [], [], "", ""
+        if generic_in and phrase is not None:
+            generic_in, dropped = check_generic_terms(generic_in, f"{earlier} {phrase}",
+                                                      session["lang"], deal())
+            ignored += dropped
         current = dict(deal())
         cleared = []
         if terms.get("deduction") == 0:  # "nothing is cut": undo a wrong deduction
@@ -475,18 +604,36 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                 cleared.append("deduction")
         merged, changed = merge_terms(current, terms)
         changed = cleared + changed
+        if kind_clean:
+            merged["kind"] = kind_clean
+        if side_clean:
+            merged["other_side"] = side_clean
+        if generic_in:
+            merged["terms"], generic_changed = merge_generic(merged.get("terms") or [], generic_in)
+        if unclear_in:
+            merged["unclear"] = [{"term": u["term"], "question": _no_digits(u["question"])}
+                                 for u in unclear_in if _no_digits(u["question"])]
+        elif generic_changed and merged.get("unclear"):
+            merged["unclear"] = [u for u in merged["unclear"] if u["term"] not in generic_changed]
         session["deal"] = merged
         allowed.update(numbers_of(merged))
+        generic_deal = merged.get("kind", "loan").lower() != "loan"
         if changed:  # a repeat of known terms shows nothing again
             card = whisper_for_deal(merged, session["lang"]) or first_question(merged, session["lang"])
             if card:
                 cards["terms"] = card
-        needed = still_needed(merged)
-        result = {"shown": "terms" in cards, "saved": changed,
+        if unclear_in and merged.get("unclear"):
+            question = merged["unclear"][0]["question"]
+            cards["terms"] = {"type": "question", "lang": session["lang"],
+                              "headline": question, "spoken": question}
+        needed = [] if generic_deal and not loan_terms else still_needed(merged)
+        result = {"shown": "terms" in cards, "saved": changed + generic_changed,
                   "complete": not needed, "still_needed": needed}
+        if generic_note:
+            result["note"] = generic_note
         if ignored:
             result["ignored"] = ignored
-        if not needed:
+        if not needed and not (generic_deal and not loan_terms):
             result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
         return result
 
