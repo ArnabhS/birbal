@@ -24,19 +24,9 @@ PHONE = "+919876543210"
 
 @pytest.fixture(autouse=True)
 def fresh_limits(monkeypatch):
-    """Each test gets its own rate limiters, and no PUBLIC_URL from outside."""
-    monkeypatch.setattr(main, "_sign_limiter", stt_wispr.RateLimiter(
-        limit=10, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
-    monkeypatch.setattr(main, "_sign_peek_limiter", stt_wispr.RateLimiter(
-        limit=30, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
-    monkeypatch.setattr(main, "_sign_qr_owner_limiter", stt_wispr.RateLimiter(
-        limit=main.SIGN_QR_PER_MINUTE, window=60, global_limit=None))
-    monkeypatch.setattr(main, "_sign_qr_address_limiter", stt_wispr.RateLimiter(
-        limit=main.SIGN_QR_PER_ADDRESS, window=60, global_limit=None))
-    monkeypatch.setattr(main, "_agreement_limiter", stt_wispr.RateLimiter(
-        limit=main.PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None))
-    monkeypatch.setattr(main, "_check_limiter", stt_wispr.RateLimiter(
-        limit=main.PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None))
+    """Each test gets its own rate limiters (made as main makes them), and no PUBLIC_URL."""
+    for name, limiter in main.make_public_limiters().items():
+        monkeypatch.setattr(main, name, limiter)
     monkeypatch.delenv("PUBLIC_URL", raising=False)
 
 
@@ -224,9 +214,10 @@ def test_token_and_fingerprint_must_be_for_the_same_receipt(fresh_store):
 def test_an_answered_receipt_is_not_signed_again_with_another_token(fresh_store):
     r = signed_receipt(fresh_store)
     first = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
-    second = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
     c = TestClient(app)
     assert c.post(f"/api/sign/{first}", json=body(r, answer="no")).status_code == 200
+    # A newer token (issuing one revokes the older ones) still can't answer it again.
+    second = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
     assert c.get(f"/api/sign/{second}").status_code == 409
     assert c.post(f"/api/sign/{second}", json=body(r)).status_code == 409
     assert fresh_store.latest_receipt(r["deal_id"])["status"] == "lender_refused"
@@ -1002,3 +993,201 @@ def test_the_owners_screen_hears_the_signature_with_links(events):
         pushed = ws.receive_json()["whisper"]["receipt"]
     assert pushed["agreement_url"] == card["receipt"]["agreement_url"]
     assert "Lender ne bhi" in wa_text(pushed["whatsapp_other_url"])
+
+
+# --- Task 4 fix round 1 ------------------------------------------------------------------------------
+
+
+def test_pushed_card_links_never_come_from_the_signers_host():
+    """I1: the lender's request headers can't choose where the borrower's links point."""
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        tok = card["sign_url"].rsplit("/", 1)[1]
+        res = TestClient(app).post(f"/api/sign/{tok}", headers={"host": "evil.example"}, json={
+            "fingerprint": card["receipt"]["fingerprint"], "answer": "yes", "name": "Ramesh", "phone": ""})
+        assert res.status_code == 200
+        pushed = ws.receive_json()["whisper"]["receipt"]
+    assert "evil.example" not in json.dumps(pushed)
+    assert pushed["agreement_url"].startswith("http://testserver/agreement/")
+    assert "http://testserver/agreement/" in wa_text(pushed["whatsapp_trusted_url"])
+
+
+@pytest.mark.parametrize("public_url,start", [(None, "/agreement/"), ("https://birbal.example", "https://birbal.example/agreement/")])
+def test_a_screen_without_its_own_address_gets_public_url_or_paths(fresh_store, monkeypatch, public_url, start):
+    if public_url:
+        monkeypatch.setenv("PUBLIC_URL", public_url)
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    q = asyncio.Queue()
+    off = signing.register("owner-x", q)  # a screen that recorded no address of its own
+    try:
+        TestClient(app).post(f"/api/sign/{tok}", headers={"host": "evil.example"}, json=body(r))
+    finally:
+        off()
+    rv = q.get_nowait()["whisper"]["receipt"]
+    assert rv["agreement_url"].startswith(start) and "evil.example" not in json.dumps(rv)
+
+
+def test_each_screen_gets_links_for_its_own_address():
+    a, b = asyncio.Queue(), asyncio.Queue()
+    off_a = signing.register("owner-z", a, base="http://192.168.1.5:3000")
+    off_b = signing.register("owner-z", b, base="")
+    try:
+        assert signing.notify("owner-z", lambda base: {"base": base}) == 2
+    finally:
+        off_a()
+        off_b()
+    assert a.get_nowait() == {"base": "http://192.168.1.5:3000"} and b.get_nowait() == {"base": ""}
+
+
+def test_agreement_with_thousands_of_instalments_has_no_dates(fresh_store):
+    """I2: the reviewer's 9,000 yearly payments: 200, the cost, and no schedule."""
+    terms = {"principal": 20000, "instalment": 500, "instalment_period": "year", "duration_months": 108000}
+    r = signed_receipt(fresh_store, terms=terms)
+    res = TestClient(app).get(f"/api/agreement/{share_of(fresh_store, r)}")
+    assert res.status_code == 200
+    figures = res.json()["figures"]
+    assert figures["count"] == 9000 and "first_due" not in figures and "last_due" not in figures
+
+
+def test_agreement_schedule_is_worked_out_without_the_whole_list(fresh_store):
+    from backend import calculator
+    terms = {"principal": 15000, "instalment": 50, "instalment_period": "day", "instalment_count": 520}
+    r = signed_receipt(fresh_store, terms=terms)
+    figures = TestClient(app).get(f"/api/agreement/{share_of(fresh_store, r)}").json()["figures"]
+    start = datetime.fromisoformat(r["created_at"]).astimezone(main.memory.IST).date()
+    dues = calculator.due_dates(start, "day", 520)
+    assert figures["first_due"] == dues[0].isoformat() and figures["last_due"] == dues[-1].isoformat()
+
+
+@pytest.mark.parametrize("period", ["day", "week", "month", "quarter", "half_year", "year"])
+def test_nth_due_date_matches_the_list(period):
+    from datetime import date
+    from backend import calculator
+    start = date(2026, 1, 31)
+    dues = calculator.due_dates(start, period, 30)
+    assert [calculator.nth_due_date(start, period, k) for k in (1, 17, 30)] == [dues[0], dues[16], dues[29]]
+    assert calculator.nth_due_date(start, "fortnight", 3) is None
+
+
+def test_agreement_figures_leave_out_the_bargaining_target(fresh_store):
+    """M1: the borrower's counter-offer is coaching, not part of the record."""
+    from backend import calculator
+    r = signed_receipt(fresh_store)
+    figures = TestClient(app).get(f"/api/agreement/{share_of(fresh_store, r)}").json()["figures"]
+    cost = calculator.deal_cost(TERMS)
+    assert cost["counter_rate"] is not None and "counter_rate" not in figures
+    assert {k: v for k, v in cost.items() if k != "counter_rate"}.items() <= figures.items()
+
+
+def test_naya_qr_retires_the_older_qr():
+    """S10: a new QR revokes the receipt's older links, so they can't pile up."""
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        ws.send_json({"type": "sign_qr", "id": 4})
+        fresh = ws.receive_json()["whisper"]
+    old, new = (c["sign_url"].rsplit("/", 1)[1] for c in (card, fresh))
+    assert client.get(f"/api/sign/{old}").status_code == 410
+    assert client.get(f"/api/sign/{new}").status_code == 200
+
+
+def test_issuing_a_token_purges_expired_ones(fresh_store):
+    r = signed_receipt(fresh_store)
+    other = signed_receipt(fresh_store, owner="owner-y")
+    old = datetime.now(timezone.utc) - timedelta(minutes=10)
+    stale = [fresh_store.issue_sign_token(x["id"], x["terms_fingerprint"], now=old) for x in (r, other)]
+    live_other = fresh_store.issue_sign_token(other["id"], other["terms_fingerprint"])
+    fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    rows = {row[0] for row in fresh_store.conn.execute("SELECT token FROM sign_tokens")}
+    assert not set(stale) & rows
+    assert fresh_store.peek_sign_token(live_other) is not None  # another receipt's live link stays
+
+
+def test_new_qr_address_limit_groups_ipv6_by_48(monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    seen = []
+    real = main.handle_message
+
+    def spy(session, msg):
+        seen.append(session.get("client_key"))
+        return real(session, msg)
+
+    monkeypatch.setattr(main, "handle_message", spy)
+    with TestClient(app).websocket_connect("/ws", headers={"x-forwarded-for": "2001:db8:1:2::1"}) as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+    assert set(seen) == {"2001:db8:1::/48"}
+
+
+def test_public_page_limits_group_ipv6_by_48(fresh_store, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    for n in range(main.PUBLIC_PAGE_PER_MINUTE):  # a different /64 each time, the same /48
+        assert c.get(f"/check/{r['terms_fingerprint']}", headers={"x-forwarded-for": f"2001:db8:1:{n:x}::1"}).status_code == 200
+    assert c.get(f"/check/{r['terms_fingerprint']}", headers={"x-forwarded-for": "2001:db8:1:ffff::1"}).status_code == 429
+    assert c.get(f"/check/{r['terms_fingerprint']}", headers={"x-forwarded-for": "2001:db8:2::1"}).status_code == 200
+
+
+def test_a_full_limiter_table_still_admits_a_new_visitor(fresh_store, monkeypatch):
+    """M5: filling the table evicts the oldest entries instead of refusing everyone new."""
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    monkeypatch.setattr(main, "_check_limiter", main._public_limiter(main.PUBLIC_PAGE_PER_MINUTE, max_keys=50))
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    for n in range(80):  # many /48s: the table fills
+        c.get(f"/check/{r['terms_fingerprint']}", headers={"x-forwarded-for": f"2001:db8:{n:x}::1"})
+    assert c.get(f"/check/{r['terms_fingerprint']}", headers={"x-forwarded-for": "192.0.2.200"}).status_code == 200
+
+
+def test_rate_limiter_that_evicts_when_full():
+    now = [0.0]
+    rl = stt_wispr.RateLimiter(limit=1, global_limit=None, max_keys=2, evict_when_full=True, clock=lambda: now[0])
+    assert rl.allow("a") and rl.allow("b")
+    assert not rl.allow("b")      # "b" is the most recently seen
+    assert rl.allow("c")          # full: "a", the oldest, makes room
+    assert len(rl.calls) == 2 and "a" not in rl.calls
+    assert not rl.allow("b") and not rl.allow("c")  # live limits kept
+
+
+def test_client_key_can_group_ipv6_by_48():
+    assert stt_wispr.client_key("2001:db8:1:2::1", v6_prefix=48) == "2001:db8:1::/48"
+    assert stt_wispr.client_key("10.0.0.1", v6_prefix=48) == "10.0.0.1"
+    assert stt_wispr.client_key("::ffff:10.0.0.1", v6_prefix=48) == "10.0.0.1"
+
+
+def test_rate_limited_public_pages_say_when_to_retry(fresh_store, monkeypatch):
+    for name in ("_agreement_limiter", "_check_limiter", "_sign_limiter", "_sign_peek_limiter"):
+        monkeypatch.setattr(main, name, main._public_limiter(0))
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    for res in (c.get(f"/api/agreement/{share_of(fresh_store, r)}"), c.get(f"/check/{r['terms_fingerprint']}"),
+                c.get(f"/api/sign/{tok}"), c.post(f"/api/sign/{tok}", json=body(r))):
+        assert res.status_code == 429 and res.headers["retry-after"] == "60"
+
+
+def test_public_pages_with_a_trailing_slash(fresh_store):
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    res = c.get(f"/check/{r['terms_fingerprint']}/")
+    assert res.status_code == 200 and "Sirf borrower ne" in res.text
+    if (main.FRONTEND_DIR / "agreement.html").is_file():
+        assert c.get(f"/agreement/{share_of(fresh_store, r)}/").status_code == 200
+        tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+        assert c.get(f"/sign/{tok}/").status_code == 200
+
+
+def test_public_pages_set_no_owner_cookie(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    share = share_of(fresh_store, r)
+    for path in (f"/check/{r['terms_fingerprint']}", f"/agreement/{share}", f"/api/agreement/{share}",
+                 f"/sign/{tok}", f"/api/sign/{tok}"):
+        assert "set-cookie" not in TestClient(app).get(path).headers, path
+    assets = TestClient(app).get("/fonts/Anton.woff2", headers={"sec-fetch-dest": "font"})
+    assert "set-cookie" not in assets.headers
+    assert main.OWNER_COOKIE in TestClient(app).get("/").headers.get("set-cookie", "")
+    assert main.OWNER_COOKIE in TestClient(app).get("/api/deals").headers.get("set-cookie", "")

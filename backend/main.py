@@ -104,12 +104,26 @@ def feature_config() -> dict:
     }
 
 
+# Pages for the other side and the public, and their API: a lender or a trusted contact opening
+# a link gets no owner id of their own. Nor do a page's scripts, styles, fonts and images: the
+# page itself (or an API call) sets it.
+NO_OWNER_COOKIE_PATHS = ("/sign/", "/agreement/", "/check/", "/api/sign/", "/api/agreement/")
+SUBRESOURCES = {"script", "style", "font", "image", "manifest"}
+
+
+def wants_owner_cookie(request: Request) -> bool:
+    path = request.url.path
+    if path.startswith(NO_OWNER_COOKIE_PATHS) or path.startswith("/assets/") or path.startswith("/fonts/"):
+        return False
+    return request.headers.get("sec-fetch-dest", "") not in SUBRESOURCES
+
+
 @app.middleware("http")
 async def owner_cookie(request: Request, call_next):
     """Each browser gets a server-issued random owner id in an HttpOnly cookie, so
     deals stay private to that browser on a shared live link. Never in a URL."""
     response = await call_next(request)
-    if not owner_for(request.cookies.get(OWNER_COOKIE, "")):
+    if not owner_for(request.cookies.get(OWNER_COOKIE, "")) and wants_owner_cookie(request):
         response.set_cookie(
             OWNER_COOKIE, secrets.token_urlsafe(24), max_age=365 * 24 * 3600,
             httponly=True, samesite="strict", secure=request.url.scheme == "https",
@@ -220,6 +234,12 @@ def client_ip(conn) -> str:
 
 def _client_key(request: Request) -> str:
     return stt_wispr.client_key(client_ip(request))
+
+
+def _public_key(conn) -> str:
+    """The rate-limit key for the signing and public pages: IPv6 grouped by /48, so one
+    site's allocation can't make a new key per address."""
+    return stt_wispr.client_key(client_ip(conn), v6_prefix=48)
 
 
 def _same_origin(request: Request) -> bool:
@@ -368,15 +388,15 @@ PRIVATE_PAGE = {**NO_STORE, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "n
 # Per address, plus a shared cap far above real use: signing has no paid quota to protect, and a
 # low shared cap would let a few addresses sending made-up tokens lock every lender out.
 SIGN_GLOBAL_LIMIT = 600
-_sign_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=SIGN_GLOBAL_LIMIT)
-_sign_peek_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=SIGN_GLOBAL_LIMIT)
+SIGN_POSTS_PER_MINUTE = 10
+SIGN_VIEWS_PER_MINUTE = 30
 # "Naya QR": each one stores a token and draws a QR. Limited per owner and per address, with
 # no shared cap: owner ids are free to make, so a shared cap would let one script block every
 # borrower. Counted only when a receipt is waiting (asking with nothing to sign costs nothing).
 SIGN_QR_PER_MINUTE = 6       # per owner (browser)
 SIGN_QR_PER_ADDRESS = 20     # per client address, however many owners it makes
-_sign_qr_owner_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_MINUTE, window=60, global_limit=None)
-_sign_qr_address_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_ADDRESS, window=60, global_limit=None)
+# The signing and public-page limiters are made in one place: make_public_limiters(), below.
+RETRY_AFTER = {"Retry-After": "60"}  # every limit here counts a 60-second window
 
 
 def check_public_url() -> None:
@@ -496,6 +516,7 @@ def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone:
 
 
 @app.get("/sign/{token}")
+@app.get("/sign/{token}/")
 def sign_page(token: str):
     """The other side's signing page. It reads the token from its own address; nothing
     is checked or used up by opening it."""
@@ -510,9 +531,9 @@ async def sign_details(request: Request, token: str, lang: str = "") -> JSONResp
     """The terms to sign, for the lender's page. Looking doesn't use the token up."""
     if not signing.valid_token(token):  # can't be ours: answered before any limit is spent
         return JSONResponse(GONE, status_code=410, headers=NO_STORE)
-    if not _sign_peek_limiter.allow(_client_key(request)):
+    if not _sign_peek_limiter.allow(_public_key(request)):
         obs.event("sign.refused", step="view", reason="rate limited")
-        return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers={**NO_STORE, **RETRY_AFTER})
     status, payload = await asyncio.to_thread(sign_view, token, lang)
     obs.event("sign.view", status=status, reason=payload.get("error"))
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
@@ -526,9 +547,9 @@ async def sign_answer(request: Request, token: str) -> JSONResponse:
         return JSONResponse({"error": "cross-site request"}, status_code=403, headers=NO_STORE)
     if not signing.valid_token(token):  # can't be ours: answered before any limit is spent
         return JSONResponse(GONE, status_code=410, headers=NO_STORE)
-    if not _sign_limiter.allow(_client_key(request)):
+    if not _sign_limiter.allow(_public_key(request)):
         obs.event("sign.refused", step="answer", reason="rate limited")
-        return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers={**NO_STORE, **RETRY_AFTER})
     try:
         data = await request.json()
     except ValueError:
@@ -544,9 +565,15 @@ async def sign_answer(request: Request, token: str) -> JSONResponse:
     if signed is not None:
         owner = await asyncio.to_thread(get_store().owner_of_receipt, signed["id"])
         if owner:
-            base = signing.public_base(request.headers, str(request.base_url))
-            card = with_speech_ticket(memory.other_side_card(signed, base))
-            screens = signing.notify(owner, {"type": "result", "confidence": "memory", "whisper": card})
+            # Links in the card use each borrower screen's own address, else PUBLIC_URL, else
+            # paths: never this request's Host, which the signer's phone chose.
+            fallback = signing.public_base({}, "")
+
+            def card_for(base: str) -> dict:
+                card = with_speech_ticket(memory.other_side_card(signed, base or fallback))
+                return {"type": "result", "confidence": "memory", "whisper": card}
+
+            screens = signing.notify(owner, card_for)
             obs.event("sign.notified", receipt=signed["id"], screens=screens)
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
 
@@ -564,13 +591,42 @@ FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 # Per address, with no shared cap: share tokens and fingerprints can't be guessed, so a shared
 # cap would only let one visitor lock everyone else out.
 PUBLIC_PAGE_PER_MINUTE = 30
-_agreement_limiter = stt_wispr.RateLimiter(limit=PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None)
-_check_limiter = stt_wispr.RateLimiter(limit=PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None)
+
+
+def _public_limiter(limit: int, global_limit: int | None = None, max_keys: int = 10_000) -> stt_wispr.RateLimiter:
+    """A limit for the signing and public pages (no paid quota behind them): keyed per address
+    with IPv6 grouped by /48 (`_public_key`), and a full table drops the least recently seen
+    address rather than refusing every new visitor."""
+    return stt_wispr.RateLimiter(limit=limit, window=60, global_limit=global_limit, max_keys=max_keys,
+                                 evict_when_full=True)
+
+
+def make_public_limiters() -> dict[str, stt_wispr.RateLimiter]:
+    """Every signing and public-page limiter, by its name in this module (tests make fresh ones)."""
+    return {
+        "_sign_limiter": _public_limiter(SIGN_POSTS_PER_MINUTE, SIGN_GLOBAL_LIMIT),
+        "_sign_peek_limiter": _public_limiter(SIGN_VIEWS_PER_MINUTE, SIGN_GLOBAL_LIMIT),
+        "_sign_qr_owner_limiter": _public_limiter(SIGN_QR_PER_MINUTE),
+        "_sign_qr_address_limiter": _public_limiter(SIGN_QR_PER_ADDRESS),
+        "_agreement_limiter": _public_limiter(PUBLIC_PAGE_PER_MINUTE),
+        "_check_limiter": _public_limiter(PUBLIC_PAGE_PER_MINUTE),
+    }
+
+
+_limiters = make_public_limiters()
+_sign_limiter = _limiters["_sign_limiter"]
+_sign_peek_limiter = _limiters["_sign_peek_limiter"]
+_sign_qr_owner_limiter = _limiters["_sign_qr_owner_limiter"]
+_sign_qr_address_limiter = _limiters["_sign_qr_address_limiter"]
+_agreement_limiter = _limiters["_agreement_limiter"]
+_check_limiter = _limiters["_check_limiter"]
 # The agreement page loads its own script, styles and fonts and fetches its own API only.
 AGREEMENT_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
                  "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
                  "form-action 'none'; frame-ancestors 'none'")
 SIGNATURE_FIELDS = ("side", "name", "method", "signed_at", "answer")
+# Coaching for the borrower, not part of the record both sides hold: the rate to bargain for.
+COACHING_FIGURES = {"counter_rate"}
 
 
 def _finite(value):
@@ -586,16 +642,22 @@ def agreement_figures(receipt: dict) -> dict:
         return {}
     terms = receipt["terms"]
     cost = calculator.deal_cost(terms) or {}
-    figures = {k: _finite(v) for k, v in cost.items()}
+    figures = {k: _finite(v) for k, v in cost.items() if k not in COACHING_FIGURES}
     start = datetime.fromisoformat(receipt["created_at"]).astimezone(memory.IST).date()
-    if cost.get("kind") == "instalment":
-        dues = calculator.due_dates(start, cost["instalment_period"], int(cost["count"]))
-        if dues:
-            figures.update(first_due=dues[0].isoformat(), last_due=dues[-1].isoformat())
-    elif cost.get("kind") == "interest" and not cost.get("months_assumed"):
-        months = cost.get("months")
-        if isinstance(months, (int, float)) and float(months).is_integer() and 0 < months <= 600:
-            figures["repay_by"] = calculator.add_months(start, int(months)).isoformat()
+    try:
+        if cost.get("kind") == "instalment":
+            count, period = int(cost["count"]), cost["instalment_period"]
+            # Past the calculator's plausibility cap there is no schedule to print.
+            if 0 < count <= calculator.MAX_INSTALMENT_COUNT:
+                first, last = (calculator.nth_due_date(start, period, k) for k in (1, count))
+                if first and last:
+                    figures.update(first_due=first.isoformat(), last_due=last.isoformat())
+        elif cost.get("kind") == "interest" and not cost.get("months_assumed"):
+            months = cost.get("months")
+            if isinstance(months, (int, float)) and float(months).is_integer() and 0 < months <= 600:
+                figures["repay_by"] = calculator.add_months(start, int(months)).isoformat()
+    except (OverflowError, ValueError):  # a date past year 9999: the dates are left out
+        pass
     return figures
 
 
@@ -627,6 +689,7 @@ def agreement_view(receipt: dict, base: str) -> dict:
 
 
 @app.get("/agreement/{share_token}")
+@app.get("/agreement/{share_token}/")
 def agreement_page(share_token: str):
     """The agreement page. It reads the share token from its own address and asks the API."""
     if not AGREEMENT_PAGE.is_file():
@@ -642,9 +705,9 @@ async def agreement_details(request: Request, share_token: str) -> JSONResponse:
     """The agreed version, for the agreement page: anyone holding the share link."""
     if not signing.valid_token(share_token):  # can't be ours: answered before any limit is spent
         return JSONResponse(NOT_FOUND, status_code=404, headers=PRIVATE_PAGE)
-    if not _agreement_limiter.allow(_client_key(request)):
+    if not _agreement_limiter.allow(_public_key(request)):
         obs.event("agreement.view", status=429)
-        return JSONResponse({"error": "rate limited"}, status_code=429, headers=PRIVATE_PAGE)
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers={**PRIVATE_PAGE, **RETRY_AFTER})
     receipt = await asyncio.to_thread(get_store().receipt_by_share_token, share_token)
     if receipt is None:
         obs.event("agreement.view", status=404)
@@ -701,7 +764,8 @@ def _check_message(key: str, status_code: int) -> HTMLResponse:
     lines = [whispers.CHECK_PAGE["hi-Latn"][key], whispers.CHECK_PAGE["en"][key]]
     body = (f'<p class="label">{html.escape(whispers.CHECK_PAGE["hi-Latn"]["title"])}</p>'
             f'<div class="card"><p>{html.escape(lines[0])}</p><p class="en" lang="en">{html.escape(lines[1])}</p></div>')
-    return HTMLResponse(_check_html("hi-Latn", body), status_code=status_code, headers=CHECK_HEADERS)
+    headers = {**CHECK_HEADERS, **RETRY_AFTER} if status_code == 429 else CHECK_HEADERS
+    return HTMLResponse(_check_html("hi-Latn", body), status_code=status_code, headers=headers)
 
 
 def check_page_html(receipt: dict) -> str | None:
@@ -737,12 +801,13 @@ def check_page_html(receipt: dict) -> str | None:
 
 
 @app.get("/check/{fingerprint}")
+@app.get("/check/{fingerprint}/")
 async def check_page(request: Request, fingerprint: str) -> HTMLResponse:
     """Anyone can confirm a version by its fingerprint: its number, who has signed, and the
     date since which it is unchanged. No name, number, amount or other term."""
     if not FINGERPRINT.fullmatch(fingerprint):  # 404 before any lookup or limit
         return _check_message("not_found", 404)
-    if not _check_limiter.allow(_client_key(request)):
+    if not _check_limiter.allow(_public_key(request)):
         obs.event("check.view", status=429)
         return _check_message("busy", 429)
     receipt = await asyncio.to_thread(get_store().receipt_by_fingerprint, fingerprint)
@@ -1084,7 +1149,7 @@ async def live_socket(websocket: WebSocket) -> None:
     session = await asyncio.to_thread(new_session, owner)
     # Where the other side's phone will reach this app, for the sign link in the QR.
     session["public_base"] = signing.public_base(websocket.headers, str(websocket.base_url))
-    session["client_key"] = stt_wispr.client_key(client_ip(websocket))  # for the new-QR limit
+    session["client_key"] = _public_key(websocket)  # for the new-QR limit
     s = obs.short(session["id"])
     obs.event("ws.connect", s=s, returning=bool(owner),
               restored=[k for k in session["deal"] if k != "source_spans"])
@@ -1097,7 +1162,9 @@ async def live_socket(websocket: WebSocket) -> None:
     # The other side answering on their phone (POST /api/sign) arrives here for this owner.
     outbox: asyncio.Queue = asyncio.Queue(maxsize=16)
     pushes: collections.deque = collections.deque()
-    stop_hearing = signing.register(session["owner"], outbox)
+    # This screen's own address: links in what it is told later point here (never at the
+    # address the other side's phone used).
+    stop_hearing = signing.register(session["owner"], outbox, session.get("public_base") or "")
 
     async def reader() -> None:
         try:
