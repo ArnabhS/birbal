@@ -1853,3 +1853,24 @@ def test_a_fraction_percent_refusal_says_how_to_fix_it(fresh_store):
     out = tools["calculate"].invoke({"name": "x", "label": "X", "unit": "percent",
                                      "expression": "share * 1", "inputs": {"share": 0.10}})
     assert "use unit fraction" in out["error"]
+
+
+@pytest.mark.parametrize("text", [
+    "1" * 5000 + "?",
+    "1 " * 2500 + "?",
+    "1 1,1 " * 1000 + "?",
+    "12 hazaar " * 500 + "?",
+])
+def test_a_long_run_of_digits_streams_fast(text):
+    """No regex backtracks over the model's own digits: a long number (or many numbers)
+    ending in a character that is no scale word still finishes at once."""
+    import time
+
+    for pieces in ([text], [text[:len(text) // 2], text[len(text) // 2:]], [text, "?"]):
+        started = time.perf_counter()
+        out = agent.AnswerStream({}, {1.0})
+        for piece in pieces:
+            out.feed(piece)
+        out.finish()
+        assert time.perf_counter() - started < 0.5, pieces[0][:20]
+        assert len(out.num_tail) <= 64
