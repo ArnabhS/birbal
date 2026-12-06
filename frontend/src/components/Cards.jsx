@@ -287,7 +287,7 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
 const SAVED_RECEIPT_EVENTS = ["receipt_user_signed", "receipt_sign_qr", "receipt_signed_both", "receipt_lender_refused", "play_receipt"];
 
 /** Deal-memory replies: receipt steps, balance, mismatch, payment questions. */
-export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr }) {
+export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr, statuses }) {
   if (w.event === "receipt_readback") {
     return <ReceiptCard receipt={w.receipt} lang={lang} note={w.lines?.[0]} onTap={onTap} openFp={openFp} />;
   }
@@ -296,10 +296,13 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr })
     return <ReceiptCard receipt={w.receipt} lang={lang} note={w.headline} onTap={onTap} openFp={openFp} />;
   }
   if (SAVED_RECEIPT_EVENTS.includes(w.event) && w.receipt) {
-    const sign = w.sign_qr_svg ? { svg: w.sign_qr_svg, url: w.sign_url, until: w.sign_until } : null;
+    // An older card follows the receipt's latest status: once answered, no QR is shown.
+    const status = statuses?.[w.receipt.id] || w.receipt.status;
+    const receipt = status === w.receipt.status ? w.receipt : { ...w.receipt, status };
+    const sign = w.sign_qr_svg && status === "borrower_only" ? { svg: w.sign_qr_svg, url: w.sign_url, until: w.sign_until } : null;
     return (
-      <ReceiptCard receipt={w.receipt} lang={lang} saved onPlay={onPlay}
-        note={w.event === "play_receipt" ? undefined : w.headline}
+      <ReceiptCard receipt={receipt} lang={lang} saved onPlay={onPlay}
+        note={w.event === "play_receipt" || receipt !== w.receipt ? undefined : w.headline}
         sign={sign} onNewQr={onNewQr ? () => onNewQr(w.receipt.deal_id) : undefined} />
     );
   }
@@ -355,7 +358,7 @@ export function AskCard({ ask, lang }) {
 }
 
 /** Whichever card a server reply calls for. Scrolls itself into view. */
-export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, onNewQr, still = false }) {
+export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, onNewQr, statuses, still = false }) {
   const ref = useRef(null);
   const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
@@ -366,7 +369,8 @@ export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, onNew
   return (
     <div ref={ref}>
       {whisper.type === "memory" && (
-        <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} openFp={openFp} onNewQr={onNewQr} />
+        <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} openFp={openFp} onNewQr={onNewQr}
+          statuses={statuses} />
       )}
       {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
       {whisper.type === "calc" && <CalcCard card={whisper} lang={lang} />}

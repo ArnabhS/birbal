@@ -54,6 +54,14 @@ export default function App() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [reply, setReply] = useState(null); // { whisper, screen }
   const [openFp, setOpenFp] = useState(null); // the read-back waiting for the three taps
+  // The latest known signing status per receipt id, so older cards show what is true now
+  // (signed by both, refused) rather than a QR that can no longer be used.
+  const [receiptStatus, setReceiptStatus] = useState({});
+  const noteStatuses = (receipts) => setReceiptStatus((m) => {
+    const next = { ...m };
+    receipts.forEach((r) => { if (r?.id && r.status) next[r.id] = r.status; });
+    return next;
+  });
   const [receiptButton, setReceiptButton] = useState(false);
   const [latency, setLatency] = useState(null);
   const [screen, setScreen] = useState("live");
@@ -192,6 +200,7 @@ export default function App() {
     }
     // The sign QR works for a set time from now; the card counts down to this moment.
     if (w.sign_expires_in) w.sign_until = Date.now() + w.sign_expires_in * 1000;
+    if (w.receipt?.id) noteStatuses([w.receipt]);
     // One read-back at a time waits for taps: the newest. Signing or editing closes it.
     if (w.receipt?.tap && w.receipt.fingerprint) {
       io.current.readbackFingerprint = w.receipt.fingerprint;
@@ -410,7 +419,11 @@ export default function App() {
   // --- deals, demo data, screens ------------------------------------------------------------------
 
   const loadDeals = () => {
-    fetch("/api/deals").then((r) => (r.ok ? r.json() : null)).then((d) => d && setDeals(d)).catch(() => {});
+    fetch("/api/deals").then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d) return;
+      setDeals(d);
+      noteStatuses(d.deals.map((x) => x.receipt));
+    }).catch(() => {});
   };
 
   const goScreen = (name) => {
@@ -595,6 +608,7 @@ export default function App() {
       onTap={confirmByTaps}
       openFp={openFp}
       onNewQr={newSignQr}
+      statuses={receiptStatus}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
     />
   );
@@ -712,6 +726,7 @@ export default function App() {
           onTap={confirmByTaps}
           openFp={openFp}
           onNewQr={newSignQr}
+          statuses={receiptStatus}
           onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (
