@@ -104,14 +104,91 @@ _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
           + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
 _NUM = r"[0-9०-९০-৯]+(?:[.,][0-9०-९০-৯]+)*"
 _AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
-# A number at the end of a token that a scale word could still follow: "1", "1 हज़ार ",
-# "1 lakh 20 ha". The last group is a word in progress. Every quantifier is possessive
-# (nothing is given back), so the model's own digits can never make it backtrack, and
-# it only looks at the last MAX_NUMBER_TAIL characters.
-_DIGITS_RUN = r"[0-9०-९০-৯][0-9०-९০-৯.,:/]*+"
-_AMOUNT_TAIL = re.compile(rf"{_DIGITS_RUN}(?:\s*+(?:{_SCALE}|{_DIGITS_RUN}))*+"
-                          r"\s*+([A-Za-z\u0900-\u0965\u0970-\u09E5\u09F0-\u09FF]*+)$", re.I)
-MAX_NUMBER_TAIL = 64  # a held number longer than this is let go at once
+# A number held at the end of a token (a scale word or its next part may follow) is at
+# most this long. A longer chain of numbers is no real amount: it is dropped, never let go
+# unchecked, and so is a scale word or number arriving straight after it.
+MAX_NUMBER_TAIL = 64
+_CHAIN_CHARS = frozenset("0123456789०१२३४५६७८९০১২৩৪৫৬৭৮৯.,:/")
+_SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
+_SPACE_RUN = re.compile(r"\s{2,}")
+
+
+def _collapse_spaces(text: str) -> str:
+    """Runs of spaces become one (a line break stays a line break), so padding can't
+    stretch an amount ("1 <100 spaces> हज़ार")."""
+    return _SPACE_RUN.sub(lambda m: "\n" if "\n" in m.group(0) else " ", text)
+
+
+def _is_letter(c: str) -> bool:
+    return unicodedata.category(c)[0] in "LM"
+
+
+def _scale_before(text: str, end: int) -> int:
+    """Length of a scale word ending at `end` (0 if none)."""
+    for word in _SCALES_LONGEST:
+        n = len(word)
+        if end >= n and text[end - n:end].lower() == word.lower():
+            if word.isascii() and end > n and text[end - n - 1].isascii() and text[end - n - 1].isalpha():
+                continue  # "blac" is not "lac"
+            return n
+    return 0
+
+
+def _scale_at(text: str, start: int) -> int:
+    """Length of a scale word starting at `start`, with an Indian case ending
+    ("হাজারের"), or 0."""
+    for word in _SCALES_LONGEST:
+        n = len(word)
+        if text[start:start + n].lower() == word.lower():
+            end = start + n
+            if word.isascii():
+                if end < len(text) and text[end].isascii() and text[end].isalpha():
+                    continue
+                return n
+            while end < len(text) and _is_letter(text[end]):
+                end += 1
+            return end - start
+    return 0
+
+
+def _amount_tail(text: str) -> int | None:
+    """Where a number that may still go on (a scale word or its next part to come)
+    starts at the end of `text`, or None. Scans back by hand, so it is linear in the
+    text (a regex anchored at the end could backtrack over the model's own digits)."""
+    j = len(text)
+    while j > 0 and _is_letter(text[j - 1]):  # a word in progress: "1 lakh 20 ha"
+        j -= 1
+    word = text[j:].lower()
+    if word and not any(w.lower().startswith(word) for w in SCALE_WORDS):
+        return None
+    k = j
+    while k > 0:
+        if text[k - 1] in _CHAIN_CHARS or text[k - 1].isspace():
+            k -= 1
+        elif (n := _scale_before(text, k)):
+            k -= n
+        else:
+            break
+    first = next((i for i in range(k, j) if text[i].isdigit()), None)
+    return first
+
+
+def _chain_end(text: str) -> int:
+    """End of the numbers, scale words and spaces at the start of `text` (trailing
+    spaces left out)."""
+    i = last = 0
+    while i < len(text):
+        if text[i] in _CHAIN_CHARS:
+            i += 1
+            last = i
+        elif text[i].isspace():
+            i += 1
+        elif (n := _scale_at(text, i)):
+            i += n
+            last = i
+        else:
+            break
+    return last
 
 
 def _scale_value(word: str) -> float:
@@ -150,18 +227,6 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
     return readings[::-1]
 
 
-def _amount_tail(text: str) -> int | None:
-    """Where a number that may still go on (a scale word or its next part to come)
-    starts at the end of `text`, or None."""
-    window = max(0, len(text) - MAX_NUMBER_TAIL)
-    m = _AMOUNT_TAIL.search(text, window)
-    if not m or (m.start() == window and window and not text[window - 1].isspace()
-                 and _is_word_char(text[window - 1])):
-        return None  # none, or longer than the window: let it go now
-    word = m.group(1).lower()
-    if word and not any(w.lower().startswith(word) for w in SCALE_WORDS):
-        return None
-    return m.start()
 _DIGIT_MAP = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
 
 
@@ -288,6 +353,7 @@ class AnswerStream:
         self.after_percent = False  # "{annual_rate}%": the placeholder already has its "%"
         self.money_tail = ""
         self.digits_dropped = 0  # numbers the model wrote itself (removed)
+        self.drop_amount = False  # an over-long number was dropped: drop what continues it
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         self.pending += chunk
@@ -343,10 +409,24 @@ class AnswerStream:
         if self.after_percent and text:
             text = text[1:] if text.startswith("%") else text
             self.after_percent = False
-        text, self.num_tail = self.num_tail + text, ""
+        text, self.num_tail = _collapse_spaces(self.num_tail + text), ""
+        if self.drop_amount:  # straight after a dropped number: its scale words and digits go too
+            rest = text[_chain_end(text):]
+            word = rest.strip().lower()
+            if not final and (not word or (_is_letter(word[0]) and rest == rest.rstrip() and all(
+                    _is_letter(c) for c in word) and any(w.lower().startswith(word) for w in SCALE_WORDS))):
+                self.num_tail = rest  # only spaces, or a scale word in progress: wait
+                return self._split("")
+            self.drop_amount = False
+            text = rest
         start = None if final else _amount_tail(text)
         if start is not None:  # "23" now, ",600" or " हज़ार 600" in the next token
-            self.num_tail, text = text[start:], text[:start]
+            if len(text) - start > MAX_NUMBER_TAIL:  # no real amount: drop it, never pass it on
+                self.digits_dropped += 1
+                self.drop_amount = True
+                text = text[:start]
+            else:
+                self.num_tail, text = text[start:], text[:start]
         return self._split(self._check_numbers(text))
 
     def _is_allowed(self, value: float | None) -> bool:
