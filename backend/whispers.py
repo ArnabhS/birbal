@@ -40,6 +40,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat_no_months": "{extra} zyada lautana.",
         "ask_period": "Poochho: mahine ka ya saal ka?",
         "needs_ai": "Is tarah ki deal ke liye AI key chahiye",
+        "kinds_off": "Is server par band hai",
+        "ai_unavailable": "Birbal abhi hisaab nahi laga pa raha. Thodi der mein phir boliye.",
         "ask_amount": "Poochho: kul kitna dena hai?",
         "ask_principal": "Poochho: kitne paise milenge?",
         "ask_rate": "Poochho: byaaj kitna lagega?",
@@ -73,6 +75,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat_no_months": "{extra} ज़्यादा लौटाना।",
         "ask_period": "पूछो: महीने का या साल का?",
         "needs_ai": "इस तरह की डील के लिए AI key चाहिए",
+        "kinds_off": "इस सर्वर पर बंद है",
+        "ai_unavailable": "बीरबल अभी हिसाब नहीं लगा पा रहा। थोड़ी देर में फिर बोलिए।",
         "ask_amount": "पूछो: कुल कितना देना है?",
         "ask_principal": "पूछो: कितने पैसे मिलेंगे?",
         "ask_rate": "पूछो: ब्याज कितना लगेगा?",
@@ -106,6 +110,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat_no_months": "{extra} extra to repay.",
         "ask_period": "Ask: per month or per year?",
         "needs_ai": "This kind of deal needs an AI key",
+        "kinds_off": "Turned off on this server",
+        "ai_unavailable": "Birbal can't work this out right now. Try again in a moment.",
         "ask_amount": "Ask: how much in total?",
         "ask_principal": "Ask: how much will I get?",
         "ask_rate": "Ask: how much interest?",
@@ -139,6 +145,8 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "flat_no_months": "{extra} বেশি ফেরত।",
         "ask_period": "জিজ্ঞেস করুন: মাসে না বছরে?",
         "needs_ai": "এই ধরনের ডিলের জন্য AI কী লাগবে",
+        "kinds_off": "এই সার্ভারে বন্ধ",
+        "ai_unavailable": "বীরবল এখন হিসাব করতে পারছে না। একটু পরে আবার বলুন।",
         "ask_amount": "জিজ্ঞেস করুন: মোট কত দিতে হবে?",
         "ask_principal": "জিজ্ঞেস করুন: কত টাকা পাবেন?",
         "ask_rate": "জিজ্ঞেস করুন: সুদ কত?",
@@ -384,12 +392,22 @@ def compose_question(missing: str, deal: dict, lang: str) -> dict:
     }
 
 
-def compose_needs_ai(lang: str) -> dict:
-    """The card for a demo that only an AI key can run (a deal that is not a loan)."""
+def compose_notice(event: str, lang: str) -> dict:
+    """A calm card with one fixed line and no figure: `needs_ai`, `kinds_off` or
+    `ai_unavailable` (the AI failed on a deal the rules can't read, one that isn't a loan)."""
     lang = template_lang(lang)
-    display, spoken = _fill(lang, "needs_ai", {}, {})
-    return {"type": "question", "event": "needs_ai", "lang": lang, "missing": None, "heard": "",
+    display, spoken = _fill(lang, event, {}, {})
+    return {"type": "question", "event": event, "lang": lang, "missing": None, "heard": "",
             "headline": display, "lines": [], "say": None, "speak": spoken, "bars": None}
+
+
+def compose_needs_ai(lang: str, kinds_off: bool = False) -> dict:
+    """The card for a demo that only the AI can run (a deal that is not a loan): it needs
+    an AI key, or, with a key set, MONEY_KINDS=all on this server (`kinds_off`)."""
+    card = compose_notice("kinds_off" if kinds_off else "needs_ai", lang)
+    card["event"] = "needs_ai"
+    card["reason"] = "kinds_off" if kinds_off else "no_key"
+    return card
 
 
 # --- deal memory: receipts, payments, balance, claims -------------------------------
@@ -423,6 +441,7 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "saved": "Rasid save ho gayi.",
         "editing": "Theek hai, sahi terms boliye.",
         "need_terms": "Pehle deal ki baat boliye.",
+        "receipt_loans_only": "Rasid abhi sirf loan ke liye banti hai.",
         "payment_ask": "{amount} likh liya. Lender se poochho: mila?",
         "payment_confirmed": "Lender ne mana. {amount} pakka.",
         "no_deal": "Pehle ek deal save kariye.",
@@ -443,6 +462,7 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "saved": "रसीद सेव हो गई।",
         "editing": "ठीक है, सही शर्तें बोलिए।",
         "need_terms": "पहले डील की बात बोलिए।",
+        "receipt_loans_only": "रसीद अभी सिर्फ़ लोन के लिए बनती है।",
         "payment_ask": "{amount} लिख लिया। लेनदार से पूछो: मिला?",
         "payment_confirmed": "लेनदार ने माना। {amount} पक्का।",
         "no_deal": "पहले एक डील सेव कीजिए।",
@@ -463,6 +483,7 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "saved": "Receipt saved.",
         "editing": "OK, say the right terms.",
         "need_terms": "Say the deal terms first.",
+        "receipt_loans_only": "Receipts work for loans for now.",
         "payment_ask": "Noted {amount}. Ask the lender: received?",
         "payment_confirmed": "Lender confirmed {amount}.",
         "no_deal": "Save a deal first.",
@@ -483,6 +504,7 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "saved": "রসিদ সেভ হয়েছে।",
         "editing": "ঠিক আছে, সঠিক শর্ত বলুন।",
         "need_terms": "আগে ডিলের শর্ত বলুন।",
+        "receipt_loans_only": "রসিদ এখন শুধু লোনের জন্য হয়।",
         "payment_ask": "{amount} লিখে নিলাম। মহাজনকে জিজ্ঞেস করুন: পেয়েছেন?",
         "payment_confirmed": "মহাজন মানলেন। {amount} পাকা।",
         "no_deal": "আগে একটা ডিল সেভ করুন।",

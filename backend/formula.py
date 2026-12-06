@@ -132,13 +132,15 @@ def _walk(node: ast.AST, inputs: dict[str, float]) -> float:
     raise FormulaError("this kind of expression is not allowed")
 
 
-def _parse(expression: str) -> ast.Expression:
+def parse(expression: str) -> ast.Expression:
+    """The formula's syntax tree. `^` means a power, as people write it ("(1 + r) ^ n"),
+    so it is read as `**` (Python would read it as XOR, which is not allowed)."""
     # Comments, line continuations and control characters could make the text
     # people read differ from what is computed, so they are refused outright.
     if "#" in expression or "\\" in expression or any(ord(c) < 32 or ord(c) == 127 for c in expression):
         raise FormulaError("formula has characters that are not allowed")
     try:
-        return ast.parse(expression.strip(), mode="eval")
+        return ast.parse(expression.replace("^", "**").strip(), mode="eval")
     except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
         raise FormulaError("cannot read the formula") from error
 
@@ -149,7 +151,7 @@ def evaluate(expression: str, inputs: dict[str, float]) -> float:
         raise FormulaError("formula too long")
     if len(inputs) > MAX_INPUTS:
         raise FormulaError("too many inputs")
-    tree = _parse(expression)
+    tree = parse(expression)
     try:
         result = _walk(tree, inputs)
     except (ZeroDivisionError, OverflowError, ValueError, RecursionError, TypeError) as error:
@@ -189,7 +191,7 @@ def _wrap(node: ast.AST, shown: dict[str, str]) -> str:
 def pretty(expression: str, shown: dict[str, str]) -> str:
     """The formula as people read it, built from the same parse `evaluate` uses:
     inputs by their display text (never function names), × and ÷ for * and /."""
-    return _show(_parse(expression), shown)
+    return _show(parse(expression), shown)
 
 
 def literals(expression: str) -> set[float]:
@@ -198,7 +200,7 @@ def literals(expression: str) -> set[float]:
     if len(expression) > MAX_CHARS:
         raise FormulaError("formula too long")
     return {
-        float(node.value) for node in ast.walk(_parse(expression))
+        float(node.value) for node in ast.walk(parse(expression))
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     }
@@ -267,7 +269,7 @@ def _runs_ok(node: ast.AST) -> bool:
 def constant_parts_ok(expression: str) -> bool:
     """False if any part made only of numbers (no input names) works out to something
     other than a plain constant: `a * (100 * 100)` would otherwise make up a factor."""
-    tree = _parse(expression)
+    tree = parse(expression)
     for node in ast.walk(tree):
         if not isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Call)):
             continue

@@ -21,6 +21,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from collections.abc import AsyncIterator
 import os
 from typing import Literal
@@ -70,12 +71,35 @@ def _to_number(text: str) -> float | None:
         return None
 
 
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def results_of(deal: dict) -> dict[str, dict]:
+    """The deal's `calculate` results by name, each {"value", "label", "unit",
+    "unverified"}. A plain number (a deal saved before results kept their labels)
+    reads as a verified result with no label."""
+    out = {}
+    for name, entry in (deal.get("results") or {}).items():
+        if isinstance(entry, dict) and _is_number(entry.get("value")):
+            out[name] = {"value": float(entry["value"]), "label": str(entry.get("label") or ""),
+                         "unit": entry.get("unit"), "unverified": bool(entry.get("unverified"))}
+        elif _is_number(entry):
+            out[name] = {"value": float(entry), "label": "", "unit": None, "unverified": False}
+    return out
+
+
+def _result_numbers(deal: dict) -> set[float]:
+    """Results our checks could trace to what was heard (unverified ones never count)."""
+    return {r["value"] for r in results_of(deal).values() if not r["unverified"]}
+
+
 def numbers_of(deal: dict) -> set[float]:
-    """Every number the deal and its computed cost contain: what the model may quote."""
-    found = {float(v) for v in deal.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    """Every number the deal and its computed cost contain: what the model may quote.
+    Unverified terms and results are left out."""
+    found = {float(v) for v in deal.values() if _is_number(v)}
     found |= _term_numbers(deal)
-    found |= {float(v) for v in (deal.get("results") or {}).values()
-              if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    found |= _result_numbers(deal)
     cost = calculator.deal_cost(deal) or {}
     found |= {float(v) for v in cost.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     return found
@@ -109,6 +133,9 @@ def placeholder_forms(key: str, value, lang: str, unit: str | None = None) -> tu
         return whispers.format_inr(value), whispers.spoken_amount(value, lang)
     if unit == "percent":
         pct = f"{whispers.fmt_pct(value)}%"
+        return pct, pct
+    if unit == "fraction":  # a share between 0 and 1 (0.9), said as a percent (90%)
+        pct = f"{whispers.fmt_pct(value * 100)}%"
         return pct, pct
     if unit in ("months", "count", "years", "number"):
         text = whispers.fmt_months(value)
@@ -275,6 +302,13 @@ HYPOTHETICAL_CUES = ("agar", "if ", "suppose", "अगर", "यदि", "যদ
 # (it still needs the lender's yes).
 FINAL_CUES = ("final", "pakki", "pakka", "pakke", "deal done", "tay hua", "tay ho", "फाइनल",
               "फ़ाइनल", "पक्की", "पक्का", "तय", "ফাইনাল", "পাকা")
+WHAT_IF_NOTE = "a what-if: nothing saved; use calculate to answer it"
+
+
+def is_what_if(phrase: str | None) -> bool:
+    return bool(phrase) and any(cue in f" {phrase.lower()} " for cue in HYPOTHETICAL_CUES)
+
+
 NUMERIC_TERMS = ("principal", "rate_value", "instalment", "instalment_count", "deduction",
                  "total_repayable")  # not duration: periods and durations are the model's call
 
@@ -293,9 +327,8 @@ def check_terms(terms: dict, phrase: str, lang: str, deal: dict,
     from .parser import lexicon
     from .parser.terms import parse_terms
 
-    text = f" {phrase.lower()} "
-    if any(cue in text for cue in HYPOTHETICAL_CUES):
-        return {}, ["a what-if: nothing saved; use loan_cost to answer it"]
+    if is_what_if(phrase):
+        return {}, [WHAT_IF_NOTE]
     kept, notes = dict(terms), []
     if not lexicon.for_lang(lang):  # a language our rules can't read: trust the model
         return kept, notes
@@ -360,43 +393,67 @@ def check_period(terms: dict, period_said: str | None, heard: str, deal: dict,
 
 
 def _known_numbers(deal: dict, allow_constants: bool) -> set[float]:
-    known = numbers_of(deal) | {float(v) for v in (deal.get("results") or {}).values()}
-    known |= _term_numbers(deal)
+    """The deal's own numbers (verified terms and results only), and the constants."""
+    known = numbers_of(deal)
     if allow_constants:
         known |= {float(c) for c in formula.CONSTANTS}
     return known
 
 
-def _unfound(inputs: dict[str, float], said: list[float], known: set[float]) -> list[str]:
+def _sort_inputs(inputs: dict[str, float], said: list[float], known: set[float],
+                 fractions: bool) -> tuple[list[str], list[str]]:
+    """(names nobody said, names found only as a fraction of a said percent). With
+    `fractions`, an input of 1 or less also counts when its x100 was said ("ten
+    percent" = 0.10); a bigger one never does ("ten lakh" is not 10,000)."""
     def near(value: float, pool) -> bool:
         return any(abs(value - p) <= max(1e-6, abs(p) * 1e-9) for p in pool)
 
-    return [name for name, value in inputs.items()
-            if not (near(value, said) or near(value * 100, said) or near(value, known))]
+    unfound, via_fraction = [], []
+    for name, value in inputs.items():
+        if near(value, said) or near(value, known):
+            continue
+        if fractions and abs(value) <= 1 and near(value * 100, said):
+            via_fraction.append(name)
+            continue
+        unfound.append(name)
+    return unfound, via_fraction
 
 
-def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
-                 allow_constants: bool = True) -> list[str]:
-    """Names of inputs nobody said. An input counts as heard if its value (or the value
-    as a percent, x100: "ten percent" = 0.10) is a number in the words, is one of the
-    deal's numbers, an earlier result or a saved term, or (when `allow_constants`) one
-    of formula.CONSTANTS. Languages without our lexicon: trust the model."""
+def check_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
+                 allow_constants: bool = True, fractions: bool = True) -> tuple[list[str], list[str]]:
+    """(names nobody said, names heard only as a percent given as a fraction). An input
+    counts as heard if its value is a number in the words, is one of the deal's numbers,
+    a verified earlier result or a saved term, or (when `allow_constants`) one of
+    formula.CONSTANTS; see `_sort_inputs` for fractions. Languages without our lexicon:
+    trust the model."""
     from .memory import amounts
     from .parser import lexicon
 
     if not lexicon.for_lang(lang):
-        return []
-    return _unfound(inputs, [float(a) for a in amounts(heard, lang)],
-                    _known_numbers(deal, allow_constants))
+        return [], []
+    return _sort_inputs(inputs, [float(a) for a in amounts(heard, lang)],
+                        _known_numbers(deal, allow_constants), fractions)
 
 
-def digits_unfound(inputs: dict[str, float], heard: str, deal: dict,
-                   allow_constants: bool = True) -> list[str]:
-    """For languages without our lexicon: names whose value is not written as digits
-    (ASCII, Devanagari or Bengali) in the heard text. Weaker than `heard_inputs`, so
-    the caller marks such a result unverified rather than refusing it."""
+def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
+                 allow_constants: bool = True, fractions: bool = True) -> list[str]:
+    """Names of inputs nobody said (see `check_inputs`)."""
+    return check_inputs(inputs, heard, lang, deal, allow_constants, fractions)[0]
+
+
+def digits_check(inputs: dict[str, float], heard: str, deal: dict, allow_constants: bool = True,
+                 fractions: bool = True) -> tuple[list[str], list[str]]:
+    """For languages without our lexicon: (names whose value is not written as digits
+    (ASCII, Devanagari or Bengali) in the heard text, names found only as a fraction).
+    Weaker than `check_inputs`, so the caller marks such a result unverified rather
+    than refusing it."""
     said = [n for n in (_to_number(m) for m in _MODEL_DIGITS.findall(heard)) if n is not None]
-    return _unfound(inputs, said, _known_numbers(deal, allow_constants))
+    return _sort_inputs(inputs, said, _known_numbers(deal, allow_constants), fractions)
+
+
+def digits_unfound(inputs: dict[str, float], heard: str, deal: dict, allow_constants: bool = True,
+                   fractions: bool = True) -> list[str]:
+    return digits_check(inputs, heard, deal, allow_constants, fractions)[0]
 
 
 # --- generic deal terms (any kind of money deal) --------------------------------------
@@ -421,10 +478,47 @@ def all_kinds_on() -> bool:
     return os.environ.get("MONEY_KINDS", "loan").strip().lower() == "all"
 
 
+# Words that make a kind a loan, in Tier 1 languages (spelled without the nukta dot,
+# which is stripped before comparing: क़र्ज़ reads as कर्ज). Mirrored in frontend
+# lib/text.js isLoanKind.
+LOAN_WORDS = frozenset({"loan", "karz", "karza", "qarz", "qarza", "कर्ज", "ऋण", "लोन",
+                        "ঋণ", "লোন", "কর্জ"})
+
+
+def kind_words(kind: str | None) -> list[str]:
+    """The words of a kind: lower case, nukta dots dropped, split on anything that is
+    not a letter, a vowel sign or a digit (so Devanagari and Bengali words stay whole)."""
+    text = unicodedata.normalize("NFC", (kind or "").lower()).replace("\u093c", "").replace("\u09bc", "")
+    words = []
+    word = ""
+    for c in text:
+        if c.isalnum() or c == "_" or unicodedata.category(c).startswith("M"):
+            word += c
+        else:
+            if word:
+                words.append(word)
+            word = ""
+    return words + ([word] if word else [])
+
+
 def is_loan_kind(kind: str | None) -> bool:
-    """A kind is a loan when it is missing, empty or has the word "loan" ("gold loan")."""
-    words = re.findall(r"\w+", (kind or "").lower())
-    return not words or "loan" in words
+    """A kind is a loan when it is missing, empty or has a loan word ("gold loan",
+    "karz", "ऋण", "ঋণ")."""
+    words = kind_words(kind)
+    return not words or any(w in LOAN_WORDS for w in words)
+
+
+_TERM_NAME = re.compile(r"[a-z][a-z_]{0,30}")
+_DIGIT_RUN = re.compile(r"[0-9०-९০-৯]+")
+
+
+def _text_value(value: str, quote: str) -> str:
+    """A text term's value keeps a digit run only if the same digits are in its quote:
+    "3 board seats" quoted as "board seat" becomes "board seats"."""
+    said = {m.translate(_DIGIT_MAP) for m in _DIGIT_RUN.findall(quote or "")}
+    kept = _DIGIT_RUN.sub(lambda m: m.group(0) if m.group(0).translate(_DIGIT_MAP) in said else "",
+                          value)
+    return " ".join(kept.split())
 
 
 def _no_digits(text: str | None, limit: int | None = None) -> str:
@@ -441,7 +535,9 @@ def check_generic_terms(terms: list[dict], heard: str, lang: str, deal: dict,
     """Keep the terms whose value was heard: a number must pass the same test as
     `heard_inputs` (formula constants don't count), a text needs its quote in the heard
     words. Failures are dropped with a note. Languages without our lexicon can't be
-    checked as closely: their terms are kept, marked `unverified` when not found."""
+    checked as closely: their terms are kept, marked `unverified` when not found.
+    A term's value is stored as spoken (a percent is 10, never 0.10), so the
+    fraction rule of `calculate` never applies here."""
     from .memory import amounts
     from .parser import lexicon
 
@@ -460,9 +556,9 @@ def check_generic_terms(terms: list[dict], heard: str, lang: str, deal: dict,
             continue
         inputs = {term["name"]: float(value)}
         if lexed:
-            missing = heard_inputs(inputs, heard, lang, deal, allow_constants=False)
+            missing = heard_inputs(inputs, heard, lang, deal, allow_constants=False, fractions=False)
         else:
-            missing = digits_unfound(inputs, heard, deal, allow_constants=False)
+            missing = digits_unfound(inputs, heard, deal, allow_constants=False, fractions=False)
         if not missing:
             kept.append(term)
         elif not lexed:
@@ -507,11 +603,13 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     allowed = allowed if allowed is not None else set()
 
-    def publish(result: dict, unit: str | None = None) -> dict:
+    def publish(result: dict, unit: str | None = None, trusted: bool = True) -> dict:
+        """Placeholders for the answer. Only `trusted` numbers may also be written as
+        digits by the model (an unverified result is shown only by its placeholder)."""
         for key, value in result.items():
             if isinstance(value, (int, float)) or key in TEXT_KEYS:
                 values[key] = placeholder_forms(key, value, lang, unit)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if trusted and _is_number(value):
                 allowed.add(float(value))
         return result
 
@@ -567,7 +665,6 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             "duration_months": duration_months, "deduction": deduction,
             "total_repayable": total_repayable,
         }.items() if v is not None}
-        loan_terms = bool(terms)
         if "rate_value" in terms:
             terms.setdefault("rate_basis", "percent")
             terms.setdefault("rate_period", "unknown")
@@ -593,18 +690,43 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         side_clean = _no_digits(other_side, 24)
         generic_note = None
         generic_changed: list[str] = []
-        if is_loan_kind(kind_clean) and not generic_in and not unclear_in:
+        # A term's name is a short snake_case word with no digits (it reaches the screen
+        # and the prompt): anything else is dropped.
+        named = [t for t in generic_in if _TERM_NAME.fullmatch(str(t.get("name") or ""))]
+        asked = [u for u in unclear_in if _TERM_NAME.fullmatch(str(u.get("term") or ""))]
+        if len(named) < len(generic_in) or len(asked) < len(unclear_in):
+            ignored.append(f"{len(generic_in) - len(named) + len(unclear_in) - len(asked)} term "
+                           "name(s) dropped: a name is a short snake_case word with no digits")
+        generic_in, unclear_in = named, asked
+        if is_what_if(phrase) and (generic_in or unclear_in):  # a question, not the deal
+            generic_in, unclear_in = [], []
+            if WHAT_IF_NOTE not in ignored:
+                ignored.append(WHAT_IF_NOTE)
+        # "loan" (or any loan word) given outright: the deal is a loan again, even after
+        # another kind was saved.
+        explicit_loan = bool(kind_clean) and is_loan_kind(kind_clean)
+        if explicit_loan and not generic_in and not unclear_in:
             kind_clean = ""
         wants_generic = bool(generic_in or unclear_in or (kind_clean and not is_loan_kind(kind_clean)))
         if wants_generic and not all_kinds_on():
             generic_note = "only loans are saved for now; say nothing about the other terms"
             generic_in, unclear_in, kind_clean, side_clean = [], [], "", ""
+        kept_in = []
         for t in generic_in:  # a label is words the AI wrote: no digits on screen
             t["label"] = _no_digits(t.get("label"), 40) or t["name"].replace("_", " ")
+            if isinstance(t.get("value"), str):  # digits in a text value must be in its quote
+                t["value"] = _text_value(t["value"], t.get("quote", ""))
+                if not t["value"]:
+                    ignored.append(f"{t['name']}: nothing left once unheard digits were removed")
+                    continue
+            kept_in.append(t)
+        generic_in = kept_in
         if generic_in and phrase is not None:
             generic_in, dropped = check_generic_terms(generic_in, f"{earlier} {phrase}",
                                                       session["lang"], deal())
             ignored += dropped
+        # The quote (heard words) has done its job: it is never stored or sent on.
+        generic_in = [{k: v for k, v in t.items() if k != "quote"} for t in generic_in]
         current = dict(deal())
         cleared = []
         if terms.get("deduction") == 0:  # "nothing is cut": undo a wrong deduction
@@ -615,16 +737,25 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         changed = cleared + changed
         if kind_clean:
             merged["kind"] = kind_clean
+        elif explicit_loan and not is_loan_kind(merged.get("kind")):
+            merged.pop("kind")
+            changed.append("kind")
         if side_clean:
             merged["other_side"] = side_clean
         if generic_in:
             merged["terms"], generic_changed = merge_generic(merged.get("terms") or [], generic_in)
         unclear_clean = [{"term": u["term"], "question": _no_digits(u["question"])}
                          for u in unclear_in if _no_digits(u["question"])]
-        if unclear_clean:
-            merged["unclear"] = unclear_clean
-        elif generic_changed and merged.get("unclear"):
-            merged["unclear"] = [u for u in merged["unclear"] if u["term"] not in generic_changed]
+        # Questions merge by term: a new one replaces the stored question for its term,
+        # the others stay; a term that now has a value is no longer unclear.
+        new_unclear = {u["term"] for u in unclear_clean}
+        open_questions = [u for u in merged.get("unclear") or []
+                          if u.get("term") not in new_unclear and u.get("term") not in generic_changed]
+        open_questions += unclear_clean
+        if open_questions:
+            merged["unclear"] = open_questions
+        else:
+            merged.pop("unclear", None)
         session["deal"] = merged
         allowed.update(numbers_of(merged))
         generic_deal = not is_loan_kind(merged.get("kind"))
@@ -634,16 +765,18 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                 cards["terms"] = card
         if unclear_clean:
             question = unclear_clean[0]["question"]
-            cards["terms"] = {"type": "question", "lang": session["lang"],
-                              "headline": question, "spoken": question}
-        needed = [] if generic_deal and not loan_terms else still_needed(merged)
+            cards["terms"] = {"type": "question", "event": "unclear", "lang": session["lang"],
+                              "missing": unclear_clean[0]["term"], "headline": question,
+                              "speak": question}
+        # A deal that isn't a loan has no loan terms to wait for, even if loan fields came.
+        needed = [] if generic_deal else still_needed(merged)
         result = {"shown": "terms" in cards, "saved": changed + generic_changed,
                   "complete": not needed, "still_needed": needed}
         if generic_note:
             result["note"] = generic_note
         if ignored:
             result["ignored"] = ignored
-        if not needed and not (generic_deal and not loan_terms):
+        if not needed and not generic_deal:
             result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
         return result
 
@@ -651,7 +784,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
     reserved = MONEY_KEYS | RATE_KEYS | COUNT_KEYS | TEXT_KEYS | set(FIGURE_KEYS.values())
 
     def calculate(name: str, label: str, expression: str, inputs: dict[str, float],
-                  unit: Literal["rupees", "percent", "months", "years", "count", "times", "number"]) -> dict:
+                  unit: Literal["rupees", "percent", "fraction", "months", "years", "count", "times",
+                                "number"]) -> dict:
         def refuse(reason: str, message: str) -> dict:
             log("calculate", unit=unit, inputs=len(inputs or {}), refused=reason)
             return {"error": message}
@@ -664,6 +798,11 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             numbers = {k: float(v) for k, v in (inputs or {}).items()}
         except (TypeError, ValueError):
             return refuse("inputs", "inputs must be numbers")
+        lang_in = session["lang"]
+        heard_text = f"{earlier} {phrase}" if phrase is not None else None
+        stored = results_of(deal())  # read only: nothing is written unless every check passes
+        explicit: dict[str, float] = {}
+        via_fraction: list[str] = []
         try:
             loose = sorted(x for x in formula.literals(expression) if x not in formula.CONSTANTS)
             if loose:
@@ -672,40 +811,46 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             if not formula.constant_parts_ok(expression):
                 return refuse("constant_math", "do not work numbers out inside the formula: pass "
                                                "each as an input, using only a constant on its own")
-            tree = ast.parse(expression.strip(), mode="eval")
+            tree = formula.parse(expression)
             used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} - set(formula.FUNCTIONS)
             calls = {n.func.id for n in ast.walk(tree)
                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             used -= calls
             if not used:
                 return refuse("no_inputs", "the formula must use at least one input or earlier result")
-            results = session.setdefault("deal", {}).setdefault("results", {})
-            lang_in = session["lang"]
-            heard_text = f"{earlier} {phrase}" if phrase is not None else None
             # An earlier result is used by its name; an explicit input of that name wins
             # only when its value was actually heard.
-            for key in [k for k in used if k in results]:
-                if key in numbers and numbers[key] != results[key] and heard_text is not None \
+            for key in [k for k in used if k in stored]:
+                if key in numbers and numbers[key] != stored[key]["value"] and heard_text is not None \
                         and not heard_inputs({key: numbers[key]}, heard_text, lang_in,
                                              {k: v for k, v in deal().items() if k != "results"}):
                     continue
-                numbers[key] = float(results[key])
+                numbers[key] = stored[key]["value"]
             numbers = {k: v for k, v in numbers.items() if k in used}
+            saved = {k for k in used if k in stored and numbers.get(k) == stored[k]["value"]}
+            explicit = {k: v for k, v in numbers.items() if k not in saved}
             if heard_text is not None:
-                saved = {k: numbers[k] for k in used if k in results and numbers[k] == results[k]}
-                explicit = {k: v for k, v in numbers.items() if k not in saved}
-                unheard = heard_inputs(explicit, heard_text, lang_in, deal(), allow_constants=False)
+                unheard, via_fraction = check_inputs(explicit, heard_text, lang_in, deal(),
+                                                     allow_constants=False)
                 if unheard:
                     return refuse("unheard", "these inputs were never said, saved or worked out: "
                                              + ", ".join(sorted(unheard)) + ". Ask the user instead of guessing.")
             value = formula.evaluate(expression, numbers)
         except formula.FormulaError as error:
             return refuse("formula", str(error))
-        unverified = []
+        unverified: list[str] = []
         if heard_text is not None:
             from .parser import lexicon
             if not lexicon.for_lang(lang_in):
-                unverified = digits_unfound(explicit, heard_text, deal(), allow_constants=False)
+                unverified, via_fraction = digits_check(explicit, heard_text, deal(), allow_constants=False)
+        # A result worked out from an unverified result is itself unverified.
+        unverified += sorted(k for k in saved if stored[k]["unverified"])
+        if unit == "percent" and abs(value) <= 1 and via_fraction:
+            return refuse("fraction_percent", "the result is a share between 0 and 1 worked out from "
+                                              "a percent given as a fraction: use unit fraction, "
+                                              "which shows it as a percent")
+        # The label is words the AI wrote: no digits on screen or in the voice.
+        label = " ".join(_no_digits(label).split())[:40].strip() or name.replace("_", " ")
         funcs = sorted(calls)
         log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-",
             unverified=len(unverified))
@@ -713,10 +858,11 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                  for k, v in numbers.items()}
         formula_text = formula.pretty(expression, shown)
         display, spoken = placeholder_forms(name, value, lang, unit)
-        results[name] = value
-        publish({name: value}, unit)
+        session.setdefault("deal", {}).setdefault("results", {})[name] = {
+            "value": value, "label": label, "unit": unit, "unverified": bool(unverified)}
+        publish({name: value}, unit, trusted=not unverified)
         card = {"type": "calc", "lang": session["lang"], "label": label,
-                "figure": display, "formula": formula_text, "spoken": f"{label}: {spoken}"}
+                "figure": display, "formula": formula_text, "speak": f"{label}: {spoken}"}
         if unverified:
             card["unverified"] = True
         cards[f"calc:{name}"] = card
@@ -730,14 +876,16 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         said is refused, and so is any number written inside the formula other than
         {constants_text}. The formula must use at least one input. An earlier result can
         be used by its name in the formula, with no inputs entry. Write a percent as said
-        ("10" with "/ 100" in the formula) or as a fraction (0.10). Operators: + - * / % ^
-        and brackets. Functions: pmt(rate, count, principal), fv(rate, count, present),
-        pv(rate, count, future), npv(rate, flow0, flow1, ...), irr(flow0, flow1, ...),
-        rate(count, instalment, received), annualise(rate, periods_per_year), min, max,
-        abs, round. `name` is a short lowercase word with underscores, not one Birbal
-        already uses (interest, annual_rate, months...). `label` says what it is, in the
-        user's language. unit: what the result is. Explain nothing yourself; the card
-        shows the formula. Returns an error if refused."""
+        ("10" with "/ 100" in the formula) or as a fraction (0.10). Operators: + - * / %
+        ** (a power; ^ also works) and brackets. Functions: pmt(rate, count, principal),
+        fv(rate, count, present), pv(rate, count, future), npv(rate, flow0, flow1, ...),
+        irr(flow0, flow1, ...), rate(count, instalment, received), annualise(rate,
+        periods_per_year), min, max, abs, round. `name` is a short lowercase word with
+        underscores, not one Birbal already uses (interest, annual_rate, months...).
+        `label` says what it is, in words in the user's language, no digits. unit: what
+        the result is; a percent as people say it (36) is percent, a share between 0 and
+        1 (0.9) is fraction, which Birbal shows as a percent (90%). Explain nothing
+        yourself; the card shows the formula. Returns an error if refused."""
     calculate = tool(calculate)
 
     @tool
@@ -749,7 +897,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
     ) -> dict:
         """The user's saved deals. make_receipt: when they agree on the terms ("deal pakki",
         "final", "done", "save karo"), read back the terms for the borrower to confirm. Never
-        say the deal is final yourself; make the receipt. yes / no: an answer to what Birbal is waiting for. log_payment: the user
+        say the deal is final yourself; make the receipt. Receipts work only for loans for
+        now: for another kind of deal make_receipt shows a card saying so. yes / no: an answer to what Birbal is waiting for. log_payment: the user
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
         Shows the result on screen."""
@@ -834,9 +983,18 @@ def notes_message(session: dict) -> list[tuple[str, str]]:
 
 
 def system_prompt(session: dict) -> str:
-    """Kept short and generic: the tools carry the specifics."""
-    deal = {k: v for k, v in (session.get("deal") or {}).items()
+    """Kept short and generic: the tools carry the specifics. The deal summary names
+    each earlier result with its label (never its value), so the model can build on it
+    by name, and the terms still unclear."""
+    full = session.get("deal") or {}
+    deal = {k: v for k, v in full.items()
             if k not in ("source_spans", "confirmed", "counterparty", "counter_annual", "results", "unclear")}
+    named = {name: r["label"] or name.replace("_", " ") for name, r in results_of(full).items()}
+    if named:
+        deal["results"] = named
+    open_terms = [u["term"] for u in full.get("unclear") or [] if isinstance(u, dict) and u.get("term")]
+    if open_terms:
+        deal["unclear"] = open_terms
     language = LANGUAGE_NAMES.get(session["lang"], "the language the user speaks")
     return (
         "You are Birbal, a quiet coach in someone's ear during a spoken money conversation "
@@ -973,10 +1131,14 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                 continue
         if stalled and not cards and session.get("deal") != deal_before:
             # The tools changed the deal but the answer never came: show where it stands.
+            # The rules and their cards read only loans; any other deal gets a calm card.
             from .graph import whisper_for_deal
 
-            card = whisper_for_deal(session["deal"], session["lang"]) or \
-                first_question(session["deal"], session["lang"])
+            if not is_loan_kind(session["deal"].get("kind")):
+                card = whispers.compose_notice("ai_unavailable", session["lang"])
+            else:
+                card = whisper_for_deal(session["deal"], session["lang"]) or \
+                    first_question(session["deal"], session["lang"])
             if card:
                 cards["terms"] = card
         receipt_if_closing(session, store, text, cards)

@@ -352,6 +352,9 @@ def save_session(session: dict) -> None:
     """Keep the deal heard so far (terms and receipt-flow state, never words)."""
     if session.get("has_owner_cookie"):
         deal = {k: v for k, v in (session.get("deal") or {}).items() if k != "source_spans"}
+        if isinstance(deal.get("terms"), list):  # heard words (a term's quote) are never kept
+            deal["terms"] = [{k: v for k, v in t.items() if k != "quote"} if isinstance(t, dict) else t
+                             for t in deal["terms"]]
         get_store().save_live(session["owner"], {"deal": deal, "memory": session.get("memory") or {}})
 
 
@@ -461,9 +464,11 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         # non-loan demos (`demo_ai`) are the exception: only the AI can run them, so without
         # an AI key (or MONEY_KINDS=all) they get a "needs an AI key" card.
         if msg.get("demo") and msg.get("demo_ai") and not (agent.available() and agent.all_kinds_on()):
+            # With a key but MONEY_KINDS not "all", the card says it is off on this server.
+            card = whispers.compose_needs_ai(session["lang"], kinds_off=agent.available())
             return {"type": "result", "id": msg.get("id"), "transcript": text, "highlights": [],
                     "deal": public_deal(session.get("deal") or {}), "confidence": "needs_ai",
-                    "whisper": whispers.compose_needs_ai(session["lang"]), "timings": {}, "server_ms": 0}
+                    "whisper": card, "timings": {}, "server_ms": 0}
         use_ai = agent.available() and not waiting and (not msg.get("demo") or bool(msg.get("demo_ai")))
         reply = ai_turn(session, text) if use_ai else run_live(session, text)
         reply["id"] = msg.get("id")
@@ -481,10 +486,12 @@ def whisper_heard(session: dict) -> str | None:
     return whispers.heard_summary(session["deal"], session["lang"])
 
 
-async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> str:
+async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id, ai_only: bool = False) -> str:
     """Stream the agent's answer token by token. The cards its tools showed go out
     just before the answer ends. If no AI provider answers (rate limit, outage), the
-    rules handle the phrase instead, so Birbal never goes silent. Returns what it said."""
+    rules handle the phrase instead, so Birbal never goes silent. The rules read only
+    loans: for a deal of another kind (or a non-loan demo line, `ai_only`) a calm
+    "can't work this out right now" card is sent instead. Returns what it said."""
     s, u = obs.short(session["id"]), obs.safe_id(msg_id)
     ip = client_ip(websocket)
     said, failed = "", True
@@ -506,7 +513,17 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id) -> 
             await websocket.send_json({**event, "id": msg_id})
     else:
         obs.event("ask.limited", s=s, u=u)
-    if failed:
+    if failed and (ai_only or not agent.is_loan_kind((session.get("deal") or {}).get("kind"))):
+        obs.event("ask.unavailable", s=s, u=u)
+        reply = {"type": "result", "id": msg_id, "transcript": "", "highlights": [],
+                 "deal": public_deal(session.get("deal") or {}), "confidence": "ai_unavailable",
+                 "whisper": with_speech_ticket(whispers.compose_notice("ai_unavailable", session["lang"])),
+                 "timings": {}, "server_ms": 0}
+        await websocket.send_json(reply)
+        await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
+                                   "error": "ai unavailable", "cards": []})
+        said = reply["whisper"]["speak"]
+    elif failed:
         obs.event("ask.rules_fallback", s=s, u=u)
         reply = await asyncio.to_thread(run_live, session, text)
         reply["id"] = msg_id
@@ -724,7 +741,8 @@ async def live_socket(websocket: WebSocket) -> None:
                           text=w.get("headline"))
             said = None
             if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":
-                said = await stream_ask(websocket, session, ai_text or reply["transcript"], reply.get("id"))
+                said = await stream_ask(websocket, session, ai_text or reply["transcript"], reply.get("id"),
+                                        ai_only=bool(msg.get("demo_ai")))
             elif reply and reply.get("type") == "result":
                 said = (reply.get("whisper") or {}).get("speak")
             if kind == "utterance" and reply and reply.get("type") == "result":

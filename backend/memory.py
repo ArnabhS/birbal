@@ -339,10 +339,15 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
 def _start_receipt(session: dict, again: bool = False) -> dict | None:
     """Read the terms back for the lender to confirm. A repeated "deal pakki" while
     Birbal is already waiting for the lender changes nothing (`again`, from the
-    button, reads it back once more)."""
+    button, reads it back once more). Receipts are for loans only for now: a deal of
+    another kind gets a calm card saying so."""
     from .graph import compute_result, missing_terms  # local: graph imports this module
 
+    from .agent import is_loan_kind
+
     lang, deal = session["lang"], session.get("deal") or {}
+    if not is_loan_kind(deal.get("kind")):  # the button, the AI and the rules all come here
+        return _line_card("receipt_loans_only", "receipt_loans_only", lang)
     missing = missing_terms(deal)
     if missing:
         return whispers.compose_question(missing[0], deal, lang)
