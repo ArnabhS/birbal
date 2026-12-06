@@ -3,7 +3,8 @@ base URL that link starts with, the check on what the lender types, and the
 registry of open borrower screens to tell when the lender answers.
 
 The sign token is a secret in a URL path, so it is never logged: `RedactSignTokens`
-takes it out of uvicorn's access log, and our own events never carry it.
+takes it out of uvicorn's access log, and our own events never carry it. The same goes
+for the agreement page's share token and the check page's fingerprint.
 """
 
 from __future__ import annotations
@@ -202,7 +203,8 @@ def notify(owner: str, message: dict) -> int:
 
 # --- logs: the token never shows -------------------------------------------------------------
 
-_TOKEN_IN_PATH = re.compile(r"(/sign/)[^\s/?#\"]+")
+# Sign tokens, share tokens (/agreement/) and fingerprints (/check/) are all secrets in a path.
+_TOKEN_IN_PATH = re.compile(r"(/(?:sign|agreement|check)/)[^\s/?#\"]+")
 
 
 def redact(text: str) -> str:
@@ -210,7 +212,8 @@ def redact(text: str) -> str:
 
 
 class RedactSignTokens(logging.Filter):
-    """Takes sign tokens out of log lines (uvicorn's access log shows each request path)."""
+    """Takes sign tokens, share tokens and fingerprints out of log lines (uvicorn's access
+    log shows each request path)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple) and record.args:

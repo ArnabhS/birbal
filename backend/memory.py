@@ -177,17 +177,59 @@ def schedule_period(terms: dict) -> str | None:
     return None
 
 
-def receipt_view(receipt: dict, lang: str | None = None) -> dict:
+# What the WhatsApp text says about who has signed, by receipt status. Each line stays true
+# whatever happens later: "borrower_only" says only what the borrower did.
+_SHARE_STATUS = {"signed_both": ("share_confirmed", "share_signed_both"),
+                 "lender_refused": ("share_confirmed", "share_refused"),
+                 "borrower_only": ("share_confirmed",),
+                 "legacy": ("share_legacy",)}
+
+
+def receipt_links(receipt: dict, base: str = "") -> tuple[str | None, str | None]:
+    """(agreement_url, check_url) for a receipt: absolute with `base` (signing.public_base),
+    else paths on this site. None for an older receipt that has no share link or no
+    salted fingerprint."""
+    token, tfp = receipt.get("share_token") or "", receipt.get("terms_fingerprint") or ""
+    return (f"{base}/agreement/{token}" if token else None, f"{base}/check/{tfp}" if tfp else None)
+
+
+def share_text(receipt: dict, lang: str, base: str = "", trusted: bool = False) -> str:
+    """The WhatsApp message: the read-back, who has signed (in step with the status), and
+    the agreement and check links when they are absolute. No names or numbers of either
+    side. For the other side, or (`trusted`) for someone the user trusts."""
+    lang = whispers.template_lang(lang)
+    lines = whispers.MEMORY_TEMPLATES[lang]
+    created = _parse_iso(receipt["created_at"]).date()
+    status = receipt.get("status") or "legacy"
+    shown_fp = receipt.get("terms_fingerprint") or receipt["fingerprint"]
+    parts = [lines["share_trusted"]] if trusted else []
+    parts += [f"{lines['share_title']}, {whispers.format_date(created, lang)}", receipt["readback_text"]]
+    parts += [lines[key] for key in _SHARE_STATUS.get(status, ("share_legacy",))]
+    agreement_url, check_url = receipt_links(receipt, base)
+    if base:  # a path alone can't be opened from WhatsApp
+        if agreement_url:
+            parts.append(lines["share_link"].format(url=agreement_url))
+        if check_url:
+            parts.append(lines["share_check"].format(url=check_url))
+    parts.append(f"Fingerprint: {shown_fp[:8]}")
+    return "\n".join(parts)
+
+
+def whatsapp_url(text: str) -> str:
+    """A wa.me link: the user picks who gets it in WhatsApp; Birbal stores no contact."""
+    return "https://wa.me/?text=" + urllib.parse.quote(text)
+
+
+def receipt_view(receipt: dict, lang: str | None = None, base: str = "") -> dict:
+    """The receipt as the owner's screen shows it: named fields only (never the salt, the
+    share token on its own, or the other side's name and number). `base` makes the links
+    absolute (signing.public_base); without it they are paths on this site."""
     lang = whispers.template_lang(lang or receipt["lang"])
     created = _parse_iso(receipt["created_at"]).date()
     date_text = whispers.format_date(created, lang)
-    lines = whispers.MEMORY_TEMPLATES[lang]
     shown_fp = receipt.get("terms_fingerprint") or receipt["fingerprint"]
-    short = shown_fp[:8]
-    share = (
-        f"{lines['share_title']}, {date_text}\n{receipt['readback_text']}\n"
-        f"{lines['share_confirmed']}\nFingerprint: {short}"
-    )
+    agreement_url, check_url = receipt_links(receipt, base)
+    other = share_text(receipt, lang, base)
     return {
         "id": receipt["id"],
         "deal_id": receipt["deal_id"],
@@ -200,14 +242,17 @@ def receipt_view(receipt: dict, lang: str | None = None) -> dict:
         "created_at": receipt["created_at"],
         "date_text": date_text,
         "fingerprint": shown_fp,
-        "fingerprint_short": short,
+        "fingerprint_short": shown_fp[:8],
         "status": receipt.get("status", "legacy"),
-        "share_text": share,
-        "whatsapp_url": "https://wa.me/?text=" + urllib.parse.quote(share),
+        "share_text": other,
+        "agreement_url": agreement_url,
+        "check_url": check_url,
+        "whatsapp_other_url": whatsapp_url(other),
+        "whatsapp_trusted_url": whatsapp_url(share_text(receipt, lang, base, trusted=True)),
     }
 
 
-def deal_view(store: Store, deal: dict, today: date) -> dict:
+def deal_view(store: Store, deal: dict, today: date, base: str = "") -> dict:
     receipt = store.latest_receipt(deal["id"])
     payments = store.payments(deal["id"])
     start = _parse_iso(deal["created_at"]).date()
@@ -221,7 +266,7 @@ def deal_view(store: Store, deal: dict, today: date) -> dict:
         "status": deal["status"],
         "created_at": deal["created_at"],
         "date_text": whispers.format_date(start, deal["lang"]),
-        "receipt": receipt_view(receipt) if receipt else None,
+        "receipt": receipt_view(receipt, base=base) if receipt else None,
         "versions": len(store.receipts(deal["id"])),
         "payments": [
             {**p, "paid_on": p["paid_on"].isoformat(),
@@ -283,6 +328,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
     session.setdefault("memory", {})
     mem = session["memory"]
     lang = session["lang"]
+    base = session.get("public_base") or ""  # makes the receipt's links absolute
     if intent != "payment_reply":
         mem.pop("pending_payment", None)
 
@@ -314,27 +360,27 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         pid = store.add_payment(deal["id"], amount, today, confirmed_by_lender=False)
         mem["pending_payment"] = {"id": pid, "amount": amount, "deal_id": deal["id"]}
         return _line_card("payment_logged", "payment_ask", lang, {"amount": amount},
-                          deal=deal_view(store, deal, today))
+                          deal=deal_view(store, deal, today, base))
     if intent == "payment_reply":
         pending = mem.pop("pending_payment")
         rejected = (yes is False) if yes is not None else _has(tokenize(normalize(text)), "reject")
         if rejected:
             return _line_card("payment_unconfirmed", "payment_unconfirmed", lang,
-                              deal=deal_view(store, deal, today))
+                              deal=deal_view(store, deal, today, base))
         store.confirm_payment(pending["id"])
         return _line_card("payment_confirmed", "payment_confirmed", lang,
-                          {"amount": pending["amount"]}, deal=deal_view(store, deal, today))
+                          {"amount": pending["amount"]}, deal=deal_view(store, deal, today, base))
 
-    view = deal_view(store, deal, today)
+    view = deal_view(store, deal, today, base)
     receipt = store.latest_receipt(deal["id"])
     if intent == "get_balance":
         card = _line_card("balance", "balance", lang, {"balance": view["balance"] or 0}, deal=view)
         card["figure"] = whispers.format_inr(view["balance"] or 0)
         return card
     if intent == "play_receipt":
-        return _play_receipt(receipt, lang, view)
+        return _play_receipt(receipt, lang, view, base)
     if intent == "check_claim":
-        return _check_claim(text, lang, view, receipt, rate=rate, amount=amount)
+        return _check_claim(text, lang, view, receipt, rate=rate, amount=amount, base=base)
     return None
 
 
@@ -465,7 +511,8 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict |
     mem.pop("flow", None)
     mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
     display, spoken = whispers.memory_line("user_signed", lang)
-    return _card("receipt_user_signed", lang, display, spoken, receipt=receipt_view(receipt, lang))
+    return _card("receipt_user_signed", lang, display, spoken,
+                 receipt=receipt_view(receipt, lang, session.get("public_base") or ""))
 
 
 # --- the other side signs on their own phone ------------------------------------------------
@@ -496,7 +543,8 @@ def sign_qr_card(session: dict, store: Store, deal_id: int | None = None) -> dic
     if receipt is None:
         return _line_card("receipt_nothing_to_sign", "nothing_to_sign", lang)
     display, spoken = whispers.memory_line("sign_qr", lang)
-    return _card("receipt_sign_qr", lang, display, spoken, receipt=receipt_view(receipt, lang))
+    return _card("receipt_sign_qr", lang, display, spoken,
+                 receipt=receipt_view(receipt, lang, session.get("public_base") or ""))
 
 
 def qr_wait_card(session: dict) -> dict:
@@ -504,20 +552,20 @@ def qr_wait_card(session: dict) -> dict:
     return _line_card("receipt_qr_wait", "qr_wait", session["lang"])
 
 
-def other_side_card(receipt: dict) -> dict:
+def other_side_card(receipt: dict, base: str = "") -> dict:
     """What the owner's screen shows when the other side answers on their phone: signed
     by both, or refused (the receipt stays saved as the borrower's alone). No name or
     number of the other side: only that they answered."""
     lang = receipt["lang"]
     key = "signed_both" if receipt.get("status") == "signed_both" else "lender_refused"
     display, spoken = whispers.memory_line(key, lang)
-    return _card(f"receipt_{key}", lang, display, spoken, receipt=receipt_view(receipt, lang))
+    return _card(f"receipt_{key}", lang, display, spoken, receipt=receipt_view(receipt, lang, base))
 
 
-def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:
+def _play_receipt(receipt: dict | None, lang: str, view: dict, base: str = "") -> dict:
     if receipt is None:
         return _line_card("no_deal", "no_deal", lang)
-    rv = receipt_view(receipt, lang)
+    rv = receipt_view(receipt, lang, base)
     spoken_rb = whispers.readback(receipt["terms"], lang, spoken=True)
     display, _ = whispers.memory_line("play_receipt", lang, date=rv["date_text"],
                                       readback=receipt["readback_text"])
@@ -526,7 +574,7 @@ def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:
 
 
 def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
-                 rate: float | None = None, amount: float | None = None) -> dict | None:
+                 rate: float | None = None, amount: float | None = None, base: str = "") -> dict | None:
     receipt_rate = receipt["terms"].get("rate_value") if receipt else None
     if rate is not None or amount is not None:  # from the AI
         claimed_terms = {"rate_value": rate} if rate is not None else {}
@@ -540,7 +588,7 @@ def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
     if "rate_value" in claimed_terms and receipt_rate is not None:
         agreed = receipt["terms"]["rate_value"]
         claimed = claimed_terms["rate_value"]
-        rv = receipt_view(receipt, lang)
+        rv = receipt_view(receipt, lang, base)
         if claimed == agreed:
             return _line_card("claim_matches", "claim_matches", lang, receipt=rv)
         display, spoken = whispers.memory_line(
