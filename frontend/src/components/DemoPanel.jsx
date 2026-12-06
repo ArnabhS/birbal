@@ -9,7 +9,10 @@ import { Icon } from "./Chrome.jsx";
 /** Demos for deals that are not loans run only through the AI, with every kind of deal on. */
 export const aiKindsReady = (config) => !!(config?.llm?.provider && config?.llm?.all_kinds);
 
-export function DemoPanel({ lang, samples, aiReady, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
+/** A provider is set, but this server saves only loans (MONEY_KINDS is not "all"). */
+export const aiKindsOff = (config) => !!(config?.llm?.provider && !config?.llm?.all_kinds);
+
+export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
   const [text, setText] = useState("");
   const input = useRef(null);
   useEffect(() => {
@@ -39,14 +42,15 @@ export function DemoPanel({ lang, samples, aiReady, playing, paused, onPause, on
               type="button"
               disabled={locked}
               onClick={() => onPlay(sample)}
-              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-paper disabled:hover:text-ink lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
+              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:hover:bg-paper disabled:hover:text-ink lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
             >
-              <span aria-hidden="true" className="grid h-7 w-7 flex-none place-items-center rounded-full bg-sindoor lg:h-8 lg:w-8">
+              {/* Locked: only the play icon and the title dim; the reason stays at full contrast. */}
+              <span aria-hidden="true" className={"grid h-7 w-7 flex-none place-items-center rounded-full bg-sindoor lg:h-8 lg:w-8" + (locked ? " opacity-60" : "")}>
                 <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
               </span>
               <span className="flex-1">
-                {sample.title}
-                {locked && <span className="mt-0.5 block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, "needsAiKind")}</span>}
+                <span className={locked ? "opacity-60" : undefined}>{sample.title}</span>
+                {locked && <span className="mt-0.5 block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, kindsOff ? "kindsOff" : "needsAiKind")}</span>}
               </span>
               <span className="flex-none font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-ink-soft lg:text-[11px] lg:tracking-[0.1em] group-hover:text-paper/75">{label(sample.lang)}</span>
             </button>

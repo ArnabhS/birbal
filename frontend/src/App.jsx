@@ -9,7 +9,7 @@ import {
 } from "./components/Live.jsx";
 import { Icon } from "./components/Chrome.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
-import { aiKindsReady, DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
+import { aiKindsOff, aiKindsReady, DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
   BrowserSTT, browserSpeechSupported, canSpeak, pauseSpeaking, pickFemaleVoice, pickMaleVoice, pickVoice, readingDelay, resumeSpeaking,
@@ -651,6 +651,7 @@ export default function App() {
           lang={ui}
           samples={samples}
           aiReady={aiKindsReady(config)}
+          kindsOff={aiKindsOff(config)}
           playing={playing}
           paused={paused}
           onPause={togglePause}
