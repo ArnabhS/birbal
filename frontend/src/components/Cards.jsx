@@ -85,7 +85,12 @@ function WebSource({ source, lang }) {
   const site = /^https?:\/\//.test(source.url || "")
     ? <a href={source.url} target="_blank" rel="noopener noreferrer" className="underline">{source.site}</a>
     : source.site;
-  return <p className="m-0 mt-1 text-sm text-ink-soft">{before}{site}{after}{date && `, ${date}`}</p>;
+  return (
+    <>
+      {source.quote && <p className="m-0 mt-1 font-serif text-base italic leading-tight lg:text-lg">“{source.quote}”</p>}
+      <p className="m-0 mt-1 text-sm text-ink-soft">{before}{site}{after}{date && `, ${date}`}</p>
+    </>
+  );
 }
 
 /** A computed figure from the calculate tool: label, the number, and how it was worked out. */
