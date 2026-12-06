@@ -62,37 +62,63 @@ def _is_digit(c: str) -> bool:
     return unicodedata.category(c) == "Nd"
 
 
-# Spaces used to group digits ("1 600" with a thin space): read as a comma between digits.
-_GROUPING_SPACES = frozenset("\u2009\u202f\u2007")
+def _is_grouping_space(c: str) -> bool:
+    """Any space but the plain one (thin, narrow, figure, no-break, ideographic...): between
+    two digits it groups them ("1 600" is 1,600), so it can't split an amount."""
+    return c != " " and unicodedata.category(c) == "Zs"
+
+
+def _scale_word_insides(low: str) -> set[int]:
+    """Positions strictly inside a word in `low` (lower case, no format characters) that
+    is, holds or begins a scale word ("lakh", "hazaaron", "tho" with "usand" to come): a
+    format character there would split the word ("la<zero-width space>kh")."""
+    inside: set[int] = set()
+    i, n = 0, len(low)
+    while i < n:
+        if not _is_letter(low[i]):
+            i += 1
+            continue
+        j = i
+        while j < n and _is_letter(low[j]):
+            j += 1
+        word = low[i:j]
+        if any(w.startswith(word) or w in word for w in _SCALES_LOWER):
+            inside.update(range(i + 1, j))
+        i = j
+    return inside
 
 
 def _normalise_invisible(text: str) -> str:
     """Invisible characters can't glue or split an amount. A format character (Unicode
-    Cf: zero-width space, joiners, word joiner) stays only between two letters or marks,
-    where Indian scripts use it; anywhere else it goes. A thin or narrow space between
-    two digits reads as digit grouping ("1,600")."""
-    if not any(unicodedata.category(c) == "Cf" or c in _GROUPING_SPACES for c in text):
+    Cf: zero-width space, joiners, word joiner, soft hyphen) stays only between two
+    letters or marks outside any scale word, where Indian scripts use it; anywhere else
+    it goes. Any space other than the plain one, between two digits, reads as digit
+    grouping ("1,600")."""
+    if not any(unicodedata.category(c) == "Cf" or _is_grouping_space(c) for c in text):
         return text
-    kept = [c for c in text]
-    n = len(kept)
-    # The nearest character that is not a format character, on each side.
-    prev, nxt = [None] * n, [None] * n
-    last = None
-    for i, c in enumerate(kept):
-        prev[i] = last
-        if unicodedata.category(c) != "Cf":
-            last = c
+    n = len(text)
+    is_cf = [unicodedata.category(c) == "Cf" for c in text]
+    # The nearest character that is not a format character, on each side, and where each
+    # character sits in the text with every format character removed.
+    prev, nxt, at = [None] * n, [None] * n, [0] * n
+    last, count = None, 0
+    for i, c in enumerate(text):
+        prev[i], at[i] = last, count
+        if not is_cf[i]:
+            last, count = c, count + 1
     last = None
     for i in range(n - 1, -1, -1):
         nxt[i] = last
-        if unicodedata.category(kept[i]) != "Cf":
-            last = kept[i]
+        if not is_cf[i]:
+            last = text[i]
+    inside = _scale_word_insides("".join(c for c, f in zip(text, is_cf) if not f).lower())
     out = []
-    for i, c in enumerate(kept):
-        if unicodedata.category(c) == "Cf":
-            if prev[i] is not None and nxt[i] is not None and _is_letter(prev[i]) and _is_letter(nxt[i]):
+    for i, c in enumerate(text):
+        if is_cf[i]:
+            if prev[i] is not None and nxt[i] is not None and _is_letter(prev[i]) \
+                    and _is_letter(nxt[i]) and at[i] not in inside:
                 out.append(c)
-        elif c in _GROUPING_SPACES and prev[i] is not None and nxt[i] is not None \
+        elif _is_grouping_space(c) and prev[i] is not None and nxt[i] is not None \
                 and _is_digit(prev[i]) and _is_digit(nxt[i]):
             out.append(",")
         else:
@@ -160,6 +186,7 @@ def _is_chain_char(c: str) -> bool:
     """A digit in any script, or a mark inside a number ("20,000", "2.5")."""
     return c in _CHAIN_MARKS or _is_digit(c)
 _SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
+_SCALES_LOWER = sorted({w.lower() for w in SCALE_WORDS})
 _SPACE_RUN = re.compile(r"\s{2,}")
 
 
@@ -404,6 +431,7 @@ class AnswerStream:
         self.money_tail = ""
         self.digits_dropped = 0  # numbers the model wrote itself (removed)
         self.drop_amount = False  # an over-long number was dropped: drop what continues it
+        self.touching = False  # the text so far ends in a placeholder's digit: no digit may follow
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         self.pending += chunk
@@ -425,16 +453,26 @@ class AnswerStream:
                 break  # wait for the rest of the placeholder
             name = self.pending[1:close].strip()
             self.pending = self.pending[close + 1:]
-            # A placeholder ends any number or currency word in progress: what is held is
-            # checked and let go now, before the figure, never glued on after it.
-            d, done = self._model_text("", final=True)
-            display += d
-            sentences += done
             d, s = self.values.get(name, ("", ""))
+            # A placeholder ends any number or currency word in progress: what is held is
+            # checked and let go now, before the figure, never glued on after it. A held
+            # number that touches the figure ("1{months}" would read 112) is dropped.
+            held = _normalise_invisible(self.num_tail)
+            if d and held and not held[-1].isspace():
+                self.num_tail = ""
+                self.digits_dropped += 1
+            pre, done = self._model_text("", final=True)
+            display += pre
+            sentences += done
+            shown = self.display + display
+            if d and shown and _is_digit(shown[-1]) and _is_digit(d[0]):
+                d, s = " " + d, " " + s  # two figures side by side never glue together
             display += d
             self.spoken_sentence += s
             self.after_money = name in MONEY_KEYS
             self.after_percent = d.endswith("%")
+            shown = self.display + display
+            self.touching = bool(shown) and _is_digit(shown[-1])
         self.display += display
         return display, sentences
 
@@ -465,6 +503,22 @@ class AnswerStream:
             text = text[1:] if text.startswith("%") else text
             self.after_percent = False
         text, self.num_tail = _collapse_spaces(_normalise_invisible(self.num_tail + text)), ""
+        while self.touching and text:
+            # Straight after a placeholder's figure: a number glued on ("{months}1",
+            # "{months}.5") would change it, so it goes, up to its last digit. Marks alone
+            # ("{months}.") wait to see whether a digit follows.
+            i = 0
+            while i < len(text) and _is_chain_char(text[i]):
+                i += 1
+            last_digit = max((k + 1 for k in range(i) if _is_digit(text[k])), default=0)
+            if last_digit:
+                self.digits_dropped += 1
+                text = text[last_digit:]
+                continue
+            if i and i == len(text) and not final:
+                self.num_tail = text  # "{months}," and then? wait for the next token
+                return self._split("")
+            self.touching = False
         if self.drop_amount:  # straight after a dropped number: its scale words and digits go too
             rest = text[_chain_end(text):]
             word = rest.strip().lower()
