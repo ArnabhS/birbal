@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -1425,11 +1426,12 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
     yield {"type": "ask_start"}
 
     first_token_timeout = llm.timeout_seconds()
-    deal_before = dict(session.get("deal") or {})
+    # Deep copies: a provider that fails must leave nothing behind, nested results included.
+    deal_before = copy.deepcopy(session.get("deal") or {})
     for provider, model in models:
         values = deal_placeholders(deal_before, session["lang"])  # the tools add this turn's
         cards: dict[str, dict] = {}
-        session["deal"] = dict(deal_before)
+        session["deal"] = copy.deepcopy(deal_before)
         allowed = numbers_of(deal_before)  # numbers our code produced: the model may quote them
         out = AnswerStream(values, allowed)
         held = ""  # text shown only once it has a letter: "..." alone is not an answer
@@ -1520,6 +1522,6 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                "cards": list(cards.values())}
         return
 
-    session["deal"] = deal_before
+    session["deal"] = copy.deepcopy(deal_before)
     obs.event("ask.failed", s=s, u=u, reason="every provider failed")
     yield {"type": "ask_end", "text": "", "provider": None, "error": "ai unavailable", "cards": []}

@@ -2039,3 +2039,57 @@ def test_old_result_names_in_the_prompt_show_no_digits():
 ])
 def test_text_values_check_digits_in_every_script(value, quote, expected):
     assert agent._text_value(value, quote) == expected
+
+
+# --- each provider starts from the deal as it was (session fix 10) ------------------------
+
+
+class LeaksThenFails(ScriptedModel):
+    """A provider that changed the deal's nested results (as a calculate call does) and
+    then broke before any output reached the stream."""
+
+    session: dict = {}
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        self.session["deal"].setdefault("results", {})["leak"] = {
+            "value": 999.0, "label": "Leak", "unit": "rupees", "unverified": False}
+        raise RuntimeError("429 rate limited")
+        yield  # pragma: no cover  (makes this an async generator)
+
+
+def test_the_next_provider_starts_without_the_failed_providers_results(monkeypatch, fresh_store):
+    session = session_with_deal()
+    session["deal"]["results"] = {"base": {"value": 7200.0, "label": "Byaaj", "unit": "rupees",
+                                           "unverified": False}}
+    seen = []
+
+    class Records(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            seen.append(json.loads(json.dumps(session["deal"])))
+            yield ChatGenerationChunk(message=AIMessageChunk(content="Theek hai."))
+
+    broken = LeaksThenFails(script=[AIMessage(content="x")], session=session)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", broken), ("groq", Records(script=[]))])
+    events = collect(session, "kitna hua?", fresh_store)
+    assert events[-1]["provider"] == "groq"
+    assert "leak" not in seen[0]["results"] and "base" in seen[0]["results"]
+    assert set(session["deal"]["results"]) == {"base"}
+
+
+def test_a_stalled_answer_sees_a_change_to_nested_results(monkeypatch, fresh_store):
+    """"Did the deal change?" compares nested results too: a stalled provider that only
+    added a result still gets the deal's card."""
+    session = session_with_deal()
+    session["deal"]["results"] = {"base": {"value": 7200.0, "label": "Byaaj", "unit": "rupees",
+                                           "unverified": False}}
+
+    class StallsAfterAResult(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            yield ChatGenerationChunk(message=AIMessageChunk(content="Ek"))
+            session["deal"]["results"]["later"] = {"value": 1.0, "label": "L", "unit": "number",
+                                                   "unverified": False}
+            raise RuntimeError("stream broke")
+
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", StallsAfterAResult(script=[]))])
+    events = collect(session, "kitna hua?", fresh_store)
+    assert events[-1]["cards"] and events[-1]["cards"][0]["type"] == "whisper"
