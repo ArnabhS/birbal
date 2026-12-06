@@ -1,0 +1,157 @@
+"""Safe formula evaluator: the only way the AI's maths reaches a number.
+
+The model writes a formula over named inputs ("investment / stake"); this module
+parses it into a syntax tree and walks it against an allow-list. No eval, no
+attribute access, no strings, no lists: only arithmetic, numbers, the inputs and
+the financial functions below.
+"""
+
+from __future__ import annotations
+
+import ast
+import math
+import re
+from typing import Callable
+
+from backend import calculator
+
+# Plain numbers a formula may contain without them being a claim about the deal.
+CONSTANTS: frozenset[float] = frozenset({0, 1, 2, 4, 12, 52, 100, 365})
+
+MAX_CHARS = 300
+MAX_INPUTS = 12
+MAX_EXPONENT = 1000
+
+
+class FormulaError(ValueError):
+    """The formula is unsafe, unknown or cannot be computed."""
+
+
+def _pmt(rate: float, count: float, principal: float) -> float:
+    if count <= 0:
+        raise FormulaError("pmt needs a count above 0")
+    if rate == 0:
+        return principal / count
+    return principal * rate / (1 - (1 + rate) ** -count)
+
+
+def _fv(rate: float, count: float, present: float) -> float:
+    return present * (1 + rate) ** count
+
+
+def _pv(rate: float, count: float, future: float) -> float:
+    return future / (1 + rate) ** count
+
+
+def _npv(rate: float, *flows: float) -> float:
+    return sum(flow / (1 + rate) ** t for t, flow in enumerate(flows))
+
+
+def _irr(*flows: float) -> float:
+    lo, hi = -0.99, 10.0
+    f_lo, f_hi = _npv(lo, *flows), _npv(hi, *flows)
+    if f_lo == 0:
+        return lo
+    if f_lo * f_hi > 0:
+        raise FormulaError("irr needs cash flows that change sign")
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        f_mid = _npv(mid, *flows)
+        if f_mid * f_lo > 0:
+            lo, f_lo = mid, f_mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def _rate(count: float, instalment: float, received: float) -> float:
+    return calculator.periodic_rate(received, instalment, int(count))
+
+
+def _annualise(rate: float, periods_per_year: float) -> float:
+    return (1 + rate) ** periods_per_year - 1
+
+
+def _round(x: float, digits: float = 0) -> float:
+    return round(x, int(digits))
+
+
+FUNCTIONS: dict[str, Callable[..., float]] = {
+    "pmt": _pmt, "fv": _fv, "pv": _pv, "npv": _npv, "irr": _irr, "rate": _rate,
+    "annualise": _annualise, "min": min, "max": max, "abs": abs, "round": _round,
+}
+
+_BINARY = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.Mod: lambda a, b: a % b,
+}
+
+
+def _walk(node: ast.AST, inputs: dict[str, float]) -> float:
+    if isinstance(node, ast.Expression):
+        return _walk(node.body, inputs)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise FormulaError("only numbers are allowed")
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id not in inputs:
+            raise FormulaError(f"unknown name: {node.id}")
+        return float(inputs[node.id])
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        value = _walk(node.operand, inputs)
+        return -value if isinstance(node.op, ast.USub) else value
+    if isinstance(node, ast.BinOp):
+        left, right = _walk(node.left, inputs), _walk(node.right, inputs)
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > MAX_EXPONENT:
+                raise FormulaError("exponent too large")
+            result = left ** right
+            if isinstance(result, complex):
+                raise FormulaError("result is not a real number")
+            return result
+        op = _BINARY.get(type(node.op))
+        if op is None:
+            raise FormulaError("operator not allowed")
+        return op(left, right)
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in FUNCTIONS:
+            raise FormulaError("function not allowed")
+        if node.keywords:
+            raise FormulaError("keyword arguments are not allowed")
+        args = [_walk(arg, inputs) for arg in node.args]
+        try:
+            return FUNCTIONS[node.func.id](*args)
+        except TypeError as error:
+            raise FormulaError(f"wrong arguments for {node.func.id}") from error
+    raise FormulaError("this kind of expression is not allowed")
+
+
+def evaluate(expression: str, inputs: dict[str, float]) -> float:
+    """Compute `expression` over `inputs`; raise FormulaError if it is unsafe or fails."""
+    if len(expression) > MAX_CHARS:
+        raise FormulaError("formula too long")
+    if len(inputs) > MAX_INPUTS:
+        raise FormulaError("too many inputs")
+    try:
+        tree = ast.parse(expression.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        raise FormulaError("cannot read the formula") from error
+    try:
+        result = _walk(tree, inputs)
+    except (ZeroDivisionError, OverflowError, ValueError, RecursionError) as error:
+        if isinstance(error, FormulaError):
+            raise
+        raise FormulaError(f"cannot compute: {error}") from error
+    if not math.isfinite(result):
+        raise FormulaError("result is not a finite number")
+    return result
+
+
+def pretty(expression: str, shown: dict[str, str]) -> str:
+    """The formula as people read it: inputs by their display text, × and ÷ for * and /."""
+    text = re.sub(r"[A-Za-z_]\w*", lambda m: shown.get(m.group(0), m.group(0)), expression)
+    return text.replace("**", "^").replace("*", "×").replace("/", "÷")
