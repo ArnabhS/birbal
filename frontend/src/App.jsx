@@ -300,6 +300,11 @@ export default function App() {
       // After a reload or reconnect the server hands back the deal heard so far; show it.
       // (No "previous deal is back" notice: the New deal tab already starts a fresh one.)
       if (msg.deal && Object.keys(msg.deal).length) setDeal(msg.deal);
+      // A read-back was waiting for the three taps: show it again with its button (silently;
+      // a reconnect while it is already showing changes nothing).
+      if (msg.readback?.receipt?.fingerprint && msg.readback.receipt.fingerprint !== io.current.readbackFingerprint) {
+        onResult({ type: "result", confidence: "memory", whisper: msg.readback });
+      }
       io.current.queue.splice(0).forEach((m) => io.current.ws.send(JSON.stringify(m)));
     } else if (msg.type === "highlight") {
       setInterim((i) => (i ? { ...i, highlights: msg.highlights } : i));

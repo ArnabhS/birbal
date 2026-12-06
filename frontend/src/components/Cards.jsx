@@ -241,7 +241,7 @@ function SignStatus({ status, lang }) {
   return null;
 }
 
-/** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
+/** `r` is a draft being confirmed ({terms, readback, fingerprint, version, tap}) or a saved receipt. */
 // `openFp`: the fingerprint of the read-back that is waiting for taps; only its card has the button.
 // `sign`: the QR for the other side ({svg, url, until}); `onNewQr` asks the server for a fresh one.
 export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp, sign, onNewQr }) {
@@ -254,10 +254,10 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
       </div>
       <p className="m-0 font-serif text-[21px] italic leading-[1.2] lg:text-[26px]">{r.readback}</p>
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
-        {saved || r.user ? (
+        {saved ? (
           <>
             <Stamp label={t(lang, "youYes")} />
-            {saved && <SignStatus status={r.status} lang={lang} />}
+            <SignStatus status={r.status} lang={lang} />
           </>
         ) : (
           onTap && r.tap && r.fingerprint === openFp && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
@@ -266,6 +266,10 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
       </div>
       {saved && (
         <>
+          {/* This version's own status is above; an earlier version both signed is kept, and said so. */}
+          {r.earlier_signed_both && (
+            <p className="m-0 mt-2 font-serif text-lg italic text-bank">{t(lang, "earlierSignedBoth")}</p>
+          )}
           <p className="label m-0 mt-3 normal-case tracking-[0.06em]">
             {t(lang, "fingerprint")}: <b className="font-semibold tracking-[0.12em] text-ink">{r.fingerprint_short}</b>
             {r.version > 1 && ` (${t(lang, "version")} ${r.version})`}
@@ -293,7 +297,8 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
 }
 
 // Cards that show a saved receipt, with the note to put above it.
-const SAVED_RECEIPT_EVENTS = ["receipt_user_signed", "receipt_sign_qr", "receipt_signed_both", "receipt_lender_refused", "play_receipt"];
+const SAVED_RECEIPT_EVENTS = ["receipt_user_signed", "receipt_sign_qr", "receipt_signed_both", "receipt_lender_refused",
+  "receipt_already_saved", "play_receipt"];
 
 /** Deal-memory replies: receipt steps, balance, mismatch, payment questions. */
 export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr, statuses }) {
