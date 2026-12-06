@@ -124,9 +124,12 @@ def _walk(node: ast.AST, inputs: dict[str, float]) -> float:
             raise FormulaError("keyword arguments are not allowed")
         args = [_walk(arg, inputs) for arg in node.args]
         try:
-            return FUNCTIONS[node.func.id](*args)
+            result = FUNCTIONS[node.func.id](*args)
         except TypeError as error:
             raise FormulaError(f"wrong arguments for {node.func.id}") from error
+        if isinstance(result, complex):
+            raise FormulaError("result is not a real number")
+        return result
     raise FormulaError("this kind of expression is not allowed")
 
 
@@ -142,7 +145,7 @@ def evaluate(expression: str, inputs: dict[str, float]) -> float:
         raise FormulaError("cannot read the formula") from error
     try:
         result = _walk(tree, inputs)
-    except (ZeroDivisionError, OverflowError, ValueError, RecursionError) as error:
+    except (ZeroDivisionError, OverflowError, ValueError, RecursionError, TypeError) as error:
         if isinstance(error, FormulaError):
             raise
         raise FormulaError(f"cannot compute: {error}") from error
