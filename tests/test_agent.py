@@ -233,7 +233,7 @@ def test_prompt_is_short_and_says_what_is_awaited():
     prompt = agent.system_prompt(session)
     assert len(prompt) < 1100 and "Waiting" not in prompt
     assert "money conversation" in prompt and "loan deal" not in prompt
-    session["memory"]["flow"] = {"lender_at": None, "user_at": None}
+    session["memory"]["flow"] = {"terms": {}, "fingerprint": "0" * 64}
     assert "Waiting for: the user to tap three times to confirm the receipt read back." \
         in agent.system_prompt(session)
     session["memory"] = {"pending_payment": {"amount": 600}}
@@ -575,7 +575,10 @@ def test_repeating_deal_pakki_does_not_restart_the_receipt(fresh_store, monkeypa
                                     AIMessage(content="")]),
     ])
     assert [c["event"] for c in first["cards"]] == ["receipt_readback"]
-    assert again["cards"] == [] and again["text"] == ""
+    # The same read-back again, with its tap button (no new salt or fingerprint): after a
+    # reload this brings the button back.
+    assert [c["event"] for c in again["cards"]] == ["receipt_tap_needed"] and again["text"] == ""
+    assert again["cards"][0]["receipt"]["fingerprint"] == first["cards"][0]["receipt"]["fingerprint"]
 
 
 # --- from the fifth 29 Nov trace: an agreed amount from the phrase before was dropped -------
@@ -663,7 +666,7 @@ def test_yes_to_the_read_back_is_answered_without_the_ai(with_llm, monkeypatch):
 def test_only_answers_to_a_waiting_question_skip_the_ai():
     from backend import memory
 
-    flow = {"flow": {"lender_at": None, "user_at": None}}
+    flow = {"flow": {"terms": {}, "fingerprint": "0" * 64}}
     assert memory.answers_waiting_question("हाँ, सही है।", "hi-Latn", flow)
     assert memory.answers_waiting_question("পারছি না।", "bn", flow)
     assert memory.answers_waiting_question("nahi, pachchis hazaar", "hi-Latn", flow)

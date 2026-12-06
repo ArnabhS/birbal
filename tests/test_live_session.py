@@ -128,3 +128,27 @@ def test_the_read_back_survives_a_reload_and_the_tap_still_signs(fresh_store):
     s2 = {"id": "s2", "owner": "live-owner-1", "lang": "hi-Latn", **back}
     card = memory.handle("tap_user", "", s2, fresh_store, fingerprint=fp)
     assert card["event"] == "receipt_user_signed"
+
+
+def test_a_reload_mid_read_back_brings_the_tap_button_back():
+    """M2: the open read-back comes back with the ready message (no salt, no speech), and
+    "deal pakki" shows it again; the tap still signs."""
+    client = TestClient(app, cookies={main.OWNER_COOKIE: "owner-reload-readback"})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        say(ws, "Bees hazaar, do rupaye sainkda mahina, das mahine")
+        shown = say(ws, "deal pakki", 2)["whisper"]
+        assert shown["event"] == "receipt_readback"
+    fp = shown["receipt"]["fingerprint"]
+    with client.websocket_connect("/ws") as ws:
+        ready = hello(ws)
+        card = ready["readback"]
+        assert card["event"] == "receipt_tap_needed" and card["speak"] is None
+        assert card["receipt"]["tap"] is True and card["receipt"]["fingerprint"] == fp
+        assert "salt" not in str(ready)
+        again = say(ws, "deal pakki", 3)["whisper"]
+        assert again["event"] == "receipt_tap_needed" and again["receipt"]["fingerprint"] == fp
+        ws.send_json({"type": "confirm", "id": 4, "who": "user", "method": "triple_tap", "fingerprint": fp})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_user_signed"
+    with client.websocket_connect("/ws") as ws:
+        assert "readback" not in hello(ws)

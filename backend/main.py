@@ -385,9 +385,8 @@ GONE = {"error": "expired or used"}
 NO_STORE = {"Cache-Control": "no-store"}
 # The page's address holds the token: never cached, never sent on as a referrer, never indexed.
 PRIVATE_PAGE = {**NO_STORE, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
-# Per address, plus a shared cap far above real use: signing has no paid quota to protect, and a
-# low shared cap would let a few addresses sending made-up tokens lock every lender out.
-SIGN_GLOBAL_LIMIT = 600
+# Per address only, with no shared cap (ruling S8): signing has no paid quota to protect, and a
+# shared cap would let a few addresses sending made-up tokens lock every lender out.
 SIGN_POSTS_PER_MINUTE = 10
 SIGN_VIEWS_PER_MINUTE = 30
 # "Naya QR": each one stores a token and draws a QR. Limited per owner and per address, with
@@ -440,6 +439,13 @@ def sign_problem(store, found: dict, fingerprint: str | None = None) -> str | No
     return None
 
 
+def receipt_kind(receipt: dict) -> str:
+    """"loan" for every loan kind ("gold loan", "karz", "ऋण"), so rows saved before kinds
+    were normalised still get the loan's figures and translation."""
+    kind = receipt.get("kind") or "loan"
+    return "loan" if agent.is_loan_kind(kind) else kind
+
+
 def sign_view(token: str, lang: str) -> tuple[int, dict]:
     """What the lender's page shows: exactly these fields, never the stored receipt."""
     if not signing.valid_token(token):
@@ -452,7 +458,7 @@ def sign_view(token: str, lang: str) -> tuple[int, dict]:
     if problem:
         return 409, {"error": problem}
     receipt = found["receipt"]
-    kind = receipt.get("kind") or "loan"
+    kind = receipt_kind(receipt)
     shown_lang, readback = receipt["lang"], receipt["readback_text"]
     if lang in SIGN_LANGS and lang != shown_lang and kind == "loan":
         # The same terms read in the lender's language; the fingerprint stays the version's own.
@@ -593,19 +599,19 @@ FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 PUBLIC_PAGE_PER_MINUTE = 30
 
 
-def _public_limiter(limit: int, global_limit: int | None = None, max_keys: int = 10_000) -> stt_wispr.RateLimiter:
+def _public_limiter(limit: int, max_keys: int = 10_000) -> stt_wispr.RateLimiter:
     """A limit for the signing and public pages (no paid quota behind them): keyed per address
-    with IPv6 grouped by /48 (`_public_key`), and a full table drops the least recently seen
-    address rather than refusing every new visitor."""
-    return stt_wispr.RateLimiter(limit=limit, window=60, global_limit=global_limit, max_keys=max_keys,
+    with IPv6 grouped by /48 (`_public_key`), no shared cap, and a full table drops the least
+    recently seen address rather than refusing every new visitor."""
+    return stt_wispr.RateLimiter(limit=limit, window=60, global_limit=None, max_keys=max_keys,
                                  evict_when_full=True)
 
 
 def make_public_limiters() -> dict[str, stt_wispr.RateLimiter]:
     """Every signing and public-page limiter, by its name in this module (tests make fresh ones)."""
     return {
-        "_sign_limiter": _public_limiter(SIGN_POSTS_PER_MINUTE, SIGN_GLOBAL_LIMIT),
-        "_sign_peek_limiter": _public_limiter(SIGN_VIEWS_PER_MINUTE, SIGN_GLOBAL_LIMIT),
+        "_sign_limiter": _public_limiter(SIGN_POSTS_PER_MINUTE),
+        "_sign_peek_limiter": _public_limiter(SIGN_VIEWS_PER_MINUTE),
         "_sign_qr_owner_limiter": _public_limiter(SIGN_QR_PER_MINUTE),
         "_sign_qr_address_limiter": _public_limiter(SIGN_QR_PER_ADDRESS),
         "_agreement_limiter": _public_limiter(PUBLIC_PAGE_PER_MINUTE),
@@ -638,7 +644,7 @@ def agreement_figures(receipt: dict) -> dict:
     """The real cost, from the calculator exactly (loans), and the payment schedule: the first
     and last due dates, counted from the day the version was made. Other kinds of deal would
     show their saved results; receipts are for loans only for now, so they get none."""
-    if (receipt.get("kind") or "loan") != "loan":
+    if receipt_kind(receipt) != "loan":
         return {}
     terms = receipt["terms"]
     cost = calculator.deal_cost(terms) or {}
@@ -664,7 +670,7 @@ def agreement_figures(receipt: dict) -> dict:
 def agreement_view(receipt: dict, base: str) -> dict:
     """What the agreement page shows: exactly these fields. The other side's name is here
     (both sides hold this link), their number never is."""
-    kind = receipt.get("kind") or "loan"
+    kind = receipt_kind(receipt)
     lang = receipt["lang"]
     signatures = [{k: s.get(k, "") for k in SIGNATURE_FIELDS} for s in receipt.get("signatures", [])]
     other_lang = next((s.get("lang") for s in receipt.get("signatures", [])
@@ -921,6 +927,12 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         if kind == "hello" and session.get("deal"):  # a deal restored after a reload
             ready["deal"] = public_deal(session["deal"])
             ready["heard"] = whisper_heard(session)
+        if kind == "hello":
+            # A read-back was open before the reload: show it again with its tap button
+            # (its fingerprint only; the salt stays here), without speaking it again.
+            card = memory.open_readback_card(session, get_store())
+            if card:
+                ready["readback"] = {**card, "speak": None}
         return ready
     if kind == "reset":
         session["deal"] = {}
@@ -1306,7 +1318,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 obs.event("control.in", s=s, u=obs.safe_id(msg.get("id")),
                           type=obs.one_of(kind, {"receipt", "confirm", "sign_qr", "ask", "focus", "reset"}),
                           intent=obs.one_of(msg.get("intent"), {"get_balance", "play_receipt"}),
-                          who=obs.one_of(msg.get("who"), {"lender", "user"}))
+                          who=obs.one_of(msg.get("who"), {"user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.
             reply = await asyncio.to_thread(handle_and_save, session, msg)
             if reply is not None and reply.get("whisper"):
