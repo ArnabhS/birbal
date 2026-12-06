@@ -84,3 +84,17 @@ def test_caret_is_a_power_like_double_star():
     assert formula.pretty("(1 + r) ^ n", {"r": "0.1", "n": "2"}) == "(1 + 0.1) ^ 2"
     with pytest.raises(FormulaError):
         evaluate("9 ^ 9 ^ 9", {})  # still capped like **
+
+
+def test_lift_literals_turns_written_numbers_into_inputs():
+    expr, values, written = formula.lift_literals("20000 * 8 / 100 / 12 + 8", set())
+    assert values == {"lit_0": 20000.0, "lit_1": 8.0}  # one name per value; constants stay
+    assert written == {"lit_0": "20000", "lit_1": "8"}
+    assert formula.evaluate(expr, values) == formula.evaluate("20000 * 8 / 100 / 12 + 8", {})
+    assert formula.constant_parts_ok(expr)
+
+
+def test_lift_literals_avoids_taken_names_and_leaves_constant_formulas_alone():
+    expr, values, _ = formula.lift_literals("lit_0 + 2.5", {"lit_1"})
+    assert values == {"lit_2": 2.5} and "lit_0" in expr
+    assert formula.lift_literals("a * 100", set()) == ("a * 100", {}, {})

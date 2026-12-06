@@ -940,33 +940,41 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             return {"error": message}
 
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name or "") or name in formula.FUNCTIONS:
-            return refuse("name", "name must be a short lowercase word with underscores")
-        if name in reserved:
-            return refuse("reserved_name", "that name is taken by a figure Birbal already uses; pick another")
+            return refuse("name", "name is not usable: use a short lowercase word with underscores, "
+                                  "such as monthly_cost, that is not a function name")
+        # A name Birbal already uses (interest, months...) is not refused: the result is
+        # saved as <name>_calc, and the tool says which placeholder to use.
+        renamed = name in reserved
+        if renamed:
+            name = f"{name}_calc"
         try:
             numbers = {k: float(v) for k, v in (inputs or {}).items()}
         except (TypeError, ValueError):
-            return refuse("inputs", "inputs must be numbers")
+            return refuse("inputs", "an input is not a number: pass each input as a number, "
+                                    "such as {\"amount\": 20000}")
         lang_in = session["lang"]
         heard_text = f"{earlier} {phrase}" if phrase is not None else None
         stored = results_of(deal())  # read only: nothing is written unless every check passes
         explicit: dict[str, float] = {}
         via_fraction: list[str] = []
         try:
-            loose = sorted(x for x in formula.literals(expression) if x not in formula.CONSTANTS)
-            if loose:
-                return refuse("literal", f"write numbers as inputs, not inside the formula: only "
-                                         f"{constants_text} may appear in it")
+            # A number written in the formula (other than a constant) is an input like any
+            # other: it must have been heard ("20000 * 8 / 100 / 12" when 20,000 and 8 were).
+            expression, literal_values, written = formula.lift_literals(
+                expression, set(stored) | set(numbers))
+            numbers.update(literal_values)
             if not formula.constant_parts_ok(expression):
-                return refuse("constant_math", "do not work numbers out inside the formula: pass "
-                                               "each as an input, using only a constant on its own")
+                return refuse("constant_math", "numbers are worked out inside the formula: write each "
+                                               "constant on its own beside a heard number, such as "
+                                               "rate / 100 / 12, not rate * (12 / 100)")
             tree = formula.parse(expression)
             used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} - set(formula.FUNCTIONS)
             calls = {n.func.id for n in ast.walk(tree)
                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             used -= calls
             if not used:
-                return refuse("no_inputs", "the formula must use at least one input or earlier result")
+                return refuse("no_inputs", "the formula has only constants: pass at least one heard "
+                                           "number, as an input or in the formula, or an earlier result by name")
             # An earlier result is used by its name; an explicit input of that name wins
             # only when its value was actually heard.
             for key in [k for k in used if k in stored]:
@@ -982,11 +990,12 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                 unheard, via_fraction = check_inputs(explicit, heard_text, lang_in, deal(),
                                                      allow_constants=False)
                 if unheard:
-                    return refuse("unheard", "these inputs were never said, saved or worked out: "
-                                             + ", ".join(sorted(unheard)) + ". Ask the user instead of guessing.")
+                    said = [written[k] if k in written else k for k in sorted(unheard)]
+                    return refuse("unheard", f"{', '.join(said)} {'was' if len(said) == 1 else 'were'} "
+                                             "not heard; ask for it, or use only numbers that were said")
             value = formula.evaluate(expression, numbers)
         except formula.FormulaError as error:
-            return refuse("formula", str(error))
+            return refuse("formula", f"{error}: fix the formula and call calculate again")
         unverified: list[str] = []
         if heard_text is not None:
             from .parser import lexicon
@@ -1005,6 +1014,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             unverified=len(unverified))
         shown = {k: whispers.indian_grouping(round(v)) if abs(v) >= 1000 else whispers.fmt_num(v)
                  for k, v in numbers.items()}
+        shown.update(written)  # numbers written in the formula show as written
         formula_text = formula.pretty(expression, shown)
         display, spoken = placeholder_forms(name, value, lang, unit)
         session.setdefault("deal", {}).setdefault("results", {})[name] = {
@@ -1015,26 +1025,32 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         if unverified:
             card["unverified"] = True
         cards[f"calc:{name}"] = card
+        if renamed:
+            return {**SHOWN, "placeholder": f"{{{name}}}",
+                    "note": f"saved as {name}, since that name is taken: use {{{name}}}"}
         return dict(SHOWN)
 
     calculate.__doc__ = f"""The only way to get a new number: one formula over named inputs,
         worked out by code. The card with the figure, the formula and a spoken line is
         shown as the answer, so write nothing after calling it; do one calculation per
-        phrase and combine steps in one formula. Every input must be a number that was
-        heard (this phrase or the recent conversation) or a saved term; a number nobody
-        said is refused, and so is any number written inside the formula other than
-        {constants_text}. The formula must use at least one input. An earlier result can
-        be used by its name in the formula, with no inputs entry. Write a percent as said
+        phrase and combine steps in one formula. Every number, whether an input or written
+        in the formula ("20000 * 8 / 100 / 12"), must have been heard (this phrase or the
+        recent conversation) or be a saved term or an earlier result; a number nobody said
+        is refused. The constants {constants_text} may be written freely, each on its own.
+        The formula must use at least one heard number or earlier result. An earlier
+        result can be used by its name in the formula, with no inputs entry. Write a percent as said
         ("10" with "/ 100" in the formula) or as a fraction (0.10). Operators: + - * / %
         ** (a power; ^ also works) and brackets. Functions: pmt(rate, count, principal),
         fv(rate, count, present), pv(rate, count, future), npv(rate, flow0, flow1, ...),
         irr(flow0, flow1, ...), rate(count, instalment, received), annualise(rate,
         periods_per_year), min, max, abs, round. `name` is a short lowercase word with
-        underscores, not one Birbal already uses (interest, annual_rate, months...).
+        underscores; a name Birbal already uses (interest, annual_rate, months...) is
+        saved as name_calc, and the result says which placeholder to use.
         `label` says what it is, in words in the user's language, no digits. unit: what
         the result is; a percent as people say it (36) is percent, a share between 0 and
         1 (0.9) is fraction, which Birbal shows as a percent (90%). Explain nothing
-        yourself; the card shows the formula. Returns an error if refused."""
+        yourself; the card shows the formula. If refused, returns an error that says how
+        to fix the call."""
     calculate = tool(calculate)
 
     @tool

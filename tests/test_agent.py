@@ -934,7 +934,7 @@ def test_calculate_refuses_a_number_hidden_in_the_formula(fresh_store):
     cards = {}
     tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards, phrase="ten lakh for ten percent")}
     out = tools["calculate"].invoke({"name": "v", "label": "V", "unit": "rupees",
-                                     "expression": "1000000 / a", "inputs": {"a": 0.10}})
+                                     "expression": "2000000 / a", "inputs": {"a": 0.10}})
     assert "error" in out and cards == {}
     ok = tools["calculate"].invoke({"name": "w", "label": "W", "unit": "rupees",
                                     "expression": "a * 100", "inputs": {"a": 0.10}})
@@ -1036,15 +1036,19 @@ def test_calculate_refuses_formulas_made_only_of_constants(fresh_store):
     assert cards == {}
 
 
-def test_calculate_refuses_reserved_names(fresh_store):
+def test_calculate_renames_reserved_names(fresh_store):
+    """A name Birbal already uses is not refused: the result is saved as <name>_calc,
+    the card is shown, and the tool says which placeholder to use."""
     session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
-    cards = {}
-    tools = _tools(session, fresh_store, "ten lakh", cards)
+    cards, values = {}, {}
+    tools = _tools(session, fresh_store, "ten lakh", cards, values)
     for name in ("interest", "annual_rate", "months", "receipt_date"):
         out = tools["calculate"].invoke({"name": name, "label": "X", "unit": "number",
                                          "expression": "a * 2", "inputs": {"a": 1000000}})
-        assert "error" in out, name
-    assert cards == {}
+        assert out["shown"] and out["placeholder"] == f"{{{name}_calc}}", out
+        assert f"calc:{name}_calc" in cards and f"{name}_calc" in values
+        assert name not in session["deal"]["results"]
+        assert session["deal"]["results"][f"{name}_calc"]["value"] == 2000000
 
 
 def test_calculate_in_a_language_without_a_lexicon_flags_unverified(fresh_store):
@@ -1579,7 +1583,7 @@ def test_loan_words_beyond_english():
 def test_a_refused_calculation_writes_nothing(fresh_store):
     session = _gen_session()
     for call in (_calc(investment=1000000, stake=0.07),                   # 0.07 never said
-                 {**_calc(), "expression": "1000000 / stake"},             # number in the formula
+                 {**_calc(), "expression": "3000000 / stake"},             # unheard number in the formula
                  {**_calc(), "name": "Bad Name"}):
         assert "error" in _tools(session, fresh_store, "ten lakh for ten percent")["calculate"].invoke(call)
     assert session["deal"] == {}
@@ -1771,3 +1775,81 @@ def test_digits_before_ordinary_words_are_released():
     assert display == "Rate "
     display, _ = out.feed(" hai.")
     assert display == "36 hai."
+
+
+# --- calculate: heard literals, renamed names, refusals that say the fix (session fix 4) ----
+
+
+def test_heard_numbers_may_be_written_in_the_formula(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "twenty thousand at 8 percent a year", cards)
+    out = tools["calculate"].invoke({"name": "monthly_interest_cost", "label": "Monthly interest",
+                                     "unit": "rupees", "expression": "20000 * 8 / 100 / 12",
+                                     "inputs": {}})
+    assert out == {"shown": True}
+    card = cards["calc:monthly_interest_cost"]
+    assert card["figure"] == "₹133"
+    assert "20000 × 8" in card["formula"] and "lit_" not in card["formula"]  # as written
+
+
+def test_a_literal_nobody_said_is_refused_with_the_fix(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "twenty thousand at 8 percent", cards)
+    out = tools["calculate"].invoke({"name": "x", "label": "X", "unit": "rupees",
+                                     "expression": "20000 * 9 / 100", "inputs": {}})
+    assert out["error"] == "9 was not heard; ask for it, or use only numbers that were said"
+    assert cards == {} and "results" not in session["deal"]
+
+
+def test_literals_count_as_heard_from_the_deal_and_earlier_results(fresh_store):
+    session = session_with_deal()  # 20,000 at 3 a month, 12 months
+    session["deal"]["results"] = {"base": {"value": 7200, "label": "B", "unit": "rupees"}}
+    cards = {}
+    tools = _tools(session, fresh_store, "aur kitna?", cards)
+    out = tools["calculate"].invoke({"name": "y", "label": "Y", "unit": "rupees",
+                                     "expression": "20000 + 7200", "inputs": {}})
+    assert out == {"shown": True} and cards["calc:y"]["figure"] == "₹27,200"
+
+
+def test_a_literal_in_a_language_without_a_lexicon_is_unverified(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "ta", "memory": {}, "deal": {}}
+    cards = {}
+    tools = _tools(session, fresh_store, "கடன் 20000 ரூபாய்", cards)
+    tools["calculate"].invoke({"name": "one", "label": "A", "unit": "rupees",
+                               "expression": "20000 * 2", "inputs": {}})
+    tools["calculate"].invoke({"name": "two", "label": "B", "unit": "rupees",
+                               "expression": "35000 * 2", "inputs": {}})
+    assert "unverified" not in cards["calc:one"] and cards["calc:two"]["unverified"] is True
+
+
+@pytest.mark.parametrize("call,reason,fix", [
+    ({"name": "Bad Name!", "expression": "a * 2", "inputs": {"a": 1000000}}, "name",
+     "use a short lowercase word with underscores, such as monthly_cost"),
+    ({"name": "x", "expression": "a * (12 / 100)", "inputs": {"a": 1000000}}, "constant_math",
+     "write each constant on its own beside a heard number"),
+    ({"name": "x", "expression": "100 + 0", "inputs": {}}, "no_inputs",
+     "pass at least one heard number"),
+    ({"name": "x", "expression": "a / rate_guess", "inputs": {"a": 1000000, "rate_guess": 0.07}},
+     "unheard", "rate_guess was not heard; ask for it, or use only numbers that were said"),
+    ({"name": "x", "expression": "a +", "inputs": {"a": 1000000}}, "formula",
+     "fix the formula and call calculate again"),
+])
+def test_every_refusal_says_how_to_fix_it(fresh_store, call, reason, fix):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    logged = []
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {},
+             lambda tool, **a: logged.append(a), phrase="ten lakh")}
+    out = tools["calculate"].invoke({"label": "X", "unit": "rupees", **call})
+    assert logged[-1]["refused"] == reason
+    assert fix in out["error"], out["error"]
+    assert "\n" not in out["error"]
+
+
+def test_a_fraction_percent_refusal_says_how_to_fix_it(fresh_store):
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {}}
+    tools = _tools(session, fresh_store, "ten percent of the profit")
+    out = tools["calculate"].invoke({"name": "x", "label": "X", "unit": "percent",
+                                     "expression": "share * 1", "inputs": {"share": 0.10}})
+    assert "use unit fraction" in out["error"]
