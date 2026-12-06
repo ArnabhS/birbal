@@ -102,6 +102,16 @@
 [data-script="indic"] [role="tab"],
 [data-script="indic"] .tracking-label { letter-spacing: 0.02em; }
 
+/* Printing (the agreement page): A4 with even margins, plain white paper, no grid, no
+   shadows; buttons carry print:hidden. */
+@media print {
+  @page { size: A4; margin: 16mm 14mm; }
+  html, body { background: #fff; }
+  body::before { display: none; }
+  .pinned { box-shadow: none; border-color: theme("colors.ink"); }
+  a { text-decoration: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
