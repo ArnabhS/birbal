@@ -119,6 +119,9 @@ def test_currency_word_after_a_money_placeholder_is_dropped():
         d, s = out.feed(piece)
         display += d
         sentences += s
+    d, s = out.finish()  # a last "." waits for what follows (".5" would be a number)
+    display += d
+    sentences += s
     assert display == "Byaaj ₹3,600 hoga."
     assert sentences == ["Byaaj 3 hazaar 600 rupaye hoga."]
 
@@ -126,7 +129,7 @@ def test_currency_word_after_a_money_placeholder_is_dropped():
 def test_unknown_placeholder_is_dropped():
     out = agent.AnswerStream({})
     d, _ = out.feed("Byaaj {made_up} hai.")
-    assert d == "Byaaj  hai."
+    assert d + out.finish()[0] == "Byaaj  hai."
 
 
 # --- who answers: the AI with a key, the rules without -----------------------------------
@@ -433,8 +436,9 @@ def test_one_block_of_speech_per_phrase(fresh_store, monkeypatch):
 def test_currency_word_split_across_tokens_is_dropped():
     out = agent.AnswerStream({"interest": ("₹7,200", "7 hazaar 200 rupaye")})
     parts = [out.feed(p) for p in ("Byaaj {interest}", " rup", "ees", " hai.")]
-    display = "".join(d for d, _ in parts) + out.finish()[0]
-    spoken = [x for _, ss in parts for x in ss]
+    end = out.finish()
+    display = "".join(d for d, _ in parts) + end[0]
+    spoken = [x for _, ss in parts for x in ss] + end[1]
     assert display == "Byaaj ₹7,200 hai."
     assert spoken == ["Byaaj 7 hazaar 200 rupaye hai."]
 
@@ -1776,7 +1780,9 @@ def test_digits_before_ordinary_words_are_released():
     display, _ = out.feed("Rate 36")
     assert display == "Rate "
     display, _ = out.feed(" hai.")
-    assert display == "36 hai."
+    assert display == "36 hai"  # the "." waits for the next token: ".5" would be a number
+    display, sentences = out.feed(" Agla")
+    assert display == ". Agla" and sentences == ["Rate 36 hai."]
 
 
 # --- calculate: heard literals, renamed names, refusals that say the fix (session fix 4) ----
@@ -2449,3 +2455,41 @@ def test_only_allowlisted_characters_reach_the_screen(text, expected):
 def test_typographic_punctuation_maps_to_its_plain_form(text, allowed, expected):
     for pieces in _splits(text):
         assert _stream(pieces, allowed=allowed)[0] == expected, pieces
+
+
+# --- fix round 3 --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # NB1: a "." before digits is part of the number: ".5" is 0.5, checked like any number.
+    ("byaaj …5% hai.", {5}, "byaaj ..% hai."),
+    ("byaaj ...5% hai.", {5}, "byaaj ..% hai."),
+    ("kul 1…600 rupaye.", {1, 600}, "kul 1.. rupaye."),
+    ("Haan. .600 rupaye.", {600, 1}, "Haan.  rupaye."),
+    (".5% byaaj.", {5}, "% byaaj."),
+    ("kul {months}…5 mahine.", {5, 12}, "kul 12 mahine."),
+    ("kul …{months} mahine.", {12}, "kul 12 mahine."),
+    ("byaaj 0.5% hai.", {0.5}, "byaaj 0.5% hai."),
+    ("byaaj .5% hai.", {0.5}, "byaaj .5% hai."),
+    ("Ruko... phir 5 din.", {5}, "Ruko... phir 5 din."),
+    ("Theek hai. Agla.", set(), "Theek hai. Agla."),
+])
+def test_a_point_before_digits_is_part_of_the_number(text, allowed, display):
+    for pieces in _splits(text):
+        d, _ = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # Ruling 37: punctuation inside a spoken amount doesn't make it two amounts.
+    ("kul 1 lakh, 20 hazaar rupaye", {100000, 20000}, "kul  rupaye"),
+    ("kul 1 hazaar, 600 rupaye", {1000, 600}, "kul  rupaye"),
+    ("kul 1 hazaar'600 rupaye", {1000, 600}, "kul  rupaye"),
+    ("kul 1 hazaar - 600 rupaye", {1000, 600}, "kul  rupaye"),
+    ("kul 1 lakh, 20 hazaar rupaye", {120000}, "kul 1 lakh, 20 hazaar rupaye"),
+    ("kul 1 hazaar. 600 log.", {1000, 600}, "kul 1 hazaar. 600 log."),  # a sentence end does split
+])
+def test_punctuation_inside_a_spoken_amount_keeps_it_one_amount(text, allowed, display):
+    for pieces in _splits(text):
+        d, _ = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
