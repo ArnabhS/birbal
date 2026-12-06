@@ -499,6 +499,11 @@ def sign_qr_card(session: dict, store: Store, deal_id: int | None = None) -> dic
     return _card("receipt_sign_qr", lang, display, spoken, receipt=receipt_view(receipt, lang))
 
 
+def qr_wait_card(session: dict) -> dict:
+    """Too many new QR codes in a minute: a calm line, no QR."""
+    return _line_card("receipt_qr_wait", "qr_wait", session["lang"])
+
+
 def other_side_card(receipt: dict) -> dict:
     """What the owner's screen shows when the other side answers on their phone: signed
     by both, or refused (the receipt stays saved as the borrower's alone). No name or

@@ -22,8 +22,12 @@ PHONE = "+919876543210"
 @pytest.fixture(autouse=True)
 def fresh_limits(monkeypatch):
     """Each test gets its own rate limiters, and no PUBLIC_URL from outside."""
-    monkeypatch.setattr(main, "_sign_limiter", stt_wispr.RateLimiter(limit=10, window=60))
-    monkeypatch.setattr(main, "_sign_peek_limiter", stt_wispr.RateLimiter(limit=30, window=60))
+    monkeypatch.setattr(main, "_sign_limiter", stt_wispr.RateLimiter(
+        limit=10, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
+    monkeypatch.setattr(main, "_sign_peek_limiter", stt_wispr.RateLimiter(
+        limit=30, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
+    monkeypatch.setattr(main, "_sign_qr_limiter", stt_wispr.RateLimiter(
+        limit=main.SIGN_QR_PER_MINUTE, window=60, global_limit=main.SIGN_GLOBAL_LIMIT))
     monkeypatch.delenv("PUBLIC_URL", raising=False)
 
 
@@ -338,7 +342,7 @@ def test_owner_is_told_of_a_refusal(fresh_store):
         off()
     w = q.get_nowait()["whisper"]
     assert w["event"] == "receipt_lender_refused" and w["receipt"]["status"] == "lender_refused"
-    assert w["headline"] and w["speak"]
+    assert "naya version" in w["headline"] and "naya version" in w["speak"]  # the next step (ruling S6)
 
 
 def test_notify_from_another_thread_reaches_the_queue():
@@ -421,7 +425,7 @@ def test_naya_qr_with_nothing_waiting():
     assert w["event"] == "receipt_nothing_to_sign" and "sign_url" not in w
 
 
-def test_naya_qr_for_a_refused_receipt_is_a_fresh_chance(fresh_store):
+def test_naya_qr_for_a_refused_receipt_stays_refused(fresh_store):
     client = TestClient(app)
     with client.websocket_connect("/ws") as ws:
         card = tap_a_receipt(ws)
@@ -460,9 +464,12 @@ def test_public_base_prefers_a_valid_public_url(monkeypatch):
     assert signing.public_base({}, "http://evil.example") == "https://birbal.onrender.com"
     monkeypatch.setenv("PUBLIC_URL", "http://localhost:3000")
     assert signing.public_base({}, "http://x") == "http://localhost:3000"
+    for lan in ("http://192.168.1.20:3000", "http://10.0.0.5:3000", "http://birbal-laptop.local:3000"):
+        monkeypatch.setenv("PUBLIC_URL", lan)  # a phone on the same Wi-Fi
+        assert signing.public_base({}, "http://x") == lan
 
 
-@pytest.mark.parametrize("bad", ["http://birbal.example", "javascript:alert(1)", "https://", "ftp://x.example",
+@pytest.mark.parametrize("bad", ["http://birbal.example", "http://8.8.8.8", "javascript:alert(1)", "https://", "ftp://x.example",
                                  "https://user:pw@x.example", "https://x.example/path?q=1", "https://x.exa mple"])
 def test_public_base_ignores_a_bad_public_url(monkeypatch, bad):
     monkeypatch.setenv("PUBLIC_URL", bad)
@@ -503,3 +510,95 @@ def test_access_log_never_shows_a_sign_token():
     flt.filter(plain)
     assert "SeCrEt" not in plain.getMessage()
     assert any(isinstance(f, signing.RedactSignTokens) for f in logging.getLogger("uvicorn.access").filters)
+
+
+# --- fix round 1 ---------------------------------------------------------------------------------------
+
+
+def test_junk_from_many_addresses_does_not_block_a_real_lender(fresh_store, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    junk = "A" * 32  # shaped like a token, but unknown
+    for n in range(6):
+        for _ in range(10):
+            c.post(f"/api/sign/{junk}", json=body(r), headers={"x-forwarded-for": f"203.0.113.{n}"})
+    for n in range(2):
+        for _ in range(30):
+            c.get(f"/api/sign/{junk}", headers={"x-forwarded-for": f"198.51.100.{n}"})
+    lender = {"x-forwarded-for": "192.0.2.7"}
+    for _ in range(50):  # tokens that can't be ours don't count at all, even for this address
+        assert c.post("/api/sign/nope", json=body(r), headers=lender).json() == {"error": "expired or used"}
+        assert c.get(f"/api/sign/{'x' * 200}", headers=lender).status_code == 410
+    assert c.get(f"/api/sign/{tok}", headers=lender).status_code == 200
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json() == {"status": "signed_both"}
+
+
+def test_borrower_cannot_sign_as_the_lender_from_their_own_browser():
+    client = TestClient(app)
+    client.get("/")  # the borrower's owner cookie
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    tok = card["sign_url"].rsplit("/", 1)[1]
+    answer = {"fingerprint": card["receipt"]["fingerprint"], "answer": "yes", "name": "Me", "phone": ""}
+    assert client.get(f"/api/sign/{tok}").status_code == 200  # the terms can be looked at
+    res = client.post(f"/api/sign/{tok}", json=answer)
+    assert res.status_code == 403 and res.json() == {"error": "same browser"}
+    assert owner_receipt_status(card) == "borrower_only"
+    assert TestClient(app).post(f"/api/sign/{tok}", json=answer).json() == {"status": "signed_both"}  # not used up
+
+
+def owner_receipt_status(card):
+    return store_mod.get_store().latest_receipt(card["receipt"]["deal_id"])["status"]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\x00", None])
+def test_refusing_needs_no_name(fresh_store, name):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    sent = body(r, answer="no", name=name)
+    assert TestClient(app).post(f"/api/sign/{tok}", json=sent).json() == {"status": "lender_refused"}
+    assert fresh_store.latest_receipt(r["deal_id"])["signatures"][1]["name"] == ""
+
+
+def test_refusing_without_the_name_field_and_with_a_too_long_name(fresh_store):
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    long = c.post(f"/api/sign/{tok}", json=body(r, answer="no", name="x" * 41))
+    assert long.status_code == 400 and long.json() == {"error": "bad name"}
+    sent = {k: v for k, v in body(r, answer="no").items() if k != "name"}
+    assert c.post(f"/api/sign/{tok}", json=sent).json() == {"status": "lender_refused"}
+
+
+def test_saying_yes_still_needs_a_name(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    sent = {k: v for k, v in body(r).items() if k != "name"}
+    assert TestClient(app).post(f"/api/sign/{tok}", json=sent).json() == {"error": "bad name"}
+
+
+def test_new_qr_is_rate_limited_per_owner():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        tap_a_receipt(ws)
+        events = []
+        for n in range(main.SIGN_QR_PER_MINUTE + 1):
+            ws.send_json({"type": "sign_qr", "id": 10 + n})
+            events.append(ws.receive_json()["whisper"])
+    assert [w["event"] for w in events[:-1]] == ["receipt_sign_qr"] * main.SIGN_QR_PER_MINUTE
+    assert events[-1]["event"] == "receipt_qr_wait" and "sign_url" not in events[-1]
+
+
+def test_a_bad_public_url_is_logged_once_without_its_value(monkeypatch, events):
+    monkeypatch.setenv("PUBLIC_URL", "http://secret-host.example")
+    main.check_public_url()
+    assert [line.split()[0] for line in events] == ["config.public_url"]
+    assert "valid=False" in events[0] and "secret-host" not in events[0]
+    events.clear()
+    monkeypatch.setenv("PUBLIC_URL", "https://birbal.example")
+    main.check_public_url()
+    monkeypatch.delenv("PUBLIC_URL")
+    main.check_public_url()
+    assert events == []

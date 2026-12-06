@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
 import logging
 import os
 import re
@@ -27,7 +28,7 @@ NAME_MAX = 40
 _HOST = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
 # Direction marks that could reorder how a name reads (RLO and friends), and line breaks.
-_BIDI = re.compile("[‪-‮⁦-⁩  ]")
+_BIDI = re.compile("[\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 
 
 # --- the lender's name and number ----------------------------------------------------------
@@ -55,9 +56,21 @@ def valid_token(value) -> bool:
 # --- the link in the QR --------------------------------------------------------------------
 
 
+def _local_http_host(host: str) -> bool:
+    """A host plain http is allowed for: this computer, or one on the local network (a
+    private IP address or a .local name), so a phone on the same Wi-Fi can open the link."""
+    if host in _LOCAL_HOSTS or host.endswith(".local"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
 def _public_url() -> str:
-    """PUBLIC_URL if it is a usable base: https, or http on localhost only; no
-    user, path, query or fragment. Otherwise empty."""
+    """PUBLIC_URL if it is a usable base: https, or http on this computer or the local
+    network only; no user, path, query or fragment. Otherwise empty."""
     raw = os.environ.get("PUBLIC_URL", "").strip()
     if not raw:
         return ""
@@ -70,9 +83,14 @@ def _public_url() -> str:
         return ""
     if not _HOST.fullmatch(parts.netloc or ""):
         return ""
-    if parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL_HOSTS):
+    if parts.scheme == "https" or (parts.scheme == "http" and _local_http_host(host)):
         return f"{parts.scheme}://{parts.netloc}"
     return ""
+
+
+def public_url_invalid() -> bool:
+    """PUBLIC_URL is set but can't be used (see _public_url)."""
+    return bool(os.environ.get("PUBLIC_URL", "").strip()) and not _public_url()
 
 
 def _proxy_hops() -> int:

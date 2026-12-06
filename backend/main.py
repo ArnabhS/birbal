@@ -66,6 +66,7 @@ app = FastAPI(title="Birbal", docs_url=None, redoc_url=None, openapi_url=None)
 def say_where_to_open() -> None:
     # uvicorn prints 0.0.0.0, but browsers only allow the microphone on localhost or https.
     print("Birbal is ready: open http://localhost:3000 in Chrome", flush=True)
+    check_public_url()
     removed = notes.sweep()  # notes older than NOTES_KEPT
     if removed:
         obs.event("notes.sweep", removed=removed)
@@ -358,8 +359,21 @@ GONE = {"error": "expired or used"}
 NO_STORE = {"Cache-Control": "no-store"}
 # The page's address holds the token: never cached, never sent on as a referrer, never indexed.
 PRIVATE_PAGE = {**NO_STORE, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
-_sign_limiter = stt_wispr.RateLimiter(limit=10, window=60)
-_sign_peek_limiter = stt_wispr.RateLimiter(limit=30, window=60)
+# Per address, plus a shared cap far above real use: signing has no paid quota to protect, and a
+# low shared cap would let a few addresses sending made-up tokens lock every lender out.
+SIGN_GLOBAL_LIMIT = 600
+_sign_limiter = stt_wispr.RateLimiter(limit=10, window=60, global_limit=SIGN_GLOBAL_LIMIT)
+_sign_peek_limiter = stt_wispr.RateLimiter(limit=30, window=60, global_limit=SIGN_GLOBAL_LIMIT)
+# "Naya QR" per owner: each one stores a token and draws a QR.
+SIGN_QR_PER_MINUTE = 6
+_sign_qr_limiter = stt_wispr.RateLimiter(limit=SIGN_QR_PER_MINUTE, window=60, global_limit=SIGN_GLOBAL_LIMIT)
+
+
+def check_public_url() -> None:
+    """Say once, at startup, when PUBLIC_URL is set but unusable (the sign QR then falls back to
+    the address the browser used). Never logs the value."""
+    if signing.public_url_invalid():
+        obs.event("config.public_url", valid=False)
 
 
 def attach_sign_qr(session: dict, card: dict) -> None:
@@ -429,7 +443,11 @@ def sign_form(data) -> tuple[dict | None, str | None]:
     answer = data.get("answer")
     if not isinstance(answer, str) or answer not in ("yes", "no"):
         return None, "bad answer"
-    name = signing.clean_name(data.get("name"))
+    raw_name = data.get("name")
+    name = signing.clean_name(raw_name)
+    if name is None and answer == "no" and (raw_name is None or (
+            isinstance(raw_name, str) and len(raw_name) <= signing.NAME_MAX)):
+        name = ""  # ruling S7: saying no needs no name; a name given is still checked
     if name is None:
         return None, "bad name"
     phone = data.get("phone", "")
@@ -438,8 +456,11 @@ def sign_form(data) -> tuple[dict | None, str | None]:
     return {"fingerprint": fingerprint, "answer": answer, "name": name, "phone": phone}, None
 
 
-def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone: str) -> tuple[int, dict, dict | None]:
-    """Use the token up and save the other side's answer: (status code, body, saved receipt)."""
+def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone: str,
+                    caller: str | None = None) -> tuple[int, dict, dict | None]:
+    """Use the token up and save the other side's answer: (status code, body, saved receipt).
+    `caller` is the poster's owner cookie: the borrower's own browser can't answer for the
+    other side (the token stays usable for the other person's phone)."""
     if not signing.valid_token(token):
         return 410, GONE, None
     store = get_store()
@@ -449,6 +470,8 @@ def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone:
     problem = sign_problem(store, found, fingerprint)
     if problem:
         return 409, {"error": problem}, None
+    if caller and caller == store.owner_of_receipt(found["receipt"]["id"]):
+        return 403, {"error": "same browser"}, None
     if store.use_sign_token(token) is None:  # another tap got there first
         return 410, GONE, None
     try:
@@ -471,6 +494,8 @@ def sign_page(token: str):
 @app.get("/api/sign/{token}")
 async def sign_details(request: Request, token: str, lang: str = "") -> JSONResponse:
     """The terms to sign, for the lender's page. Looking doesn't use the token up."""
+    if not signing.valid_token(token):  # can't be ours: answered before any limit is spent
+        return JSONResponse(GONE, status_code=410, headers=NO_STORE)
     if not _sign_peek_limiter.allow(_client_key(request)):
         obs.event("sign.refused", step="view", reason="rate limited")
         return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
@@ -485,6 +510,8 @@ async def sign_answer(request: Request, token: str) -> JSONResponse:
     signature, and tells the borrower's open screens (only that they answered)."""
     if not _same_origin(request):
         return JSONResponse({"error": "cross-site request"}, status_code=403, headers=NO_STORE)
+    if not signing.valid_token(token):  # can't be ours: answered before any limit is spent
+        return JSONResponse(GONE, status_code=410, headers=NO_STORE)
     if not _sign_limiter.allow(_client_key(request)):
         obs.event("sign.refused", step="answer", reason="rate limited")
         return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
@@ -496,7 +523,8 @@ async def sign_answer(request: Request, token: str) -> JSONResponse:
     if error:
         obs.event("sign.refused", step="answer", reason=error)
         return JSONResponse({"error": error}, status_code=400, headers=NO_STORE)
-    status, payload, signed = await asyncio.to_thread(sign_with_token, token, **form)
+    caller = owner_for(request.cookies.get(OWNER_COOKIE, ""))
+    status, payload, signed = await asyncio.to_thread(sign_with_token, token, **form, caller=caller)
     obs.event("sign.answer", status=status, reason=payload.get("error"),
               answer=form["answer"] if signed else None, number_given=bool(form["phone"]))
     if signed is not None:
@@ -637,9 +665,13 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         except (TypeError, ValueError):
             deal_id = None
         session.setdefault("memory", {})
-        card = memory.sign_qr_card(session, get_store(), deal_id)
-        if card.get("event") == "receipt_sign_qr":
-            attach_sign_qr(session, card)
+        if _sign_qr_limiter.allow(session["owner"]):
+            card = memory.sign_qr_card(session, get_store(), deal_id)
+            if card.get("event") == "receipt_sign_qr":
+                attach_sign_qr(session, card)
+        else:
+            obs.event("sign.qr", made=False, reason="rate limited")
+            card = memory.qr_wait_card(session)
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}
