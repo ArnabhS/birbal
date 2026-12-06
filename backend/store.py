@@ -301,15 +301,20 @@ class Store:
 
     def sign_other(self, receipt_id: int, fingerprint: str, answer: Literal["yes", "no"],
                    name: str, phone: str) -> dict:
-        """The other side's answer. Only for the exact version shown, and only once."""
+        """The other side's answer. Only for the exact version shown, only while it is the
+        deal's latest version, and only once."""
         if answer not in ("yes", "no"):
             raise ValueError("answer must be yes or no")
         with self.lock, self.conn:
             row = self.conn.execute(
-                "SELECT status, terms_fingerprint FROM receipts WHERE id = ?", (receipt_id,)
+                """SELECT status, terms_fingerprint, version,
+                          (SELECT MAX(version) FROM receipts o WHERE o.deal_id = r.deal_id) AS latest
+                   FROM receipts r WHERE id = ?""", (receipt_id,)
             ).fetchone()
             if not row:
                 raise ValueError("no such receipt")
+            if row["version"] != row["latest"]:
+                raise ValueError("a newer version of this deal exists")
             if row["status"] != "borrower_only":
                 raise ValueError("receipt is not waiting for the other side")
             if not row["terms_fingerprint"] or row["terms_fingerprint"] != fingerprint:

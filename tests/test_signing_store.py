@@ -80,6 +80,16 @@ def test_wrong_fingerprint_or_second_signature_is_refused(fresh_store):
         fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "R", "")
 
 
+def test_a_superseded_version_is_refused(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    old = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
+    fresh_store.save_user_signed(deal, {**TERMS, "rate_value": 3}, "y", "hi-Latn", salt=store_mod.new_fp_salt())
+    with pytest.raises(ValueError):
+        fresh_store.sign_other(old["id"], old["terms_fingerprint"], "yes", "R", "")
+    assert fresh_store.receipts(deal)[0]["status"] == "borrower_only"
+    assert [s["side"] for s in fresh_store.signatures(old["id"])] == ["user"]
+
+
 def test_sign_token_is_single_use_and_expires(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
     r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())

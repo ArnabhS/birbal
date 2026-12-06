@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import hmac
 import json
 import logging
 import os
@@ -15,15 +16,16 @@ import re
 import secrets
 import time
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from pathlib import Path
+from typing import NamedTuple
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, memory, notes, obs, whispers
+from . import agent, memory, notes, obs, signing, whispers
 from .adapters import llm
 from .adapters import search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
@@ -32,6 +34,8 @@ from .samples import load_scripts, load_seed_deals
 from .store import get_store
 
 log = logging.getLogger("birbal")
+# A sign token is a secret in a URL path: uvicorn's access log shows "/sign/<token>" instead.
+signing.install_log_filter()
 
 # The React app, built by the Dockerfile's Node stage (or `npm run build` in frontend/).
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -340,6 +344,170 @@ async def scribe_token(request: Request) -> JSONResponse:
     return JSONResponse(token, headers={"Cache-Control": "no-store"})
 
 
+# --- the other side signs on their own phone ---------------------------------------------------
+#
+# The borrower's card shows a QR holding https://<host>/sign/<token>. The token works once,
+# for 2 minutes, for one receipt version. The lender's phone opens the page, reads the terms
+# and answers; the borrower's open screen hears it over /ws. Responses are built from named
+# fields only: a receipt carries its salt, share token and the lender's number.
+
+SIGN_TOKEN_SECONDS = 120
+SIGN_LANGS = ("hi-Latn", "hi", "en", "bn")
+SIGN_PAGE = FRONTEND_DIR / "sign.html"
+GONE = {"error": "expired or used"}
+NO_STORE = {"Cache-Control": "no-store"}
+# The page's address holds the token: never cached, never sent on as a referrer, never indexed.
+PRIVATE_PAGE = {**NO_STORE, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
+_sign_limiter = stt_wispr.RateLimiter(limit=10, window=60)
+_sign_peek_limiter = stt_wispr.RateLimiter(limit=30, window=60)
+
+
+def attach_sign_qr(session: dict, card: dict) -> None:
+    """Give a receipt card waiting for the other side a fresh single-use sign link and its
+    QR code. No usable public address (see signing.public_base): no QR."""
+    receipt = card.get("receipt") or {}
+    base = session.get("public_base") or signing.public_base({}, "")
+    if not base or not receipt.get("id") or receipt.get("status") != "borrower_only":
+        obs.event("sign.qr", made=False, base=bool(base))
+        return
+    token = get_store().issue_sign_token(receipt["id"], receipt["fingerprint"], ttl_seconds=SIGN_TOKEN_SECONDS)
+    url = f"{base}/sign/{token}"
+    card["sign_url"] = url
+    card["sign_qr_svg"] = signing.qr_svg(url)
+    card["sign_expires_in"] = SIGN_TOKEN_SECONDS
+    obs.event("sign.qr", made=True, receipt=receipt["id"], version=receipt.get("version"))
+
+
+def sign_problem(store, found: dict, fingerprint: str | None = None) -> str | None:
+    """Why a usable token still can't be signed: its receipt, the version it was issued
+    for and the posted fingerprint must be one and the same, that version must still be
+    the deal's latest, and it must be waiting for the other side."""
+    receipt = found["receipt"]
+    own = str(receipt.get("terms_fingerprint") or "")
+    if not own or not hmac.compare_digest(str(found.get("fingerprint") or "").encode(), own.encode()):
+        return "fingerprint mismatch"
+    if fingerprint is not None and not hmac.compare_digest(fingerprint.encode(), own.encode()):
+        return "fingerprint mismatch"
+    latest = store.latest_receipt(receipt["deal_id"])
+    if not latest or latest["id"] != receipt["id"]:
+        return "superseded"
+    if receipt.get("status") != "borrower_only":
+        return "already answered"
+    return None
+
+
+def sign_view(token: str, lang: str) -> tuple[int, dict]:
+    """What the lender's page shows: exactly these fields, never the stored receipt."""
+    if not signing.valid_token(token):
+        return 410, GONE
+    store, now = get_store(), datetime.now(timezone.utc)
+    found = store.peek_sign_token(token, now)
+    if not found:
+        return 410, GONE
+    problem = sign_problem(store, found)
+    if problem:
+        return 409, {"error": problem}
+    receipt = found["receipt"]
+    kind = receipt.get("kind") or "loan"
+    shown_lang, readback = receipt["lang"], receipt["readback_text"]
+    if lang in SIGN_LANGS and lang != shown_lang and kind == "loan":
+        # The same terms read in the lender's language; the fingerprint stays the version's own.
+        shown_lang, readback = lang, whispers.readback(receipt["terms"], lang)
+    left = (datetime.fromisoformat(found["expires_at"]) - now).total_seconds()
+    return 200, {"version": receipt["version"], "fingerprint": receipt["terms_fingerprint"], "kind": kind,
+                 "readback": readback, "lang": shown_lang, "expires_in": max(0, int(left))}
+
+
+def sign_form(data) -> tuple[dict | None, str | None]:
+    """The lender's answer, checked: (form, None) or (None, what was wrong). The error
+    never repeats what was typed."""
+    if not isinstance(data, dict):
+        return None, "bad body"
+    fingerprint = clean_fingerprint(data.get("fingerprint"))
+    if not fingerprint:
+        return None, "bad fingerprint"
+    answer = data.get("answer")
+    if not isinstance(answer, str) or answer not in ("yes", "no"):
+        return None, "bad answer"
+    name = signing.clean_name(data.get("name"))
+    if name is None:
+        return None, "bad name"
+    phone = data.get("phone", "")
+    if not signing.valid_phone(phone):
+        return None, "bad phone"
+    return {"fingerprint": fingerprint, "answer": answer, "name": name, "phone": phone}, None
+
+
+def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone: str) -> tuple[int, dict, dict | None]:
+    """Use the token up and save the other side's answer: (status code, body, saved receipt)."""
+    if not signing.valid_token(token):
+        return 410, GONE, None
+    store = get_store()
+    found = store.peek_sign_token(token)
+    if not found:
+        return 410, GONE, None
+    problem = sign_problem(store, found, fingerprint)
+    if problem:
+        return 409, {"error": problem}, None
+    if store.use_sign_token(token) is None:  # another tap got there first
+        return 410, GONE, None
+    try:
+        signed = store.sign_other(found["receipt"]["id"], fingerprint, answer, name, phone)
+    except ValueError:  # answered or replaced in the moment since the check
+        return 409, {"error": sign_problem(store, store.peek_sign_token(token) or found) or "already answered"}, None
+    return 200, {"status": signed["status"]}, signed
+
+
+@app.get("/sign/{token}")
+def sign_page(token: str):
+    """The other side's signing page. It reads the token from its own address; nothing
+    is checked or used up by opening it."""
+    if not SIGN_PAGE.is_file():
+        return HTMLResponse("<!doctype html><title>Birbal</title><p>The frontend is not built.</p>",
+                            status_code=503, headers=PRIVATE_PAGE)
+    return FileResponse(SIGN_PAGE, media_type="text/html", headers=PRIVATE_PAGE)
+
+
+@app.get("/api/sign/{token}")
+async def sign_details(request: Request, token: str, lang: str = "") -> JSONResponse:
+    """The terms to sign, for the lender's page. Looking doesn't use the token up."""
+    if not _sign_peek_limiter.allow(_client_key(request)):
+        obs.event("sign.refused", step="view", reason="rate limited")
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
+    status, payload = await asyncio.to_thread(sign_view, token, lang)
+    obs.event("sign.view", status=status, reason=payload.get("error"))
+    return JSONResponse(payload, status_code=status, headers=NO_STORE)
+
+
+@app.post("/api/sign/{token}")
+async def sign_answer(request: Request, token: str) -> JSONResponse:
+    """The other side's yes or no, from their own phone. Uses the token up, saves the
+    signature, and tells the borrower's open screens (only that they answered)."""
+    if not _same_origin(request):
+        return JSONResponse({"error": "cross-site request"}, status_code=403, headers=NO_STORE)
+    if not _sign_limiter.allow(_client_key(request)):
+        obs.event("sign.refused", step="answer", reason="rate limited")
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers=NO_STORE)
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    form, error = sign_form(data)
+    if error:
+        obs.event("sign.refused", step="answer", reason=error)
+        return JSONResponse({"error": error}, status_code=400, headers=NO_STORE)
+    status, payload, signed = await asyncio.to_thread(sign_with_token, token, **form)
+    obs.event("sign.answer", status=status, reason=payload.get("error"),
+              answer=form["answer"] if signed else None, number_given=bool(form["phone"]))
+    if signed is not None:
+        owner = await asyncio.to_thread(get_store().owner_of_receipt, signed["id"])
+        if owner:
+            card = with_speech_ticket(memory.other_side_card(signed))
+            screens = signing.notify(owner, {"type": "result", "confidence": "memory", "whisper": card})
+            obs.event("sign.notified", receipt=signed["id"], screens=screens)
+    return JSONResponse(payload, status_code=status, headers=NO_STORE)
+
+
 def without_quotes(deal: dict) -> dict:
     """The deal without any term's `quote` (heard words), which is never kept."""
     if not isinstance(deal.get("terms"), list):
@@ -423,6 +591,7 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                   {"type": "receipt"}                      "Make receipt" button
                   {"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": "<64 hex>"}
                                                        the borrower's three taps on the read-back
+                  {"type": "sign_qr", "deal_id": 3}        a new QR for the other side to sign
                   {"type": "focus", "deal_id": 3}          payments/balance refer to this deal
                   {"type": "reset"}                        start a new deal
     """
@@ -458,6 +627,19 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         if card and card.get("event") == "receipt_user_signed":
             note_event(session, f"The user confirmed version {card['receipt']['version']} "
                                 "with three taps.")
+            attach_sign_qr(session, card)
+        return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
+                "deal": public_deal(session.get("deal", {})), "confidence": "memory",
+                "whisper": card, "timings": {}, "server_ms": 0}
+    if kind == "sign_qr":  # "Naya QR": a fresh link for the receipt waiting for the other side
+        try:
+            deal_id = int(msg["deal_id"]) if "deal_id" in msg else None
+        except (TypeError, ValueError):
+            deal_id = None
+        session.setdefault("memory", {})
+        card = memory.sign_qr_card(session, get_store(), deal_id)
+        if card.get("event") == "receipt_sign_qr":
+            attach_sign_qr(session, card)
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}
@@ -592,6 +774,11 @@ def phrase_key(text: str) -> str:
     return " ".join(t for t in tokenize(normalize(str(text))) if any(c.isalnum() for c in t))
 
 
+class Pushed(NamedTuple):
+    """A message for this screen from elsewhere (the other side signing), not from the client."""
+    message: dict
+
+
 MAX_MERGED_PHRASES = 3   # distinct phrases sent to the AI together
 MAX_GROUP = 10           # utterances taken from the queue at once; the rest wait
 MAX_INBOX = 64           # messages queued while an answer streams; the reader waits beyond
@@ -643,6 +830,8 @@ async def live_socket(websocket: WebSocket) -> None:
     await websocket.accept()
     owner = owner_for(websocket.cookies.get(OWNER_COOKIE, ""))
     session = await asyncio.to_thread(new_session, owner)
+    # Where the other side's phone will reach this app, for the sign link in the QR.
+    session["public_base"] = signing.public_base(websocket.headers, str(websocket.base_url))
     s = obs.short(session["id"])
     obs.event("ws.connect", s=s, returning=bool(owner),
               restored=[k for k in session["deal"] if k != "source_spans"])
@@ -652,6 +841,10 @@ async def live_socket(websocket: WebSocket) -> None:
     inbox: asyncio.Queue = asyncio.Queue(maxsize=MAX_INBOX)  # bounded: the reader waits when full
     backlog: collections.deque = collections.deque()
     closed = asyncio.Event()  # set when the socket ends, whatever the reason
+    # The other side answering on their phone (POST /api/sign) arrives here for this owner.
+    outbox: asyncio.Queue = asyncio.Queue(maxsize=16)
+    pushes: collections.deque = collections.deque()
+    stop_hearing = signing.register(session["owner"], outbox)
 
     async def reader() -> None:
         try:
@@ -699,7 +892,11 @@ async def live_socket(websocket: WebSocket) -> None:
             msg["_key"] = phrase_key(msg["text"])
         return msg
 
-    async def next_message() -> dict | str | None:
+    async def next_message() -> dict | Pushed | str | None:
+        if pushes:
+            return Pushed(pushes.popleft())
+        if not outbox.empty():
+            return Pushed(outbox.get_nowait())
         if backlog:
             item = backlog.popleft()
             return "bad" if item.get("type") == "_bad" else item
@@ -707,13 +904,32 @@ async def live_socket(websocket: WebSocket) -> None:
             if closed.is_set():
                 return None
             getter = asyncio.ensure_future(inbox.get())
+            pushed = asyncio.ensure_future(outbox.get())
             ended = asyncio.ensure_future(closed.wait())
-            done, _ = await asyncio.wait({getter, ended}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({getter, pushed, ended}, return_when=asyncio.FIRST_COMPLETED)
             ended.cancel()
+            if pushed in done:
+                pushes.append(pushed.result())
+            else:
+                pushed.cancel()  # a cancelled Queue.get leaves its item in the queue
             if getter in done:
                 return parsed(getter.result()) or "bad"
             getter.cancel()
+            if pushes:
+                return Pushed(pushes.popleft())
         return parsed(inbox.get_nowait()) or "bad"
+
+    async def send_pushed(message: dict) -> None:
+        """The other side answered on their phone: show it, and tell the AI as an event."""
+        w = message.get("whisper") or {}
+        version = (w.get("receipt") or {}).get("version")
+        if w.get("event") == "receipt_signed_both":
+            note_event(session, f"The other side signed version {version} on their own phone.")
+        elif w.get("event") == "receipt_lender_refused":
+            note_event(session, f"The other side said no to version {version} on their own phone; "
+                                "the receipt stays saved with the user's confirmation only.")
+        obs.event("sign.pushed", s=s, card=w.get("event"))
+        await websocket.send_json(message)
 
     reader_task = asyncio.create_task(reader())
     last_key: str | None = None  # the phrase last answered, so its repeats aren't answered again
@@ -722,6 +938,9 @@ async def live_socket(websocket: WebSocket) -> None:
             msg = await next_message()
             if msg is None:
                 raise WebSocketDisconnect()
+            if isinstance(msg, Pushed):
+                await send_pushed(msg.message)
+                continue
             if msg == "bad":
                 await websocket.send_json({"type": "error", "error": "bad message"})
                 continue
@@ -765,7 +984,7 @@ async def live_socket(websocket: WebSocket) -> None:
                     lang == "auto" or _LANG_CODE.match(lang)) else "?")
             elif kind != "interim":
                 obs.event("control.in", s=s, u=obs.safe_id(msg.get("id")),
-                          type=obs.one_of(kind, {"receipt", "confirm", "ask", "focus", "reset"}),
+                          type=obs.one_of(kind, {"receipt", "confirm", "sign_qr", "ask", "focus", "reset"}),
                           intent=obs.one_of(msg.get("intent"), {"get_balance", "play_receipt"}),
                           who=obs.one_of(msg.get("who"), {"lender", "user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.
@@ -796,6 +1015,7 @@ async def live_socket(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         obs.event("ws.close", s=s, utterances=count)
     finally:
+        stop_hearing()
         reader_task.cancel()
 
 

@@ -28,6 +28,7 @@ services:
       LOG_TRANSCRIPTS: ${LOG_TRANSCRIPTS:-0}
       KEEPALIVE_URL: ${KEEPALIVE_URL:-}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     volumes:
       - birbal-data:/data
     healthcheck:
