@@ -484,7 +484,7 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         if get_store().deal(session["owner"], deal_id):
             session.setdefault("memory", {})["active_deal_id"] = deal_id
         return {"type": "focused", "deal_id": session["memory"].get("active_deal_id")}
-    text = str(msg.get("text", ""))[:MAX_UTTERANCE_CHARS].strip()
+    text = notes.strip_event_marker(str(msg.get("text", ""))[:MAX_UTTERANCE_CHARS]).strip()
     if kind == "interim":
         return {"type": "highlight", "highlights": interim_highlights(text, session["lang"])} \
             if text else None
@@ -693,7 +693,9 @@ async def live_socket(websocket: WebSocket) -> None:
         if fp:
             msg["fingerprint"] = fp  # the read-back's fingerprint a triple tap carries
         if "text" in raw_msg:  # bounded once, before anything compares or merges it
-            msg["text"] = str(raw_msg["text"])[:MAX_UTTERANCE_CHARS]
+            # An "[event ...]" in heard words is cut out here, once, before any consumer
+            # (rules, AI, history, logs) sees the phrase: only the app writes events.
+            msg["text"] = notes.strip_event_marker(str(raw_msg["text"])[:MAX_UTTERANCE_CHARS])
             msg["_key"] = phrase_key(msg["text"])
         return msg
 
