@@ -376,3 +376,31 @@ def test_quarterly_answers_the_period_question():
     assert run_live(s, "২০,০০০ টাকা loan নিচ্ছি, 3% rate.")["whisper"]["missing"] == "period"
     w = run_live(s, "Quarterly বলছে।")["whisper"]
     assert s["deal"]["rate_period"] == "quarter" and w["headline"] == "বছরে 12%"
+
+
+# An amount said in another currency is never a rupee principal or instalment.
+@pytest.mark.parametrize("text,lang", [
+    ("one million dollars at five percent a year", "en"),
+    ("20,000 USD at 3 percent a month", "en"),
+    ("$20,000 at 3 percent a month", "en"),
+    ("5000 euros loan, 2 percent a month", "en"),
+    ("bees hazaar dollar, teen rupaye sainkda mahina", "hi-Latn"),
+    ("20000 dirham chahiye, 2 percent mahina", "hi-Latn"),
+    ("बीस हज़ार डॉलर, तीन रुपये सैकड़ा महीना", "hi"),
+    ("५००० पाउंड का कर्ज़", "hi"),
+    ("বিশ হাজার ডলার, মাসে তিন টাকা", "bn"),
+    ("২০০০০ ইউরো ধার", "bn"),
+    ("har mahine 500 dollar ki kist", "hi-Latn"),
+])
+def test_a_foreign_amount_is_not_a_rupee_amount(text, lang):
+    terms = parse_terms(text, lang) or {}
+    assert "principal" not in terms and "instalment" not in terms, terms
+
+
+@pytest.mark.parametrize("text,lang,principal", [
+    ("bees hazaar rupaye, teen rupaye sainkda mahina", "hi-Latn", 20000),
+    ("বিশ হাজার টাকা, মাসে তিন টাকা", "bn", 20000),
+    ("20,000 rupees at 3 percent a month", "en", 20000),
+])
+def test_rupee_amounts_still_count(text, lang, principal):
+    assert parse_terms(text, lang)["principal"] == principal

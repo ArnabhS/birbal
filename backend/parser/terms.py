@@ -42,6 +42,16 @@ _PLAIN_DAY_WORDS = {"din", "dino", "dinon", "day", "days", "दिन", "दि�
 _HONORIFIC = re.compile(
     r"\b([A-Z][a-z]{2,})\s+(?:bhai|bhaiya|ji|seth|sethji|sahab|saheb|da|dada|chacha|kaka|mama|bhau)\b"
 )
+# An amount in another currency is never a rupee amount: the span next to one of these
+# words is set aside (the AI path keeps it as a money term with its code). "taka" is not
+# here: in Bengali it means rupees.
+_FOREIGN_CURRENCY_WORDS = (
+    "dollar dollars usd euro euros eur pound pounds gbp sterling dirham dirhams aed riyal "
+    "riyals sar yen jpy yuan cny rmb dinar dinars kwd ringgit myr sgd cad aud "
+    "डॉलर डालर यूरो पाउंड पौंड दिरहम रियाल येन दीनार "
+    "ডলার ইউরো পাউন্ড দিরহাম রিয়াল ইয়েন দিনার"
+).split()
+_CURRENCY_SIGNS = {"$": " dollar ", "€": " euro ", "£": " pound ", "¥": " yen "}
 _NOT_NAMES = {"Haan", "Han", "Theek", "Thik", "Accha", "Achha", "Acha", "Nahi", "Nahin", "Bhai",
               "Arre", "Are", "Okay", "Sahi", "Bilkul", "Chalo", "Dekho", "Suno", "Aap", "Main"}
 
@@ -122,8 +132,11 @@ def parse_terms(text: str, lang: str) -> Terms | None:
     lex = lx.for_lang(lang)
     if lex is None:
         return None
+    for sign, word in _CURRENCY_SIGNS.items():
+        text = text.replace(sign, word)
     tokens = join_phrases(tokenize(normalize(text)), lex)
     u = _Utterance(tokens, lex, find_numbers(tokens, lex))
+    _set_aside_foreign_amounts(u)
     terms: Terms = {}
     spans_out: dict[str, str] = {}
 
@@ -147,6 +160,16 @@ def parse_terms(text: str, lang: str) -> Terms | None:
     if spans_out:
         terms["source_spans"] = spans_out
     return terms
+
+
+def _set_aside_foreign_amounts(u: _Utterance) -> None:
+    """A number with a foreign currency word right before or after it ("one million
+    dollars", "USD 500", "বিশ হাজার ডলার") is claimed here, so no rule reads it as rupees."""
+    foreign = {normalize(w) for w in _FOREIGN_CURRENCY_WORDS}
+    for span in u.spans:
+        around = (span.start - 1, span.end)
+        if any(0 <= i < len(u.tokens) and u.tokens[i] in foreign for i in around):
+            u.used_spans.add(span.start)
 
 
 # --- rules -----------------------------------------------------------------
