@@ -36,6 +36,10 @@ services:
         value: "4"
       - key: MONEY_KINDS
         value: loan
+      - key: TAVILY_API_KEY             # optional: web search for the AI
+        sync: false
+      - key: TAVILY_DAILY_SEARCHES
+        value: "100"
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_STT_MODEL
