@@ -579,7 +579,8 @@ def test_a_year_like_amount_passes_beside_a_currency_or_percent(fresh_store, wit
     assert cards["calc:fee"]["source"]["quote"] == quote
 
 
-@pytest.mark.parametrize("quote", ["in 2024", "revised 2,000 times", "hours 2000", "2000 USD", "USDs 2000"])
+@pytest.mark.parametrize("quote", ["in 2024", "revised 2,000 times", "hours 2000", "USDs 2000",
+                                   "2000 rsvp", "2000 rupeesworth", "2000 dollarsign"])
 def test_a_year_like_number_without_currency_or_percent_is_refused(fresh_store, with_search, monkeypatch,
                                                                    quote):
     cards = {}
@@ -639,3 +640,49 @@ def test_after_a_search_a_name_has_no_digits(fresh_store, with_search, monkeypat
     tools = searched_tools(session(), fresh_store, monkeypatch, cards)
     out = convert(tools, name="rate2", sources=SRC)
     assert "digits" in out["error"] and cards == {}
+
+
+@pytest.mark.parametrize("quote", ["2,000 rupees", "2000 rupee", "2,000 rupaye", "2000 Rs", "2000 Rs.",
+                                   "2,000 INR", "2,000 dollars", "2000 USD", "2000 रुपये", "२००० रुपए",
+                                   "2,000 टाका", "2,000 টাকা", "২০০০ টাকা", "2000 ডলার", "2000 डॉलर"])
+def test_a_year_like_amount_passes_before_a_currency_word(fresh_store, with_search, monkeypatch, quote):
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards,
+                           results=[{**RESULT, "snippet": f"Charges: {quote} only."}])
+    out = tools["calculate"].invoke({"name": "fee", "label": "Fee", "unit": "number",
+                                     "expression": "fee / 12", "inputs": {"fee": 2000},
+                                     "sources": {"fee": quote}})
+    assert out == {"shown": True}, out
+
+
+# --- with the other side's changes on round3 -----------------------------------------------
+
+
+def test_a_result_from_foreign_money_keeps_its_currency_and_its_source(fresh_store, with_search, monkeypatch):
+    deal = {"terms": [{"name": "principal", "label": "Amount", "value": 1000000, "unit": "money",
+                       "currency": "USD", "said_by": "other"}]}
+    sess = session(deal=copy.deepcopy(deal))
+    cards = {}
+    tools = searched_tools(sess, fresh_store, monkeypatch, cards,
+                           results=[{**RESULT, "snippet": "Typical SAFE discount is 20% for early investors."}])
+    out = tools["calculate"].invoke({"name": "discount", "label": "Discount", "unit": "number",
+                                     "expression": "principal * pct / 100",
+                                     "inputs": {"principal": 1000000, "pct": 20},
+                                     "sources": {"pct": "discount is 20%"}})
+    assert out == {"shown": True}
+    saved = sess["deal"]["results"]["discount"]
+    assert saved["currency"] == "USD" and saved["source"]["quote"] == "discount is 20%"
+    # Still foreign: a rupee figure over it needs an exchange rate.
+    out = tools["calculate"].invoke({"name": "in_rupees", "label": "R", "unit": "rupees",
+                                     "expression": "discount * 1", "inputs": {}})
+    assert "USD" in out["error"]
+
+
+@pytest.mark.parametrize("pieces", [["Rate today: 84.21 INR."], ["Rate today: 84", ".21", " INR."],
+                                    ["Rate today: ", "84.", "21 INR."], ["Rate today:\u00a084.21\u200b INR."]])
+def test_a_quoted_web_rate_survives_the_answer_normaliser(fresh_store, with_search, monkeypatch, pieces):
+    allowed = set()
+    convert(searched_tools(session(), fresh_store, monkeypatch, allowed=allowed), sources=SRC)
+    out = agent.AnswerStream({}, allowed)
+    text = "".join(out.feed(p)[0] for p in pieces) + out.finish()[0]
+    assert "84.21" in text and out.digits_dropped == 0, text
