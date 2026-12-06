@@ -1,0 +1,131 @@
+"""Receipt versions, signatures and single-use sign tokens (storage layer)."""
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend import store as store_mod
+
+TERMS = {"principal": 20000, "rate_value": 2, "rate_basis": "per_hundred", "rate_period": "month",
+         "duration_months": 10}
+
+# A frozen copy of the schema before signing existed, so the migration stays proven.
+OLD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS deals (
+    id INTEGER PRIMARY KEY,
+    owner TEXT NOT NULL,
+    counterparty TEXT NOT NULL DEFAULT '',
+    lang TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open'          -- open | closed
+);
+CREATE INDEX IF NOT EXISTS deals_owner ON deals(owner);
+CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY,
+    deal_id INTEGER NOT NULL REFERENCES deals(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    terms_json TEXT NOT NULL,
+    readback_text TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    lender_confirmed_at TEXT NOT NULL,
+    user_confirmed_at TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (deal_id, version)
+);
+-- The deal being heard right now, per browser, so a reload or reconnect keeps it.
+-- Extracted terms and receipt-flow state only; never audio or what was said.
+CREATE TABLE IF NOT EXISTS live_sessions (
+    owner TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY,
+    deal_id INTEGER NOT NULL REFERENCES deals(id) ON DELETE CASCADE,
+    amount REAL NOT NULL,
+    paid_on TEXT NOT NULL,
+    confirmed_by_lender INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def test_user_signed_receipt_then_other_side_signs(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "Toh tay hua...", "hi-Latn")
+    assert r["status"] == "borrower_only" and r["terms_fingerprint"] == store_mod.terms_fingerprint(
+        TERMS, "Toh tay hua...", "hi-Latn")
+    assert r["share_token"] and r["kind"] == "loan" and r["user_confirmed_at"] and r["fingerprint"]
+    signed = fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", "")
+    assert signed["status"] == "signed_both"
+    assert [s["side"] for s in signed["signatures"]] == ["user", "other"]
+    assert signed["signatures"][0]["method"] == "triple_tap"
+
+
+def test_refusal_sets_lender_refused(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    assert fresh_store.sign_other(r["id"], r["terms_fingerprint"], "no", "R", "")["status"] == "lender_refused"
+
+
+def test_wrong_fingerprint_or_second_signature_is_refused(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    with pytest.raises(ValueError):
+        fresh_store.sign_other(r["id"], "0" * 64, "yes", "R", "")
+    fresh_store.sign_other(r["id"], r["terms_fingerprint"], "no", "R", "")
+    with pytest.raises(ValueError):
+        fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "R", "")
+
+
+def test_sign_token_is_single_use_and_expires(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"], now=now)
+    assert fresh_store.peek_sign_token(tok, now=now + timedelta(seconds=119))
+    assert fresh_store.peek_sign_token(tok, now=now + timedelta(seconds=121)) is None
+    assert fresh_store.use_sign_token(tok, now=now) and fresh_store.use_sign_token(tok, now=now) is None
+    assert fresh_store.peek_sign_token(tok, now=now) is None
+
+
+def test_lookups_and_owner(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    assert fresh_store.receipt_by_fingerprint(r["terms_fingerprint"])["id"] == r["id"]
+    assert fresh_store.receipt_by_share_token(r["share_token"])["id"] == r["id"]
+    assert fresh_store.receipt_by_fingerprint("nope") is None
+    assert fresh_store.receipt_by_share_token("") is None
+    assert fresh_store.owner_of_receipt(r["id"]) == "o1" and fresh_store.owner_of_receipt(999) is None
+
+
+def test_new_version_keeps_the_old_one(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "en")
+    a = fresh_store.save_user_signed(deal, TERMS, "x", "en")
+    b = fresh_store.save_user_signed(deal, {**TERMS, "rate_value": 3}, "x", "en")
+    assert (a["version"], b["version"]) == (1, 2) and a["terms_fingerprint"] != b["terms_fingerprint"]
+    assert len(fresh_store.receipts(deal)) == 2
+
+
+def test_legacy_receipts_stay_legacy(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "en")
+    r = fresh_store.add_receipt(deal, TERMS, "x", "en", "", "t")
+    assert r["status"] == "legacy" and r["terms_fingerprint"] == "" and r["signatures"] == []
+
+
+def test_old_databases_get_the_new_columns(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(OLD_SCHEMA)
+    conn.execute("INSERT INTO deals (owner, lang, created_at) VALUES ('o', 'en', 't')")
+    conn.execute("INSERT INTO receipts (deal_id, version, terms_json, readback_text, lang,"
+                 " lender_confirmed_at, user_confirmed_at, fingerprint, created_at)"
+                 " VALUES (1, 1, '{}', 'x', 'en', '', 't', 'f', 't')")
+    conn.commit()
+    conn.close()
+    s = store_mod.Store(path)
+    assert s.receipts(1)[0]["status"] == "legacy"
+    deal = s.create_deal("o", "", "en")
+    assert s.save_user_signed(deal, TERMS, "x", "en")["status"] == "borrower_only"
