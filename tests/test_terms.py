@@ -404,3 +404,33 @@ def test_a_foreign_amount_is_not_a_rupee_amount(text, lang):
 ])
 def test_rupee_amounts_still_count(text, lang, principal):
     assert parse_terms(text, lang)["principal"] == principal
+
+
+# A foreign-currency word or sign anywhere in the phrase: no rupee amount from it at all
+# (fail closed), but the rate and periods are still read, as in the same phrase in rupees.
+MONEY_KEYS = {"principal", "instalment", "instalment_period", "deduction", "total_repayable",
+              "price_per_gram", "source_spans"}
+
+
+@pytest.mark.parametrize("foreign,rupees,lang", [
+    ("one million US dollars at five percent a year", "one million rupees at five percent a year", "en"),
+    ("20,000 US$ at 3 percent a month", "20,000 rupees at 3 percent a month", "en"),
+    ("twenty thousand in dollars at 3 percent a month", "twenty thousand in rupees at 3 percent a month", "en"),
+    ("USD: 20,000 at 3 percent a month", "rupees: 20,000 at 3 percent a month", "en"),
+    ("bees hazaar american dollar teen rupaye sainkda mahina", "bees hazaar rupaye teen rupaye sainkda mahina",
+     "hi-Latn"),
+    ("bees hazaar chahiye, dollar mein, teen rupaye sainkda mahina",
+     "bees hazaar chahiye, rupaye mein, teen rupaye sainkda mahina", "hi-Latn"),
+    ("har hafte 1,500 euro, das hafte", "har hafte 1,500 rupaye, das hafte", "hi-Latn"),
+    ("बीस हज़ार अमेरिकी डॉलरों में, तीन रुपये सैकड़ा महीना", "बीस हज़ार रुपये में, तीन रुपये सैकड़ा महीना", "hi"),
+    ("बीस हज़ार चाहिए, पेमेंट £ में, तीन रुपये सैकड़ा महीना", "बीस हज़ार चाहिए, पेमेंट रुपये में, तीन रुपये सैकड़ा महीना", "hi"),
+    ("বিশ হাজার আমেরিকান ডলারে, মাসে তিন টাকা সুদ", "বিশ হাজার টাকায়, মাসে তিন টাকা সুদ", "bn"),
+    ("বিশ হাজার দিরহামের ধার, মাসে ২ টাকা", "বিশ হাজার টাকার ধার, মাসে ২ টাকা", "bn"),
+])
+def test_a_foreign_currency_anywhere_in_the_phrase_sets_no_rupee_amount(foreign, rupees, lang):
+    got = parse_terms(foreign, lang) or {}
+    twin = parse_terms(rupees, lang) or {}
+    assert not MONEY_KEYS & set(got) - {"source_spans"}, got
+    assert {k: v for k, v in twin.items() if k not in MONEY_KEYS} == \
+        {k: v for k, v in got.items() if k not in MONEY_KEYS}, (got, twin)
+    assert set(twin) & {"principal", "instalment"}, twin  # the rupee twin does read an amount
