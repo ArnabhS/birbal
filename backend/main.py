@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import agent, memory, notes, obs, whispers
 from .adapters import llm
-from .adapters import stt_elevenlabs, stt_wispr, tts_elevenlabs
+from .adapters import search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
 from .parser.text import detect_language
 from .samples import load_scripts, load_seed_deals
@@ -89,6 +89,8 @@ def feature_config() -> dict:
             # True when the agent saves any kind of deal (MONEY_KINDS=all): the non-loan demos need it.
             "all_kinds": agent.all_kinds_on(),
         },
+        # The agent's web_search tool (Tavily), offered only with TAVILY_API_KEY.
+        "search": {"enabled": search_tavily.configured()},
     }
 
 
