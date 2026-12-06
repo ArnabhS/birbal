@@ -4,10 +4,11 @@ Intents are matched by rules first (no LLM): phrases in Hinglish, Hindi, English
 and Bengali. Every number spoken comes from calculator.py or from the receipt.
 
 Session memory (per WebSocket connection):
-    flow             receipt being confirmed: terms, read-back, the two confirmations
+    flow             the read-back waiting for the borrower's three taps: terms, read-back,
+                     salt and fingerprint (the salt never leaves the server)
     pending_payment  a payment waiting for the lender's "haan"
     active_deal_id   the deal that payments, balance and claims refer to
-    receipt_deal_id  a deal saved in this session; making a receipt again adds a version
+    receipt_deal_id  a deal saved in this session; a receipt with changed terms adds a version
 """
 
 from __future__ import annotations
@@ -244,6 +245,8 @@ def receipt_view(receipt: dict, lang: str | None = None, base: str = "") -> dict
         "fingerprint": shown_fp,
         "fingerprint_short": shown_fp[:8],
         "status": receipt.get("status", "legacy"),
+        # An earlier version of this deal was signed by both (the store works it out).
+        "earlier_signed_both": bool(receipt.get("earlier_signed_both")),
         "share_text": other,
         "agreement_url": agreement_url,
         "check_url": check_url,
@@ -252,11 +255,29 @@ def receipt_view(receipt: dict, lang: str | None = None, base: str = "") -> dict
     }
 
 
+def agreed_receipt(store: Store, deal_id: int) -> tuple[dict | None, dict | None]:
+    """(basis, latest): balance and claims follow the latest version signed by both, if
+    any, else the latest saved version (ruling S16). The screen shows the latest."""
+    versions = store.receipts(deal_id)
+    if not versions:
+        return None, None
+    signed = [r for r in versions if r.get("status") == "signed_both"]
+    return (signed[-1] if signed else versions[-1]), versions[-1]
+
+
+def newer_unsigned(basis: dict | None, latest: dict | None) -> dict | None:
+    """The newer version not signed by both whose terms differ from the basis: the whisper
+    then names both versions."""
+    if not basis or not latest or basis["id"] == latest["id"] or basis["terms"] == latest["terms"]:
+        return None
+    return latest
+
+
 def deal_view(store: Store, deal: dict, today: date, base: str = "") -> dict:
-    receipt = store.latest_receipt(deal["id"])
+    basis, receipt = agreed_receipt(store, deal["id"])
     payments = store.payments(deal["id"])
     start = _parse_iso(deal["created_at"]).date()
-    terms = receipt["terms"] if receipt else {}
+    terms = basis["terms"] if basis else {}
     bal = calculator.balance(balance_terms(terms, start), payments, today) if terms else None
     made, counted = calculator.on_time(payments, start, schedule_period(terms))
     return {
@@ -372,23 +393,42 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
                           {"amount": pending["amount"]}, deal=deal_view(store, deal, today, base))
 
     view = deal_view(store, deal, today, base)
-    receipt = store.latest_receipt(deal["id"])
+    basis, receipt = agreed_receipt(store, deal["id"])
+    newer = newer_unsigned(basis, receipt)
     if intent == "get_balance":
-        card = _line_card("balance", "balance", lang, {"balance": view["balance"] or 0}, deal=view)
+        balance = {"balance": view["balance"] or 0}
+        if newer:
+            card = _basis_card("balance", "balance_signed", lang, basis, newer, balance, deal=view)
+        else:
+            card = _line_card("balance", "balance", lang, balance, deal=view)
         card["figure"] = whispers.format_inr(view["balance"] or 0)
         return card
     if intent == "play_receipt":
         return _play_receipt(receipt, lang, view, base)
     if intent == "check_claim":
-        return _check_claim(text, lang, view, receipt, rate=rate, amount=amount, base=base)
+        return _check_claim(text, lang, view, basis, rate=rate, amount=amount, base=base, newer=newer)
     return None
 
 
+def _basis_card(event: str, key: str, lang: str, basis: dict, newer: dict,
+                money: dict | None = None, fields: dict | None = None, extra_spoken: str = "",
+                **extra) -> dict:
+    """A balance or claim line that follows the version both signed, naming it and the
+    newer version that isn't signed by both (ruling S16). `fields` fill the template;
+    `extra` goes on the card."""
+    display, spoken = whispers.memory_line(key, lang, money, signed=str(basis["version"]), **(fields or {}))
+    note, _ = whispers.memory_line("newer_unsigned", lang, newer=str(newer["version"]))
+    spoken_all = " ".join(p for p in (spoken, extra_spoken, note) if p)
+    return _card(event, lang, f"{display} {note}", spoken_all, **extra)
+
+
 def _start_receipt(session: dict, store: Store, again: bool = False) -> dict | None:
-    """Read the terms back for the lender to confirm. A repeated "deal pakki" while
-    Birbal is already waiting for the lender changes nothing (`again`, from the
-    button, reads it back once more). Receipts are for loans only for now: a deal of
-    another kind gets a calm card saying so."""
+    """Read the terms back for the borrower to confirm with three taps. A repeated "deal
+    pakki" while a read-back is open shows that read-back again, with its tap button
+    (`again`, from the button, reads it back afresh). Terms the deal's latest saved version
+    already has start nothing: a calm card names that version and its status (ruling
+    S15). Receipts are for loans only for now: a deal of another kind gets a calm card
+    saying so."""
     from .graph import compute_result, missing_terms  # local: graph imports this module
 
     from .agent import is_loan_kind
@@ -404,26 +444,52 @@ def _start_receipt(session: dict, store: Store, again: bool = False) -> dict | N
     if not calculator.principal_of(deal):  # a receipt without the amount means nothing
         return whispers.compose_question("principal", deal, lang)
     terms = receipt_terms(deal)
+    versions = _session_versions(session, store)
+    if versions and versions[-1]["terms"] == terms:  # signed means locked: nothing new to sign
+        session["memory"].pop("flow", None)
+        return _already_saved(versions[-1], lang, session.get("public_base") or "")
     flow = session["memory"].get("flow")
     if flow and flow["terms"] == terms and not again:
-        return None
+        return _tap_needed(session, store)  # the same read-back, with its button (after a reload too)
     display = whispers.readback(terms, lang)
     spoken_readback = whispers.readback(terms, lang, spoken=True)
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
+    # A new version of a deal both signed: say so before the read-back.
+    warn = templates["new_version_signed"] + " " \
+        if any(r.get("status") == "signed_both" for r in versions) else ""
     # Each read-back has its own random salt, kept only server-side with the pending
     # receipt; the fingerprint shown is what the borrower's three taps must carry.
     salt = new_fp_salt()
     fingerprint = terms_fingerprint(terms, display, lang, salt)
     session["memory"]["flow"] = {
         "terms": terms, "readback": display, "counterparty": deal.get("counterparty", ""),
-        "lang": lang, "kind": deal.get("kind") or "loan", "salt": salt, "fingerprint": fingerprint,
+        # Every loan kind ("gold loan", "karz", "ऋण") is saved as "loan": receipts are for loans.
+        "lang": lang, "kind": "loan", "salt": salt, "fingerprint": fingerprint,
     }
     return _card(
         "receipt_readback", lang, display,
-        f"{templates['announce']} {spoken_readback} {templates['ask_user']}",
+        f"{warn}{templates['announce']} {spoken_readback} {templates['ask_user']}",
         receipt=_readback_receipt(session, store),
-        lines=[templates["announce"], templates["ask_user"]],
+        lines=[f"{warn}{templates['announce']}", templates["ask_user"]],
     )
+
+
+def _session_versions(session: dict, store: Store) -> list[dict]:
+    """The saved versions of the deal this session saved a receipt for (oldest first)."""
+    deal_id = session["memory"].get("receipt_deal_id")
+    if not deal_id or not store.deal(session["owner"], deal_id):
+        return []
+    return store.receipts(deal_id)
+
+
+def _already_saved(receipt: dict, lang: str, base: str = "") -> dict:
+    """"Deal pakki" again with the terms already saved: which version, and who signed it.
+    The card shows that receipt (with "Naya QR" while it waits for the other side)."""
+    tl = whispers.template_lang(lang)
+    status = receipt.get("status") or "legacy"
+    words = whispers.MEMORY_TEMPLATES[tl].get(f"status_{status}") or whispers.MEMORY_TEMPLATES[tl]["status_legacy"]
+    display, spoken = whispers.memory_line("already_saved", lang, version=str(receipt["version"]), status=words)
+    return _card("receipt_already_saved", lang, display, spoken, receipt=receipt_view(receipt, lang, base))
 
 
 def _next_version(session: dict, store: Store) -> int:
@@ -448,16 +514,18 @@ def _confirming(text: str, session: dict, store: Store) -> dict | None:
     if _has(tokens, "reject"):
         mem.pop("flow", None)
         return _line_card("receipt_editing", "editing", lang)
-    if _has(tokens, "confirm"):
-        return _tap_needed(session, store)  # a spoken yes never confirms
+    if _has(tokens, "confirm") or _has(tokens, "make_receipt"):
+        # A spoken yes never confirms; "deal pakki" again (after a reload, say) shows the
+        # read-back again with its tap button.
+        return _tap_needed(session, store)
     return None
 
 
 def _readback_receipt(session: dict, store: Store) -> dict:
     """The pending read-back as the screen shows it (named fields only: never the salt)."""
     flow = session["memory"]["flow"]
-    return {"terms": flow["terms"], "readback": flow["readback"], "lender": False, "user": False,
-            "fingerprint": flow["fingerprint"], "version": _next_version(session, store), "tap": True}
+    return {"terms": flow["terms"], "readback": flow["readback"], "fingerprint": flow["fingerprint"],
+            "version": _next_version(session, store), "tap": True}
 
 
 def _tap_needed(session: dict, store: Store) -> dict:
@@ -465,6 +533,13 @@ def _tap_needed(session: dict, store: Store) -> dict:
     carries the read-back again, so the tap button stays on screen."""
     extra = {"receipt": _readback_receipt(session, store)} if session["memory"].get("flow") else {}
     return _line_card("receipt_tap_needed", "tap_needed", session["lang"], **extra)
+
+
+def open_readback_card(session: dict, store: Store) -> dict | None:
+    """The read-back still waiting for the three taps (after a reload, say), with its tap
+    button; None when none is open or the deal no longer says what it read back."""
+    close_stale_flow(session)
+    return _tap_needed(session, store) if (session.get("memory") or {}).get("flow") else None
 
 
 def close_stale_flow(session: dict) -> None:
@@ -490,6 +565,8 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict |
                                 flow["lang"], flow["salt"])
     if not hmac.compare_digest(current.encode(), str(flow.get("fingerprint", "")).encode()):
         again = _start_receipt(session, store, again=True)  # the deal changed: read it again
+        if again is not None and again.get("event") == "receipt_already_saved":
+            return again  # changed back to the terms already saved: nothing new to sign
         if again is None or again.get("event") != "receipt_readback":
             mem.pop("flow", None)
             return _card("receipt_stale", lang, display, spoken)
@@ -574,7 +651,10 @@ def _play_receipt(receipt: dict | None, lang: str, view: dict, base: str = "") -
 
 
 def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
-                 rate: float | None = None, amount: float | None = None, base: str = "") -> dict | None:
+                 rate: float | None = None, amount: float | None = None, base: str = "",
+                 newer: dict | None = None) -> dict | None:
+    """Compare the other side's figure with `receipt`: the version both signed, else the
+    latest. `newer`: a newer version not signed by both, named in the whisper too."""
     receipt_rate = receipt["terms"].get("rate_value") if receipt else None
     if rate is not None or amount is not None:  # from the AI
         claimed_terms = {"rate_value": rate} if rate is not None else {}
@@ -590,11 +670,17 @@ def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
         claimed = claimed_terms["rate_value"]
         rv = receipt_view(receipt, lang, base)
         if claimed == agreed:
+            if newer:
+                return _basis_card("claim_matches", "claim_matches_signed", lang, receipt, newer, receipt=rv)
             return _line_card("claim_matches", "claim_matches", lang, receipt=rv)
-        display, spoken = whispers.memory_line(
-            "mismatch_rate", lang, claimed=whispers.fmt_num(claimed),
-            agreed=whispers.fmt_num(agreed), date=rv["date_text"])
         spoken_rb = whispers.readback(receipt["terms"], lang, spoken=True)
+        figures = {"claimed": whispers.fmt_num(claimed), "agreed": whispers.fmt_num(agreed),
+                   "date": rv["date_text"]}
+        if newer:
+            return _basis_card("mismatch", "mismatch_rate_signed", lang, receipt, newer, fields=figures,
+                               extra_spoken=spoken_rb, receipt=rv, theirs=figures["claimed"],
+                               yours=figures["agreed"], unit="rate", deal=view)
+        display, spoken = whispers.memory_line("mismatch_rate", lang, **figures)
         return _card("mismatch", lang, display, f"{spoken} {spoken_rb}", receipt=rv,
                      theirs=whispers.fmt_num(claimed), yours=whispers.fmt_num(agreed),
                      unit="rate", deal=view)
@@ -603,9 +689,14 @@ def _check_claim(text: str, lang: str, view: dict, receipt: dict | None,
         return None
     balance = view["balance"] or 0
     if calculator.round_rupees(claimed_amount) == calculator.round_rupees(balance):
+        if newer and receipt:
+            return _basis_card("claim_matches", "claim_matches_signed", lang, receipt, newer, deal=view)
         return _line_card("claim_matches", "claim_matches", lang, deal=view)
-    card = _line_card("mismatch", "mismatch", lang, {"claimed": claimed_amount, "balance": balance},
-                      deal=view)
+    money = {"claimed": claimed_amount, "balance": balance}
+    if newer and receipt:
+        card = _basis_card("mismatch", "mismatch_signed", lang, receipt, newer, money, deal=view)
+    else:
+        card = _line_card("mismatch", "mismatch", lang, money, deal=view)
     card.update(theirs=whispers.format_inr(claimed_amount), yours=whispers.format_inr(balance),
                 unit="amount")
     return card

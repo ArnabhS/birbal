@@ -2003,8 +2003,6 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             intent = BOOK_ACTIONS[action]
         card = memory.handle(intent, "", session, store, amount=amount, rate=rate,
                              yes=action == "yes" if action in ("yes", "no") else None)
-        if card is None and action == "make_receipt" and mem.get("flow"):
-            return {"note": "already read back; waiting for the user's three taps. Say nothing."}
         if card is None:
             return {"note": "nothing to show; check what was asked"}
         cards[f"book:{action}"] = card
@@ -2060,7 +2058,8 @@ def caution_if_refused(session: dict, phrase: str, cards: dict) -> None:
 
 def receipt_if_closing(session: dict, store, phrase: str, cards: dict) -> None:
     """"Final", "pakki": the deal is being closed. If the terms are complete and no
-    receipt is open or shown, start one, as the rules path would."""
+    receipt is open or shown, start one, as the rules path would. Terms already saved
+    get the calm "already saved" card instead (ruling S15)."""
     from . import memory
 
     text = f" {phrase.lower()} "
@@ -2070,7 +2069,7 @@ def receipt_if_closing(session: dict, store, phrase: str, cards: dict) -> None:
     if mem.get("flow") or still_needed(session.get("deal") or {}):
         return
     card = memory.handle("make_receipt", "", session, store)
-    if card and card.get("event") == "receipt_readback":
+    if card and card.get("event") in ("receipt_readback", "receipt_already_saved"):
         cards["book:make_receipt"] = card
 
 

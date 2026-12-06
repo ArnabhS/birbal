@@ -210,6 +210,10 @@ class Store:
 
     def _with_signatures(self, r: dict) -> dict:
         r["signatures"] = self.signatures(r["id"])
+        with self.lock:  # an earlier version of the same deal signed by both (shown on screen)
+            r["earlier_signed_both"] = self.conn.execute(
+                "SELECT 1 FROM receipts WHERE deal_id = ? AND version < ? AND status = 'signed_both' LIMIT 1",
+                (r["deal_id"], r["version"])).fetchone() is not None
         return r
 
     def receipts(self, deal_id: int) -> list[dict]:

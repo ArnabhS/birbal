@@ -1191,3 +1191,114 @@ def test_public_pages_set_no_owner_cookie(fresh_store):
     assert "set-cookie" not in assets.headers
     assert main.OWNER_COOKIE in TestClient(app).get("/").headers.get("set-cookie", "")
     assert main.OWNER_COOKIE in TestClient(app).get("/api/deals").headers.get("set-cookie", "")
+
+
+# --- final review fixes ------------------------------------------------------------------------------
+
+
+LOAN_KINDS = ["gold loan", "karz", "ऋण"]
+
+
+@pytest.mark.parametrize("kind", LOAN_KINDS)
+def test_a_loan_of_another_loan_kind_keeps_its_figures_and_translation(fresh_store, kind):
+    """I1: the AI may record "gold loan", "karz" or "ऋण": the receipt is saved as a loan."""
+    from backend import calculator, memory, whispers
+
+    s = {"id": "s", "owner": "owner-kind", "lang": "hi-Latn", "memory": {}, "deal": {**TERMS, "kind": kind}}
+    shown = memory.handle("make_receipt", "", s, fresh_store)
+    assert shown["event"] == "receipt_readback"
+    card = memory.handle("tap_user", "", s, fresh_store, fingerprint=shown["receipt"]["fingerprint"])
+    saved = fresh_store.latest_receipt(card["receipt"]["deal_id"])
+    assert saved["kind"] == "loan"
+    tok = fresh_store.issue_sign_token(saved["id"], saved["terms_fingerprint"])
+    c = TestClient(app)
+    view = c.get(f"/api/sign/{tok}?lang=bn").json()
+    assert view["lang"] == "bn" and view["readback"] == whispers.readback(TERMS, "bn")
+    assert c.post(f"/api/sign/{tok}", json={**body(saved), "lang": "bn"}).status_code == 200
+    data = c.get(f"/api/agreement/{saved['share_token']}").json()
+    assert data["figures"]["interest"] == calculator.deal_cost(TERMS)["interest"]
+    assert data["other_lang"] == "bn" and data["other_readback"] == whispers.readback(TERMS, "bn")
+
+
+@pytest.mark.parametrize("kind", LOAN_KINDS)
+def test_older_rows_saved_with_another_loan_kind_still_work(fresh_store, kind):
+    """Rows saved before the fix kept the raw kind: the pages read them as loans too."""
+    from backend import calculator, whispers
+
+    deal = fresh_store.create_deal("owner-x", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, whispers.readback(TERMS, "hi-Latn"), "hi-Latn",
+                                     kind=kind, salt=store_mod.new_fp_salt())
+    assert r["kind"] == kind
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.get(f"/api/sign/{tok}?lang=bn").json()["lang"] == "bn"
+    assert c.post(f"/api/sign/{tok}", json={**body(r), "lang": "bn"}).status_code == 200
+    data = c.get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["figures"]["interest"] == calculator.deal_cost(TERMS)["interest"]
+    assert data["other_lang"] == "bn"
+
+
+def test_the_lenders_page_and_its_api_have_no_shared_cap(fresh_store, monkeypatch):
+    """M3 (ruling S8): only per-address limits; no shared cap one visitor can use up."""
+    assert all(limiter.global_limit is None for limiter in main.make_public_limiters().values())
+    assert not hasattr(main, "SIGN_GLOBAL_LIMIT")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    junk = "A" * 32  # shaped like a token, but unknown: each address spends its own limit
+    for n in range(21):
+        for _ in range(30):
+            c.get(f"/api/sign/{junk}", headers={"x-forwarded-for": f"203.0.113.{n}"})
+    for n in range(61):
+        for _ in range(10):
+            c.post(f"/api/sign/{junk}", json=body(r), headers={"x-forwarded-for": f"198.51.100.{n}"})
+    lender = {"x-forwarded-for": "192.0.2.7"}
+    assert c.get(f"/api/sign/{tok}", headers=lender).status_code == 200
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json() == {"status": "signed_both"}
+    # Each address is still limited on its own.
+    assert c.get(f"/api/sign/{junk}", headers={"x-forwarded-for": "203.0.113.0"}).status_code == 429
+
+
+def test_lender_refusal_has_one_hinglish_word():
+    """M5: "mana", as on the check page; never "inkaar"."""
+    from backend import whispers
+
+    hinglish = whispers.MEMORY_TEMPLATES["hi-Latn"]
+    assert hinglish["lender_refused"].startswith("Lender ne mana kiya.")
+    assert whispers.CHECK_PAGE["hi-Latn"]["lender_refused"] == "Lender ne mana kiya"
+    i18n = (main.FRONTEND_DIR.parent / "src" / "lib" / "i18n.js") if (main.FRONTEND_DIR.parent / "src").is_dir() \
+        else None
+    texts = [hinglish[k] for k in hinglish]
+    assert not any("inkaar" in t.lower() for t in texts)
+    if i18n is not None:
+        assert "inkaar" not in i18n.read_text(encoding="utf-8").lower()
+
+
+def test_dead_receipt_wording_is_gone():
+    """M6: the old "saved" line and the lender's spoken confirmation are gone."""
+    from backend import whispers
+
+    assert all("saved" not in lines for lines in whispers.MEMORY_TEMPLATES.values())
+
+
+def frontend_source(*parts):
+    path = main.FRONTEND_DIR.parent.joinpath("src", *parts)
+    if not path.is_file():
+        pytest.skip("frontend source not in this image")
+    return path.read_text(encoding="utf-8")
+
+
+def test_triple_tap_is_not_eaten_by_double_tap_zoom():
+    """M4: quick taps on a phone must not be read as double-tap zoom."""
+    assert "touch-manipulation" in frontend_source("components", "TripleTap.jsx")
+
+
+def test_screens_show_an_earlier_version_signed_by_both():
+    """S15 (c): the receipt card and My deals say when an earlier version was signed by both."""
+    i18n = frontend_source("lib", "i18n.js")
+    assert i18n.count("earlierSignedBoth:") == 4 and "Pichla version: dono ne sign kiya" in i18n
+    assert "earlier_signed_both" in frontend_source("components", "Cards.jsx")
+    assert "earlier_signed_both" in frontend_source("components", "Deals.jsx")
+    assert "receipt_already_saved" in frontend_source("components", "Cards.jsx")
+    assert "msg.readback" in frontend_source("App.jsx")

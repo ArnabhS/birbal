@@ -88,7 +88,7 @@ def test_receipt_announce_read_back_borrower_confirms_and_save(fresh_store):
     assert "20 hazaar rupaye" in w["speak"]
     assert w["speak"].endswith("Sahi hai toh teen baar tap kariye.")
     # Three taps, not a spoken haan, confirm; the lender's side comes later.
-    assert w["receipt"]["lender"] is False and w["receipt"]["user"] is False
+    assert not {"lender", "user"} & set(w["receipt"])
     assert w["receipt"]["tap"] is True and w["receipt"]["version"] == 1
     assert len(w["receipt"]["fingerprint"]) == 64 and "salt" not in str(w)
     w = tap(s, fresh_store)
@@ -130,7 +130,7 @@ def test_changed_number_reads_the_terms_again():
     w = say(s, "Nahi, pachchis hazaar.")
     assert w["event"] == "receipt_readback"
     assert "₹25,000" in w["headline"]
-    assert w["receipt"]["lender"] is False
+    assert w["receipt"]["tap"] is True
 
 
 TERMS = {"principal": 20000, "rate_value": 2, "rate_basis": "per_hundred", "rate_period": "month",
@@ -491,7 +491,7 @@ def test_deal_pakki_twice_reads_back_once_but_the_button_reads_again(fresh_store
     s = session()
     agree_deal(s)
     assert say(s, "deal pakki")["event"] == "receipt_readback"
-    assert say(s, "deal pakki") is None
+    assert say(s, "deal pakki")["event"] == "receipt_tap_needed"  # the same read-back, not a new one
     assert memory.handle("make_receipt", "", s, fresh_store, again=True)["event"] == "receipt_readback"
 
 
@@ -500,3 +500,176 @@ def test_no_receipt_without_the_amount():
     say(s, "teen percent saal ka")
     w = say(s, "deal pakki")
     assert w["type"] == "question" and w["missing"] == "principal"
+
+
+# --- final review fixes: a saved version is never silently replaced (ruling S15) ----------------
+
+
+def signed_v1(s, store, lender="yes"):
+    """Agree, read back, tap, and (optionally) the lender answers: version 1 is saved."""
+    agree_deal(s)
+    say(s, "deal pakki")
+    card = tap(s, store)
+    r = store.latest_receipt(card["receipt"]["deal_id"])
+    if lender:
+        store.sign_other(r["id"], r["terms_fingerprint"], lender, "Ramesh", "")
+    return r["deal_id"]
+
+
+def test_deal_pakki_after_both_signed_makes_no_new_version(fresh_store):
+    """The reviewer's probe: v1 is signed by both, then "deal pakki" with the same terms."""
+    s = session()
+    deal_id = signed_v1(s, fresh_store)
+    w = say(s, "Haan bhai, deal pakki")
+    assert w["event"] == "receipt_already_saved"
+    assert w["headline"] == "Yeh deal pehle se pakki hai (version 1, dono ne sign kiya)."
+    assert "flow" not in s["memory"] and "tap" not in w["receipt"]
+    assert w["receipt"]["version"] == 1 and w["receipt"]["status"] == "signed_both"
+    # The button and the AI's deal_book make the same call: still no read-back, no v2.
+    again = memory.handle("make_receipt", "", s, fresh_store, again=True)
+    assert again["event"] == "receipt_already_saved" and "flow" not in s["memory"]
+    assert [r["version"] for r in fresh_store.receipts(deal_id)] == [1]
+    assert fresh_store.latest_receipt(deal_id)["status"] == "signed_both"
+
+
+@pytest.mark.parametrize("lender,lang,line", [
+    (None, "hi-Latn", "Yeh deal pehle se pakki hai (version 1, sirf aapka sign)."),
+    ("no", "hi-Latn", "Yeh deal pehle se pakki hai (version 1, lender ne mana kiya)."),
+    ("yes", "hi", "यह डील पहले से पक्की है (वर्शन 1, दोनों ने साइन किया)।"),
+    ("yes", "en", "This deal is already saved (version 1, signed by both)."),
+    ("yes", "bn", "এই ডিল আগেই পাকা হয়েছে (সংস্করণ 1, দুজনেই সই করেছেন)।"),
+])
+def test_same_terms_get_the_calm_card_in_every_language(fresh_store, lender, lang, line):
+    s = session()
+    deal_id = signed_v1(s, fresh_store, lender)
+    s["lang"] = lang
+    w = memory.handle("make_receipt", "", s, fresh_store)
+    assert w["event"] == "receipt_already_saved" and w["headline"] == line
+    assert [r["version"] for r in fresh_store.receipts(deal_id)] == [1]
+
+
+def test_changed_terms_after_both_signed_read_back_a_new_version_and_say_so(fresh_store):
+    s = session()
+    deal_id = signed_v1(s, fresh_store)
+    say(s, "pachchees hazaar")
+    w = say(s, "deal pakki")
+    assert w["event"] == "receipt_readback" and w["receipt"]["version"] == 2
+    warn = "Naya version banega; pichla version dono ne sign kiya tha."
+    assert w["lines"][0].startswith(warn) and w["speak"].startswith(warn)
+    card = tap(s, fresh_store)
+    assert card["receipt"]["version"] == 2 and card["receipt"]["status"] == "borrower_only"
+    assert card["receipt"]["earlier_signed_both"] is True
+    view = memory.deal_view(fresh_store, fresh_store.deal("owner-test-1", deal_id), TODAY)
+    assert view["receipt"]["status"] == "borrower_only" and view["receipt"]["earlier_signed_both"] is True
+
+
+@pytest.mark.parametrize("lang,warn", [
+    ("hi", "नया वर्शन बनेगा; पिछला वर्शन दोनों ने साइन किया था।"),
+    ("en", "This makes a new version; the earlier version was signed by both."),
+    ("bn", "নতুন সংস্করণ হবে; আগের সংস্করণে দুজনেই সই করেছিলেন।"),
+])
+def test_new_version_warning_in_every_language(fresh_store, lang, warn):
+    s = session()
+    signed_v1(s, fresh_store)
+    s["lang"] = lang
+    s["deal"]["principal"] = 25000
+    w = memory.handle("make_receipt", "", s, fresh_store)
+    assert w["event"] == "receipt_readback" and w["lines"][0].startswith(warn)
+
+
+def test_changed_terms_without_a_signed_both_version_need_no_warning(fresh_store):
+    s = session()
+    signed_v1(s, fresh_store, lender=None)
+    say(s, "pachchees hazaar")
+    w = say(s, "deal pakki")
+    assert w["event"] == "receipt_readback" and w["lines"][0] == "Main yeh deal record kar raha hoon."
+    assert tap(s, fresh_store)["receipt"]["earlier_signed_both"] is False
+
+
+def test_the_ai_closing_words_after_both_signed_show_the_calm_card(fresh_store):
+    from backend import agent
+
+    s = session()
+    deal_id = signed_v1(s, fresh_store)
+    cards = {}
+    agent.receipt_if_closing(s, fresh_store, "theek hai, final", cards)
+    assert [c["event"] for c in cards.values()] == ["receipt_already_saved"]
+    assert "flow" not in s["memory"] and len(fresh_store.receipts(deal_id)) == 1
+
+
+# --- final review fixes: balance and claims follow the version both signed (ruling S16) ---------
+
+
+def signed_then_unsigned_v2(store):
+    """v1 at 20,000 signed by both; v2 at 25,000 signed by the borrower only."""
+    s = session()
+    deal_id = signed_v1(s, store)
+    say(s, "pachchees hazaar")
+    say(s, "deal pakki")
+    tap(s, store)
+    return s, deal_id
+
+
+def test_balance_follows_the_version_both_signed_and_names_both(fresh_store):
+    s, deal_id = signed_then_unsigned_v2(fresh_store)
+    w = say(s, "Kitna baaki hai?")
+    assert w["event"] == "balance" and w["figure"] == "₹20,000"
+    assert w["headline"] == ("Dono ke sign wale version 1 ke hisaab se ₹20,000 baaki hai. "
+                             "Version 2 par dono ke sign nahi hain.")
+    view = memory.deal_view(fresh_store, fresh_store.deal("owner-test-1", deal_id), TODAY)
+    assert view["balance"] == 20000 and view["receipt"]["version"] == 2
+
+
+def test_rate_claim_follows_the_version_both_signed(fresh_store):
+    s, _ = signed_then_unsigned_v2(fresh_store)
+    w = say(s, "woh 2 rupaye bol raha hai")
+    assert w["event"] == "claim_matches"
+    assert w["headline"] == ("Dono ke sign wale version 1 mein bhi yahi hai. "
+                             "Version 2 par dono ke sign nahi hain.")
+    w = say(s, "Maine to 3 rupaye bola tha.")
+    assert w["event"] == "mismatch" and (w["theirs"], w["yours"]) == ("3", "2")
+    assert re.match(r"Woh 3 sainkda bol rahe hain\. Dono ke sign wale version 1 \(\d+ \w+ \d{4}\): "
+                    r"2 sainkda\. Version 2 par dono ke sign nahi hain\.", w["headline"])
+
+
+def test_amount_claim_follows_the_version_both_signed(fresh_store):
+    s, _ = signed_then_unsigned_v2(fresh_store)
+    w = say(s, "woh bol raha hai 25,000 baaki")
+    assert w["event"] == "mismatch" and (w["theirs"], w["yours"]) == ("₹25,000", "₹20,000")
+    assert w["headline"] == ("Woh ₹25,000 bol rahe hain. Dono ke sign wale version 1 ke hisaab se ₹20,000. "
+                             "Version 2 par dono ke sign nahi hain.")
+
+
+@pytest.mark.parametrize("lang,phrase", [
+    ("hi", "दोनों के साइन वाले वर्शन 1"),
+    ("en", "version 1, signed by both"),
+    ("bn", "দুজনের সই করা সংস্করণ 1"),
+])
+def test_signed_version_balance_in_every_language(fresh_store, lang, phrase):
+    s, _ = signed_then_unsigned_v2(fresh_store)
+    s["lang"] = lang
+    w = memory.handle("get_balance", "", s, fresh_store)
+    assert phrase in w["headline"] and w["figure"] == "₹20,000"
+
+
+def test_without_a_version_both_signed_the_latest_counts(fresh_store):
+    s = session()
+    signed_v1(s, fresh_store, lender=None)
+    say(s, "pachchees hazaar")
+    say(s, "deal pakki")
+    tap(s, fresh_store)
+    w = say(s, "Kitna baaki hai?")
+    assert w["headline"] == "Aapke hisaab se ₹25,000 baaki hai."
+
+
+# --- final review fixes: the open read-back after a reload (M2) --------------------------------
+
+
+def test_deal_pakki_with_a_read_back_open_shows_it_again_with_the_tap(fresh_store):
+    s = session()
+    agree_deal(s)
+    first = say(s, "deal pakki")
+    w = say(s, "deal pakki")
+    assert w["event"] == "receipt_tap_needed"
+    assert w["receipt"]["tap"] is True and w["receipt"]["fingerprint"] == first["receipt"]["fingerprint"]
+    assert "salt" not in str(w)
