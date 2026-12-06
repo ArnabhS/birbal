@@ -1,7 +1,8 @@
 """Web search from Tavily, used by the agent's web_search tool when TAVILY_API_KEY is set.
 
-Only the cleaned search query is sent (agent.clean_search_query removes digits, the
-other side's name and anything past 120 characters): never audio, names or the user's
+Only the cleaned search query is sent (agent.clean_search_query removes the deal's
+people and terms, every number and number word, and anything past 120 characters):
+never audio, names or the user's
 amounts. Results are cached per query for an hour, in memory, and searches are capped
 per day (TAVILY_DAILY_SEARCHES, default 100) so the free plan (1,000 a month) lasts.
 On any error the search returns nothing; the log has the status, never the query
