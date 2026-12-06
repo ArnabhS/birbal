@@ -845,6 +845,26 @@ def merge_generic(current: list[dict], new: list[dict]) -> tuple[list[dict], lis
     return merged, changed
 
 
+# "Record দেখাতে বলিনি", "record nahi maanga", "I didn't ask for the record": a no next to
+# the word record means the user does not want it shown.
+RECORD_WORDS = frozenset({"record", "records", "रिकॉर्ड", "रिकार्ड", "রেকর্ড"})
+NEGATION_WORDS = frozenset({"nahi", "nahin", "nai", "mat", "not", "didnt", "dont", "never",
+                            "नहीं", "नही", "मत", "না", "বলিনি", "চাইনি"})
+_CLAUSE_END = re.compile(r"[,.;!?।|]")
+
+
+def record_declined(phrase: str | None, window: int = 4) -> bool:
+    """A negation within `window` words of "record", in the same clause."""
+    text = (phrase or "").lower().replace("'", "").replace("\u2019", "")
+    for clause in _CLAUSE_END.split(text):
+        words = kind_words(clause)
+        spots = [i for i, w in enumerate(words) if w in RECORD_WORDS]
+        if any(w in NEGATION_WORDS and any(abs(i - r) <= window for r in spots)
+               for i, w in enumerate(words)):
+            return True
+    return False
+
+
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
                phrase: str | None = None, allowed: set[float] | None = None, earlier: str = ""):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
@@ -1230,9 +1250,12 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         say the deal is final yourself; make the receipt. Receipts work only for loans for
         now: for another kind of deal make_receipt shows a card saying so. yes / no: an answer to what Birbal is waiting for. log_payment: the user
         paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
-        claims (`amount` owed, or `rate`) with the receipt. play_receipt, show_record.
-        Shows the result on screen."""
+        claims (`amount` owed, or `rate`) with the receipt. play_receipt. show_record:
+        only when the user asks to see their record or past deals; never when they say
+        they didn't ask for it or don't want it. Shows the result on screen."""
         log("deal_book", action=action, amount=amount, rate=rate)
+        if action == "show_record" and record_declined(phrase):
+            return {"note": "the user said they don't want the record: show nothing, say nothing"}
         mem = session.setdefault("memory", {})
         if action in ("yes", "no"):
             if mem.get("flow"):
