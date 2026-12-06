@@ -84,7 +84,8 @@ def numbers_of(deal: dict) -> set[float]:
 def _term_numbers(deal: dict) -> set[float]:
     """The numeric values of the deal's generic terms."""
     return {float(t["value"]) for t in (deal.get("terms") or [])
-            if isinstance(t, dict) and isinstance(t.get("value"), (int, float))
+            if isinstance(t, dict) and not t.get("unverified")
+            and isinstance(t.get("value"), (int, float))
             and not isinstance(t.get("value"), bool)}
 
 
@@ -592,6 +593,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         if wants_generic and not all_kinds_on():
             generic_note = "only loans are saved for now; say nothing about the other terms"
             generic_in, unclear_in, kind_clean, side_clean = [], [], "", ""
+        for t in generic_in:  # a label is words the AI wrote: no digits on screen
+            t["label"] = _no_digits(t.get("label"), 40) or t["name"].replace("_", " ")
         if generic_in and phrase is not None:
             generic_in, dropped = check_generic_terms(generic_in, f"{earlier} {phrase}",
                                                       session["lang"], deal())
@@ -610,20 +613,21 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             merged["other_side"] = side_clean
         if generic_in:
             merged["terms"], generic_changed = merge_generic(merged.get("terms") or [], generic_in)
-        if unclear_in:
-            merged["unclear"] = [{"term": u["term"], "question": _no_digits(u["question"])}
-                                 for u in unclear_in if _no_digits(u["question"])]
+        unclear_clean = [{"term": u["term"], "question": _no_digits(u["question"])}
+                         for u in unclear_in if _no_digits(u["question"])]
+        if unclear_clean:
+            merged["unclear"] = unclear_clean
         elif generic_changed and merged.get("unclear"):
             merged["unclear"] = [u for u in merged["unclear"] if u["term"] not in generic_changed]
         session["deal"] = merged
         allowed.update(numbers_of(merged))
         generic_deal = merged.get("kind", "loan").lower() != "loan"
-        if changed:  # a repeat of known terms shows nothing again
+        if changed and not generic_deal:  # a repeat shows nothing; loan questions only for loans
             card = whisper_for_deal(merged, session["lang"]) or first_question(merged, session["lang"])
             if card:
                 cards["terms"] = card
-        if unclear_in and merged.get("unclear"):
-            question = merged["unclear"][0]["question"]
+        if unclear_clean:
+            question = unclear_clean[0]["question"]
             cards["terms"] = {"type": "question", "lang": session["lang"],
                               "headline": question, "spoken": question}
         needed = [] if generic_deal and not loan_terms else still_needed(merged)

@@ -1168,3 +1168,81 @@ def test_kind_and_other_side_lose_digits_and_are_cut(fresh_store, monkeypatch):
     tools["record_terms"].invoke({"kind": "vehicle 12 EMI " + "x" * 60, "other_side": "dealer 9"})
     assert session["deal"]["kind"] == ("vehicle  EMI " + "x" * 60)[:40].strip()
     assert session["deal"]["other_side"] == "dealer"
+
+
+# --- fix round 1 ---
+
+
+def _gen_session(lang="en", deal=None):
+    return {"id": "s", "owner": "o", "lang": lang, "deal": deal or {}, "memory": {}}
+
+
+def _term(name="stake", value=10, quote="ten percent", label="Stake", said_by="other", unit="percent"):
+    return {"name": name, "label": label, "value": value, "unit": unit, "said_by": said_by, "quote": quote}
+
+
+def test_term_label_has_no_digits(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="ten percent")}
+    tools["record_terms"].invoke({"kind": "equity", "terms": [_term(label="10% stake")]})
+    label = session["deal"]["terms"][0]["label"]
+    assert label and not any(c.isdigit() for c in label)
+    tools["record_terms"].invoke({"terms": [_term(name="board_fee", value=10, label="10", quote="ten percent")]})
+    assert session["deal"]["terms"][1]["label"] == "board fee"
+
+
+def test_unverified_terms_do_not_count_as_heard():
+    deal = {"kind": "x", "terms": [{"name": "t", "label": "T", "value": 50000, "unit": "rupees",
+                                    "said_by": "other", "quote": "q", "unverified": True}]}
+    assert agent.heard_inputs({"x": 50000}, "nothing here", "en", deal, allow_constants=False) == ["x"]
+
+
+def test_empty_unclear_keeps_stored_questions(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    stored = [{"term": "basis", "question": "Ask: pre or post money?"}]
+    session = _gen_session(deal={"kind": "equity", "unclear": list(stored)})
+    cards = {}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards, phrase="ten twenty")}
+    tools["record_terms"].invoke({"unclear": [{"term": "x", "question": "10 20"}]})
+    assert session["deal"]["unclear"] == stored and "terms" not in cards
+
+
+def test_switch_off_drops_generic_but_keeps_loan(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "loan")
+    session = _gen_session()
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {},
+                                                 phrase="twenty thousand at three percent per month")}
+    out = tools["record_terms"].invoke({
+        "kind": "equity", "principal": 20000, "rate_value": 3, "rate_basis": "percent",
+        "rate_period": "month", "period_said": "per month", "terms": [_term()],
+        "unclear": [{"term": "basis", "question": "Ask: which basis?"}]})
+    deal = session["deal"]
+    assert not {"kind", "terms", "unclear"} & set(deal)
+    assert deal["principal"] == 20000 and deal["rate_value"] == 3 and "note" in out
+
+
+def test_kind_loan_alone_saves_nothing_generic(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="hello")}
+    tools["record_terms"].invoke({"kind": "loan"})
+    assert "kind" not in session["deal"]
+
+
+def test_all_digit_kind_counts_as_not_given(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="hello")}
+    tools["record_terms"].invoke({"kind": "12345"})
+    assert "kind" not in session["deal"]
+
+
+def test_generic_only_deal_asks_no_loan_question(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    cards = {}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards, phrase="ten lakh for ten percent")}
+    out = tools["record_terms"].invoke({"kind": "equity investment", "terms": [
+        _term("investment", 1000000, "ten lakh", "Investment", unit="rupees"), _term()]})
+    assert cards == {} and out["complete"] and len(session["deal"]["terms"]) == 2
