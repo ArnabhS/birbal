@@ -12,6 +12,7 @@ Session memory (per WebSocket connection):
 
 from __future__ import annotations
 
+import hmac
 import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 
@@ -20,7 +21,7 @@ from .parser import lexicon
 from .parser.numbers import find_numbers, join_phrases
 from .parser.terms import parse_terms
 from .parser.text import normalize, tokenize
-from .store import Store, now_iso, receipt_terms
+from .store import Store, new_fp_salt, now_iso, receipt_terms, terms_fingerprint
 
 PHRASES: dict[str, list[str]] = {
     "make_receipt": [
@@ -181,7 +182,8 @@ def receipt_view(receipt: dict, lang: str | None = None) -> dict:
     created = _parse_iso(receipt["created_at"]).date()
     date_text = whispers.format_date(created, lang)
     lines = whispers.MEMORY_TEMPLATES[lang]
-    short = receipt["fingerprint"][:8]
+    shown_fp = receipt.get("terms_fingerprint") or receipt["fingerprint"]
+    short = shown_fp[:8]
     share = (
         f"{lines['share_title']}, {date_text}\n{receipt['readback_text']}\n"
         f"{lines['share_confirmed']}\nFingerprint: {short}"
@@ -197,8 +199,9 @@ def receipt_view(receipt: dict, lang: str | None = None) -> dict:
         "user_confirmed_at": receipt["user_confirmed_at"],
         "created_at": receipt["created_at"],
         "date_text": date_text,
-        "fingerprint": receipt["fingerprint"],
+        "fingerprint": shown_fp,
         "fingerprint_short": short,
+        "status": receipt.get("status", "legacy"),
         "share_text": share,
         "whatsapp_url": "https://wa.me/?text=" + urllib.parse.quote(share),
     }
@@ -269,7 +272,8 @@ def _active_deal(store: Store, session: dict) -> dict | None:
 
 def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None, *,
            amount: float | None = None, rate: float | None = None,
-           yes: bool | None = None, again: bool = False) -> dict | None:
+           yes: bool | None = None, again: bool = False,
+           fingerprint: str | None = None) -> dict | None:
     """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
     Returns a whisper-like card (type "memory" or "question"), or None.
 
@@ -283,7 +287,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         mem.pop("pending_payment", None)
 
     if intent == "make_receipt":
-        return _start_receipt(session, again)
+        return _start_receipt(session, store, again)
     if intent == "receipt_confirming":
         return _confirming(text, session, store)
     if intent == "receipt_answer":  # the AI heard a yes or a no to the read-back
@@ -293,11 +297,9 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         if not yes:
             mem.pop("flow", None)
             return _line_card("receipt_editing", "editing", lang)
-        return _stamp(session, store, "user")
-    if intent == "tap_lender":
-        return _stamp(session, store, "lender")
+        return _tap_needed(session, store)  # a spoken yes never confirms
     if intent == "tap_user":
-        return _stamp(session, store, "user")
+        return _sign_by_tap(session, store, fingerprint)
     if intent == "show_record":
         return _line_card("show_record", "show_record", lang)
 
@@ -336,7 +338,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
     return None
 
 
-def _start_receipt(session: dict, again: bool = False) -> dict | None:
+def _start_receipt(session: dict, store: Store, again: bool = False) -> dict | None:
     """Read the terms back for the lender to confirm. A repeated "deal pakki" while
     Birbal is already waiting for the lender changes nothing (`again`, from the
     button, reads it back once more). Receipts are for loans only for now: a deal of
@@ -362,18 +364,27 @@ def _start_receipt(session: dict, again: bool = False) -> dict | None:
     display = whispers.readback(terms, lang)
     spoken_readback = whispers.readback(terms, lang, spoken=True)
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
+    # Each read-back has its own random salt, kept only server-side with the pending
+    # receipt; the fingerprint shown is what the borrower's three taps must carry.
+    salt = new_fp_salt()
+    fingerprint = terms_fingerprint(terms, display, lang, salt)
     session["memory"]["flow"] = {
         "terms": terms, "readback": display, "counterparty": deal.get("counterparty", ""),
-        # The borrower's "haan" after the read-back is the final yes and saves it. The
-        # lender's yes is recorded only if tapped ("Lender said yes"); it isn't awaited.
-        "lender_at": None, "user_at": None,
+        "lang": lang, "kind": deal.get("kind") or "loan", "salt": salt, "fingerprint": fingerprint,
     }
     return _card(
         "receipt_readback", lang, display,
         f"{templates['announce']} {spoken_readback} {templates['ask_user']}",
-        receipt={"terms": terms, "readback": display, "lender": False, "user": False},
+        receipt=_readback_receipt(session, store),
         lines=[templates["announce"], templates["ask_user"]],
     )
+
+
+def _next_version(session: dict, store: Store) -> int:
+    deal_id = session["memory"].get("receipt_deal_id")
+    if not deal_id or not store.deal(session["owner"], deal_id):
+        return 1
+    return max((r["version"] for r in store.receipts(deal_id)), default=0) + 1
 
 
 def _confirming(text: str, session: dict, store: Store) -> dict | None:
@@ -387,36 +398,54 @@ def _confirming(text: str, session: dict, store: Store) -> dict | None:
         # A changed number: back to the terms, then read them again.
         session["deal"] = merged
         mem.pop("flow", None)
-        return _start_receipt(session)
+        return _start_receipt(session, store)
     if _has(tokens, "reject"):
         mem.pop("flow", None)
         return _line_card("receipt_editing", "editing", lang)
     if _has(tokens, "confirm"):
-        return _stamp(session, store, "user")
+        return _tap_needed(session, store)  # a spoken yes never confirms
     return None
 
 
-def _stamp(session: dict, store: Store, who: str) -> dict | None:
+def _readback_receipt(session: dict, store: Store) -> dict:
+    """The pending read-back as the screen shows it (named fields only: never the salt)."""
+    flow = session["memory"]["flow"]
+    return {"terms": flow["terms"], "readback": flow["readback"], "lender": False, "user": False,
+            "fingerprint": flow["fingerprint"], "version": _next_version(session, store), "tap": True}
+
+
+def _tap_needed(session: dict, store: Store) -> dict:
+    """"Haan" is not enough: the borrower confirms with three taps on the screen. The card
+    carries the read-back again, so the tap button stays on screen."""
+    extra = {"receipt": _readback_receipt(session, store)} if session["memory"].get("flow") else {}
+    return _line_card("receipt_tap_needed", "tap_needed", session["lang"], **extra)
+
+
+def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict | None:
+    """The borrower's three taps. They must carry the fingerprint of the read-back showing
+    now; one from an older read-back (the terms changed since) gets the new read-back and
+    saves nothing. The lender signs later, on their own phone."""
     mem, lang = session["memory"], session["lang"]
     flow = mem.get("flow")
     if not flow:
         return None
-    flow[f"{who}_at"] = flow.get(f"{who}_at") or now_iso()
-    if not flow["user_at"]:  # the lender's yes was tapped: noted, still waiting for the borrower
-        return _card("receipt_confirm", lang, flow["readback"], "",
-                     receipt={"terms": flow["terms"], "readback": flow["readback"],
-                              "lender": bool(flow["lender_at"]), "user": False})
-    # The borrower said yes: save. A second receipt for a deal saved this session is a new
-    # version. The lender's time is empty unless their yes was tapped.
+    if not isinstance(fingerprint, str) or not hmac.compare_digest(
+            fingerprint.encode(), str(flow.get("fingerprint", "")).encode()):
+        again = _start_receipt(session, store, again=True)
+        display, spoken = whispers.memory_line("stale_version", lang)
+        if again is None or again.get("event") != "receipt_readback":
+            return _card("receipt_stale", lang, display, spoken)
+        return _card("receipt_stale", lang, display, f"{spoken} {again['speak']}",
+                     receipt=again["receipt"], lines=again["lines"])
     deal_id = mem.get("receipt_deal_id")
     if not deal_id or not store.deal(session["owner"], deal_id):
-        deal_id = store.create_deal(session["owner"], flow["counterparty"], lang)
-    receipt = store.add_receipt(deal_id, flow["terms"], flow["readback"], lang,
-                                flow["lender_at"] or "", flow["user_at"])
+        deal_id = store.create_deal(session["owner"], flow["counterparty"], flow["lang"])
+    receipt = store.save_user_signed(deal_id, flow["terms"], flow["readback"], flow["lang"],
+                                     kind=flow["kind"], salt=flow["salt"])
     mem.pop("flow", None)
     mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
-    display, spoken = whispers.memory_line("saved", lang)
-    return _card("receipt_saved", lang, display, spoken, receipt=receipt_view(receipt, lang))
+    display, spoken = whispers.memory_line("user_signed", lang)
+    return _card("receipt_user_signed", lang, display, spoken, receipt=receipt_view(receipt, lang))
 
 
 def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:

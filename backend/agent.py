@@ -1978,8 +1978,10 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         """The user's saved deals. make_receipt: when they agree on the terms ("deal pakki",
         "final", "done", "save karo"), read back the terms for the borrower to confirm. Never
         say the deal is final yourself; make the receipt. Receipts work only for loans for
-        now: for another kind of deal make_receipt shows a card saying so. yes / no: an answer to what Birbal is waiting for. log_payment: the user
-        paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
+        now: for another kind of deal make_receipt shows a card saying so. yes / no: an answer
+        to what Birbal is waiting for; a yes to the receipt read-back never confirms it, it
+        shows the instruction to tap three times, which only the user's taps on the screen do.
+        log_payment: the user paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt. show_record:
         only when the user asks to see their record or past deals; never when they say
         they didn't ask for it or don't want it. Shows the result on screen."""
@@ -2001,7 +2003,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         card = memory.handle(intent, "", session, store, amount=amount, rate=rate,
                              yes=action == "yes" if action in ("yes", "no") else None)
         if card is None and action == "make_receipt" and mem.get("flow"):
-            return {"note": "already read back; waiting for the lender's yes. Say nothing."}
+            return {"note": "already read back; waiting for the user's three taps. Say nothing."}
         if card is None:
             return {"note": "nothing to show; check what was asked"}
         cards[f"book:{action}"] = card
@@ -2074,7 +2076,7 @@ def receipt_if_closing(session: dict, store, phrase: str, cards: dict) -> None:
 def waiting_for(session: dict) -> str:
     mem = session.get("memory") or {}
     if mem.get("flow"):
-        return "Waiting for: the user to confirm the receipt read back.\n"
+        return "Waiting for: the user to tap three times to confirm the receipt read back.\n"
     if mem.get("pending_payment"):
         return "Waiting for: the other side to confirm the payment was received.\n"
     return ""

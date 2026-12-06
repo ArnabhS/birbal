@@ -23,6 +23,12 @@ def say(s, text):
     return run_live(s, text)["whisper"]
 
 
+def tap(s, store):
+    """The borrower's three taps on the read-back that is showing."""
+    fp = s["memory"]["flow"]["fingerprint"]
+    return memory.handle("tap_user", "", s, store, fingerprint=fp)
+
+
 def agree_deal(s):
     say(s, "Ramesh bhai, kitne paise doge?")
     w = say(s, "Bees hazaar, do rupaye sainkda mahina, das mahine.")
@@ -80,16 +86,19 @@ def test_receipt_announce_read_back_borrower_confirms_and_save(fresh_store):
     assert w["headline"] == "Toh tay hua: ₹20,000, 2 rupaye sainkda mahina, 10 mahine."
     assert w["speak"].startswith("Main yeh deal record kar raha hoon.")
     assert "20 hazaar rupaye" in w["speak"]
-    assert w["speak"].endswith("Sab sahi hai to aap haan boliye.")
-    # The borrower's "haan" after the read-back is the final yes; the lender's isn't awaited.
+    assert w["speak"].endswith("Sahi hai toh teen baar tap kariye.")
+    # Three taps, not a spoken haan, confirm; the lender's side comes later.
     assert w["receipt"]["lender"] is False and w["receipt"]["user"] is False
-    w = say(s, "Haan.")
-    assert w["event"] == "receipt_saved"
+    assert w["receipt"]["tap"] is True and w["receipt"]["version"] == 1
+    assert len(w["receipt"]["fingerprint"]) == 64 and "salt" not in str(w)
+    w = tap(s, fresh_store)
+    assert w["event"] == "receipt_user_signed"
     r = w["receipt"]
     assert r["version"] == 1 and len(r["fingerprint"]) == 64
     assert r["whatsapp_url"].startswith("https://wa.me/?text=")
     assert "Udhaar lene wale ne haan kaha." in r["share_text"]
     assert r["user_confirmed_at"] and r["lender_confirmed_at"] == ""
+    assert not {"fp_salt", "share_token", "signatures"} & set(r)
     assert "contract" not in r["share_text"].lower()
     deals = fresh_store.deals("owner-test-1")
     assert [d["counterparty"] for d in deals] == ["Ramesh"]
@@ -123,14 +132,94 @@ def test_changed_number_reads_the_terms_again():
     assert w["receipt"]["lender"] is False
 
 
-def test_lender_tap_is_noted_but_the_borrowers_yes_saves(fresh_store):
-    s = session()
-    agree_deal(s)
-    say(s, "deal pakki")
-    w = memory.handle("tap_lender", "", s, fresh_store)
-    assert w["event"] == "receipt_confirm" and w["receipt"]["lender"] is True
-    w = memory.handle("tap_user", "", s, fresh_store)
-    assert w["event"] == "receipt_saved" and w["receipt"]["lender_confirmed_at"]
+TERMS = {"principal": 20000, "rate_value": 2, "rate_basis": "per_hundred", "rate_period": "month",
+         "duration_months": 10}
+
+
+def tap_session():
+    return {"id": "s", "owner": "o", "lang": "hi-Latn", "memory": {}, "deal": dict(TERMS)}
+
+
+def test_spoken_haan_asks_for_the_triple_tap(fresh_store):
+    s = tap_session()
+    memory.handle("make_receipt", "", s, fresh_store)
+    card = memory.handle("receipt_confirming", "haan theek hai", s, fresh_store)
+    assert card["event"] == "receipt_tap_needed" and fresh_store.latest_deal("o") is None
+    assert s["memory"]["flow"]  # still waiting for the taps
+    card = memory.handle("receipt_answer", "", s, fresh_store, yes=True)
+    assert card["event"] == "receipt_tap_needed" and fresh_store.latest_deal("o") is None
+
+
+def test_triple_tap_with_the_shown_fingerprint_saves_borrower_only(fresh_store):
+    s = tap_session()
+    shown = memory.handle("make_receipt", "", s, fresh_store)["receipt"]["fingerprint"]
+    card = memory.handle("tap_user", "", s, fresh_store, fingerprint=shown)
+    assert card["event"] == "receipt_user_signed" and card["receipt"]["status"] == "borrower_only"
+    saved = fresh_store.latest_receipt(fresh_store.latest_deal("o")["id"])
+    assert saved["terms_fingerprint"] == shown and "flow" not in s["memory"]
+    assert [x["side"] for x in saved["signatures"]] == ["user"]
+
+
+def test_tap_on_an_old_version_is_refused(fresh_store):
+    s = tap_session()
+    old = memory.handle("make_receipt", "", s, fresh_store)["receipt"]["fingerprint"]
+    memory.handle("receipt_confirming", "nahi, pachchees hazaar", s, fresh_store)
+    card = memory.handle("tap_user", "", s, fresh_store, fingerprint=old)
+    assert card["event"] == "receipt_stale" and fresh_store.latest_deal("o") is None
+    assert card["receipt"]["tap"] is True and card["receipt"]["fingerprint"] != old
+    assert card["headline"].startswith("Naya version")
+
+
+def test_tap_without_a_fingerprint_or_a_read_back(fresh_store):
+    s = tap_session()
+    assert memory.handle("tap_user", "", s, fresh_store, fingerprint="a" * 64) is None
+    memory.handle("make_receipt", "", s, fresh_store)
+    assert memory.handle("tap_user", "", s, fresh_store)["event"] == "receipt_stale"
+    assert fresh_store.latest_deal("o") is None
+
+
+def test_each_read_back_has_its_own_salt_and_version_counts_up(fresh_store):
+    s = tap_session()
+    a = memory.handle("make_receipt", "", s, fresh_store)["receipt"]
+    salt = s["memory"]["flow"]["salt"]
+    again = memory.handle("make_receipt", "", s, fresh_store, again=True)["receipt"]
+    assert again["fingerprint"] != a["fingerprint"] and s["memory"]["flow"]["salt"] != salt
+    memory.handle("tap_user", "", s, fresh_store, fingerprint=again["fingerprint"])
+    s["deal"] = {**TERMS, "principal": 25000}
+    nxt = memory.handle("make_receipt", "", s, fresh_store)["receipt"]
+    assert nxt["version"] == 2
+    assert memory.handle("tap_user", "", s, fresh_store, fingerprint=nxt["fingerprint"])["receipt"]["version"] == 2
+
+
+def test_the_agent_hears_about_the_tap(fresh_store):
+    from backend import main
+
+    s = main.new_session("o")
+    s["deal"] = dict(TERMS)
+    fp = main.handle_message(s, {"type": "receipt"})["whisper"]["receipt"]["fingerprint"]
+    out = main.handle_message(s, {"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": fp})
+    assert out["whisper"]["event"] == "receipt_user_signed"
+    assert s["history"][-1][1].startswith("[event] The user confirmed version 1")
+    assert s["history"][-1][0] == "user"
+
+
+def test_a_failed_tap_tells_the_agent_nothing(fresh_store):
+    from backend import main
+
+    s = main.new_session("o")
+    s["deal"] = dict(TERMS)
+    main.handle_message(s, {"type": "receipt"})
+    main.handle_message(s, {"type": "confirm", "who": "user", "fingerprint": "f" * 64})
+    assert not s.get("history")
+
+
+def test_note_event_is_trimmed_like_other_history():
+    from backend import main
+
+    s = {"history": []}
+    for i in range(60):
+        main.note_event(s, f"e{i}")
+    assert len(s["history"]) == 2 * main.HISTORY_TURNS and s["history"][-1][1] == "[event] e59"
 
 
 def test_receipt_needs_complete_terms():
@@ -145,11 +234,11 @@ def test_receipt_needs_complete_terms():
 def test_receipt_again_in_same_session_adds_a_version(fresh_store):
     s = session()
     agree_deal(s)
-    for text in ("deal pakki", "haan"):
-        say(s, text)
+    say(s, "deal pakki")
+    tap(s, fresh_store)
     say(s, "teen rupaye sainkda mahina")
-    for text in ("deal pakki", "haan"):
-        w = say(s, text)
+    say(s, "deal pakki")
+    w = tap(s, fresh_store)
     assert w["receipt"]["version"] == 2
     (deal,) = fresh_store.deals("owner-test-1")
     assert [r["version"] for r in fresh_store.receipts(deal["id"])] == [1, 2]
@@ -161,8 +250,8 @@ def test_receipt_again_in_same_session_adds_a_version(fresh_store):
 def saved_deal_session():
     s = session()
     agree_deal(s)
-    for text in ("deal pakki", "haan"):
-        say(s, text)
+    say(s, "deal pakki")
+    tap(s, get_store())
     return s
 
 
@@ -219,14 +308,17 @@ def test_payment_with_no_deal_asks_to_save_one():
 # --- the full demo script ----------------------------------------------------------------
 
 
-def test_spoken_receipt_demo_script():
+def test_spoken_receipt_demo_script(fresh_store):
     script = next(s for s in load_scripts() if s["id"] == "5-spoken-receipt-bangla")
     s = session(script["lang"], owner="demo-script-owner")
     events = []
     for turn in script["turns"]:
-        w = run_live(s, turn["text"])["whisper"]
+        if turn.get("action") == "triple_tap":
+            w = tap(s, fresh_store)
+        else:
+            w = run_live(s, turn["text"])["whisper"]
         events.append(w and (w.get("event") or w["type"]))
-    assert events == [None, "whisper", "receipt_readback", "receipt_saved",
+    assert events == [None, "whisper", "receipt_readback", "receipt_user_signed",
                       "payment_logged", "payment_confirmed", "payment_logged", "balance", "mismatch"]
 
 
@@ -308,8 +400,12 @@ def test_receipt_button_and_taps_over_websocket():
         ws.receive_json()
         ws.send_json({"type": "receipt"})
         assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
-        ws.send_json({"type": "confirm", "who": "user"})
-        assert ws.receive_json()["whisper"]["event"] == "receipt_saved"
+        ws.send_json({"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": "0" * 64})
+        stale = ws.receive_json()["whisper"]
+        assert stale["event"] == "receipt_stale"
+        ws.send_json({"type": "confirm", "who": "user", "method": "triple_tap",
+                      "fingerprint": stale["receipt"]["fingerprint"]})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_user_signed"
 
 
 def test_deal_pakki_twice_reads_back_once_but_the_button_reads_again(fresh_store):
