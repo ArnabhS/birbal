@@ -44,8 +44,11 @@ CREATE TABLE IF NOT EXISTS receipts (
     status TEXT NOT NULL DEFAULT 'legacy',        -- legacy | borrower_only | signed_both | lender_refused
     kind TEXT NOT NULL DEFAULT 'loan',
     share_token TEXT NOT NULL DEFAULT '',
+    fp_salt TEXT NOT NULL DEFAULT '',             -- random per read-back, part of terms_fingerprint
     UNIQUE (deal_id, version)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS receipts_terms_fingerprint
+    ON receipts(terms_fingerprint) WHERE terms_fingerprint != '';
 CREATE TABLE IF NOT EXISTS signatures (
     id INTEGER PRIMARY KEY,
     receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
@@ -107,10 +110,16 @@ def fingerprint(terms: dict, readback: str, lender_at: str, user_at: str,
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def terms_fingerprint(terms: dict, readback: str, lang: str) -> str:
-    """SHA-256 of what the two sides agree to: the terms, the read-back and the language.
-    No timestamps, so the same agreement always has the same fingerprint."""
-    canonical = json.dumps({"terms": terms, "readback": readback, "lang": lang},
+def new_fp_salt() -> str:
+    return secrets.token_hex(16)
+
+
+def terms_fingerprint(terms: dict, readback: str, lang: str, salt: str) -> str:
+    """SHA-256 of what the two sides agree to: the terms, the read-back, the language and a
+    random salt made when the read-back starts. The salt makes the fingerprint unique to this
+    receipt (identical terms elsewhere differ) and stops guessing it from the terms. Callers
+    pass the same salt each time they recompute for one read-back."""
+    canonical = json.dumps({"terms": terms, "readback": readback, "lang": lang, "salt": salt},
                            sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -121,6 +130,7 @@ _RECEIPT_MIGRATIONS = (
     ("status", "TEXT NOT NULL DEFAULT 'legacy'"),
     ("kind", "TEXT NOT NULL DEFAULT 'loan'"),
     ("share_token", "TEXT NOT NULL DEFAULT ''"),
+    ("fp_salt", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -212,11 +222,13 @@ class Store:
     # --- two-sided signing ------------------------------------------------------------
 
     def save_user_signed(self, deal_id: int, terms: dict, readback: str, lang: str,
-                         kind: str = "loan") -> dict:
-        """Next receipt version, signed by the user (triple tap); the other side may sign later."""
+                         kind: str = "loan", salt: str | None = None) -> dict:
+        """Next receipt version, signed by the user (triple tap); the other side may sign later.
+        `salt` is the one made when this read-back started (a new one if not given)."""
         created = now_iso()
         kept = receipt_terms(terms)
-        tfp = terms_fingerprint(kept, readback, lang)
+        salt = salt or new_fp_salt()
+        tfp = terms_fingerprint(kept, readback, lang, salt)
         legacy_fp = fingerprint(kept, readback, "", created, created, lang)
         with self.lock, self.conn:
             version = self.conn.execute(
@@ -225,10 +237,10 @@ class Store:
             rid = self.conn.execute(
                 """INSERT INTO receipts (deal_id, version, terms_json, readback_text, lang,
                    lender_confirmed_at, user_confirmed_at, fingerprint, created_at,
-                   terms_fingerprint, status, kind, share_token)
-                   VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'borrower_only', ?, ?)""",
+                   terms_fingerprint, status, kind, share_token, fp_salt)
+                   VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'borrower_only', ?, ?, ?)""",
                 (deal_id, version, json.dumps(kept, ensure_ascii=False), readback, lang,
-                 created, legacy_fp, created, tfp, kind, secrets.token_urlsafe(16)),
+                 created, legacy_fp, created, tfp, kind, secrets.token_urlsafe(16), salt),
             ).lastrowid
             self.conn.execute(
                 "INSERT INTO signatures (receipt_id, side, method, signed_at)"
@@ -319,7 +331,13 @@ class Store:
         return self._receipt_by_id(row["id"]) if row else None
 
     def receipt_by_fingerprint(self, fp: str) -> dict | None:
-        return self._receipt_where("terms_fingerprint", fp)
+        """The one receipt with this fingerprint; None if none or (defence in depth) several."""
+        if not fp:
+            return None
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id FROM receipts WHERE terms_fingerprint = ? LIMIT 2", (fp,)).fetchall()
+        return self._receipt_by_id(rows[0]["id"]) if len(rows) == 1 else None
 
     def receipt_by_share_token(self, token: str) -> dict | None:
         return self._receipt_where("share_token", token)
