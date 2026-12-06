@@ -72,6 +72,12 @@ _DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x1
                       (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
                       (0xE0000, 0xE0FFF))
 _LINE_BREAKS = frozenset("\n\r\x85")
+# The punctuation the model may write; every other symbol goes (fail closed: a symbol that
+# looks blank, a separator from another script, an emoji). Not "_", "{" or "}" outside a
+# placeholder, so nothing written can join two numbers unseen.
+ALLOWED_PUNCTUATION = frozenset(".,!?;:'\"()-।॥₹%/—")
+_NAME_CHARS = str.maketrans("", "", "{}_")  # what a placeholder that never closed leaves
+_PLACEHOLDER_NAME = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ ")
 
 
 def _is_ignorable(c: str, category: str) -> bool:
@@ -81,45 +87,73 @@ def _is_ignorable(c: str, category: str) -> bool:
     return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
 
 
-def normalise_model_text(text: str, before: str = "") -> str:
-    """The model's text with one set of separators: plain space, newline and punctuation.
-    Every invisible character goes (Unicode Cf and Default_Ignorable_Code_Point, the
-    joiners in Indian conjuncts too: fail closed); a combining mark on a digit (or on the
-    "}" a placeholder's figure will replace) goes; every other space (no-break, thin,
-    tab...) is a plain space and every line separator a newline; other control characters
-    go; and a run of spaces is one (a newline wins). `before` is the text that came just
-    before, already normalised, so a token's first character is judged in context."""
-    out: list[str] = []
-    prev = before[-1:]
-    base = next((c for c in reversed(before) if unicodedata.category(c)[0] != "M"), "")
-    for c in text:
-        category = unicodedata.category(c)
-        if _is_ignorable(c, category):
-            continue
-        if c in _LINE_BREAKS or category in ("Zl", "Zp"):
-            c = "\n"
-        elif category == "Zs" or c in "\t\x0b\x0c":
-            c = " "
-        elif category == "Cc":
-            continue
-        elif category[0] == "M":
-            if base == "}" or (base and _is_digit(base)):
+def _is_kept_letter(category: str) -> bool:
+    """A letter; not a modifier letter (Lm: "ʼ", "ˈ"), which only looks like punctuation."""
+    return category[0] == "L" and category != "Lm"
+
+
+class ModelTextNormaliser:
+    """One pass over the model's text as it streams in, keeping only an allowlist: letters
+    and the marks on them (vowel signs, viramas), digits in any script, plain space and
+    newline, and ALLOWED_PUNCTUATION. Everything else goes, so only plain spaces,
+    newlines and that punctuation separate anything.
+    - Invisible characters go (Unicode Cf and Default_Ignorable_Code_Point, the joiners
+      in Indian conjuncts too); a mark goes unless its base is a letter.
+    - Every other space (no-break, thin, tab...) is a plain space, every line separator a
+      newline, and a run of spaces is one (a newline wins).
+    - An apostrophe right after a digit goes ("1'600" is 1600, checked whole).
+    - "{name}" placeholders pass through whole (ASCII letters, digits, "_" inside); the
+      stream removes what is left of one that never closes (_NAME_CHARS)."""
+
+    def __init__(self) -> None:
+        self.prev = ""    # the last character let through
+        self.base = ""    # the last character let through that is not a mark
+        self.in_name = False  # inside "{...}": a placeholder name
+
+    def __call__(self, text: str) -> str:
+        out: list[str] = []
+        for c in text:
+            category = unicodedata.category(c)
+            if _is_ignorable(c, category):
                 continue
-        else:
-            base = c
-        if c in " \n" and prev in (" ", "\n"):
-            if c == "\n" and prev == " ":
-                if out:
-                    out[-1] = "\n"
-                else:
-                    out.append(c)  # the space went out with the last token
-                prev = "\n"
-            continue
-        if c in " \n":
-            base = c
+            if c in _LINE_BREAKS or category in ("Zl", "Zp"):
+                c, category = "\n", "Cc"
+            elif category == "Zs" or c in "\t\x0b\x0c":
+                c, category = " ", "Zs"
+            if self.in_name:
+                if c in _PLACEHOLDER_NAME or c == "}":
+                    self.in_name = c != "}"
+                    self._put(out, c)
+                    continue
+                self.in_name = False  # not a placeholder after all: judge it as text
+            if c == "{":
+                self.in_name = True
+                self._put(out, c)
+            elif c in " \n":
+                if self.prev in (" ", "\n"):
+                    if c == "\n" and self.prev == " ":
+                        if out:
+                            out[-1] = "\n"
+                        else:
+                            out.append(c)  # the space went out with the last token
+                        self.prev = self.base = "\n"
+                    continue
+                self._put(out, c)
+            elif category[0] == "M":
+                if _is_kept_letter(unicodedata.category(self.base) if self.base else "Cn"):
+                    out.append(c)
+                    self.prev = c
+            elif _is_kept_letter(category) or category == "Nd":
+                self._put(out, c)
+            elif c in ALLOWED_PUNCTUATION:
+                if c == "'" and self.base and (_is_digit(self.base) or self.base in "{}_"):
+                    continue
+                self._put(out, c)
+        return "".join(out)
+
+    def _put(self, out: list[str], c: str) -> None:
         out.append(c)
-        prev = c
-    return "".join(out)
+        self.prev = self.base = c
 
 
 def _is_word_char(c: str) -> bool:
@@ -478,21 +512,19 @@ class AnswerStream:
         # numbers and scale words that continue it (across spaces) are dropped.
         self.dropping = False
         self.drop_gap: str | None = None  # the spaces before what was dropped, to put back
-        self.normalised = ""  # the end of the model's text so far, normalised (context)
+        self.normalise = ModelTextNormaliser()
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
         # One normalising pass over everything the model writes, before any holding or
         # checking, so only plain spaces, newlines and punctuation separate anything.
-        chunk = normalise_model_text(chunk, self.normalised)
-        self.normalised = (self.normalised + chunk)[-8:]
-        self.pending += chunk
+        self.pending += self.normalise(chunk)
         display, sentences = "", []
         while self.pending:
             brace = self.pending.find("{")
             if brace == -1 or brace > 0:
                 text = self.pending if brace == -1 else self.pending[:brace]
                 self.pending = "" if brace == -1 else self.pending[brace:]
-                d, done = self._model_text(text)
+                d, done = self._model_text(text.translate(_NAME_CHARS))
                 display += d
                 sentences += done
                 continue
@@ -505,6 +537,10 @@ class AnswerStream:
             name = self.pending[1:close].strip()
             self.pending = self.pending[close + 1:]
             d, s = self.values.get(name, ("", ""))
+            if not d and not s:
+                # An unknown or empty placeholder ("{zz}", "{}") is not there: nothing is
+                # flushed, so "1{zz}600" is still one number, checked whole.
+                continue
             # A placeholder ends any number or currency word in progress: what is held is
             # checked and let go now, before the figure, never glued on after it. A held
             # amount that touches the figure across spaces ("1 {months}" would read 1 12,
@@ -515,9 +551,13 @@ class AnswerStream:
             pre, done = self._model_text("", final=True)
             display += pre
             sentences += done
+            # Two figures side by side never glue together: the space is decided for the
+            # screen and for speech each on its own ("12₹7,200" is spoken "12 7 hazaar").
             shown = self.display + display
             if d and shown and _is_digit(shown[-1]) and _is_digit(d[0]):
-                d, s = " " + d, " " + s  # two figures side by side never glue together
+                d = " " + d
+            if s and self.spoken_sentence and _is_digit(self.spoken_sentence[-1]) and _is_digit(s[0]):
+                s = " " + s
             display += d
             self.spoken_sentence += s
             self.after_money = name in MONEY_KEYS
@@ -528,7 +568,7 @@ class AnswerStream:
 
     def finish(self) -> tuple[str, list[str]]:
         tail = _strip_currency(self.money_tail)
-        leftover = tail + self.pending.replace("{", "").replace("}", "")
+        leftover = tail + self.pending.translate(_NAME_CHARS)
         self.pending = self.money_tail = ""
         self.after_money = False
         display, sentences = self._model_text(leftover, final=True)
@@ -1193,12 +1233,14 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         kept_in = []
         for t in generic_in:  # a label is words the AI wrote: no digits on screen
             t["label"] = _no_digits(t.get("label"), 40) or t["name"].replace("_", " ")
-            if t.get("unit") == "rupees" and currency is not None and code != "INR":
-                # "currency": USD for the call: a term said in rupees here is USD money.
-                if not code:
+            # A currency other than rupees, on the term or on the call: a term said "in
+            # rupees" is that money ("currency": USD).
+            given = t.get("currency") or currency
+            if t.get("unit") == "rupees" and given and currency_code(given) != "INR":
+                if not currency_code(given):
                     ignored.append(f"{t['name']}: currency must be an ISO 4217 code such as USD")
                     continue
-                t["unit"], t["currency"] = "money", code
+                t["unit"], t["currency"] = "money", currency_code(given)
             if t.get("unit") == "money":  # money keeps its currency; rupees are plain rupees
                 money_code = currency_code(t.get("currency") or currency)
                 if not money_code:
