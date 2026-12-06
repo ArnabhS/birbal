@@ -1,7 +1,14 @@
 // My deals: "your repayment record" and a passbook page per deal.
 
 import { t } from "../lib/i18n.js";
-import { inr } from "../lib/text.js";
+import { cx, inr } from "../lib/text.js";
+
+// Who has signed the latest receipt version (older receipts have no status to show).
+const SIGN_STATUS = {
+  signed_both: ["signedBoth", "border-bank text-bank"],
+  borrower_only: ["borrowerOnly", "border-ink-soft text-ink-soft"],
+  lender_refused: ["lenderRefused", "border-sindoor text-sindoor"],
+};
 
 function Stat({ label, value }) {
   return (
@@ -30,7 +37,8 @@ export function RecordPanel({ record, lang }) {
   );
 }
 
-export function DealPage({ deal, lang, onAskBalance, onPlay }) {
+export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
+  const status = SIGN_STATUS[deal.receipt?.status];
   const rows = deal.payments.slice().reverse();
   let running = deal.paid;
   return (
@@ -40,6 +48,13 @@ export function DealPage({ deal, lang, onAskBalance, onPlay }) {
         <span className="label tabular-nums">{deal.date_text}</span>
       </header>
       {deal.receipt && <p className="m-0 mb-2 mt-1 font-serif text-xl italic leading-snug">{deal.receipt.readback}</p>}
+      {status && (
+        <p className="m-0 mb-2">
+          <span className={cx("inline-block rounded-[3px] border-2 px-1.5 font-poster text-sm uppercase tracking-wide", status[1])}>
+            {t(lang, status[0])}
+          </span>
+        </p>
+      )}
       {deal.balance !== null && (
         <p className="m-0 mb-1.5 text-lg">
           {t(lang, "left")}:{" "}
@@ -80,12 +95,15 @@ export function DealPage({ deal, lang, onAskBalance, onPlay }) {
         {deal.receipt && (
           <button type="button" className="btn-quiet" onClick={() => onPlay(deal)}>{t(lang, "playReceipt")}</button>
         )}
+        {deal.receipt?.status === "borrower_only" && onNewQr && (
+          <button type="button" className="btn-quiet" onClick={() => onNewQr(deal)}>{t(lang, "newQr")}</button>
+        )}
       </div>
     </article>
   );
 }
 
-export function DealsScreen({ data, lang, reply, onAskBalance, onPlay }) {
+export function DealsScreen({ data, lang, reply, onAskBalance, onPlay, onNewQr }) {
   return (
     <section aria-labelledby="deals-title">
       <h2 id="deals-title" className="poster mb-4 mt-6 flex items-baseline text-[44px]">
@@ -95,7 +113,7 @@ export function DealsScreen({ data, lang, reply, onAskBalance, onPlay }) {
       {data && <RecordPanel record={data.record} lang={lang} />}
       <div className="grid gap-4">
         {data?.deals.map((deal) => (
-          <DealPage key={deal.id} deal={deal} lang={lang} onAskBalance={onAskBalance} onPlay={onPlay} />
+          <DealPage key={deal.id} deal={deal} lang={lang} onAskBalance={onAskBalance} onPlay={onPlay} onNewQr={onNewQr} />
         ))}
       </div>
     </section>
