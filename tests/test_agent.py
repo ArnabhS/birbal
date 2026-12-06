@@ -2105,10 +2105,14 @@ LIST_VALUES = {"interest": ("₹7,200", "7 hazaar 200 rupaye"), "bank_interest":
 
 @pytest.mark.parametrize("text,allowed,display,spoken", [
     # C1: a number held before a placeholder stays before it.
+    # A list number right before a placeholder ("1. {interest}") touches its figure across
+    # spaces, so it goes; both figures still show, each in its place.
     ("1. {interest} byaaj.\n2. {bank_interest} bank mein.", {1, 2, 7200, 1400},
-     "1. ₹7,200 byaaj.\n2. ₹1,400 bank mein.", "7 hazaar 200 rupaye byaaj. 1 hazaar 400 rupaye bank mein."),
-    ("kul 1 {months} mahine", {1, 12}, "kul 1 12 mahine", "kul 1 12 mahine"),
-    ("kul 5 {months} mahine", {12}, "kul  12 mahine", "kul  12 mahine"),
+     "₹7,200 byaaj.\n₹1,400 bank mein.", "7 hazaar 200 rupaye byaaj. 1 hazaar 400 rupaye bank mein."),
+    ("1. Byaaj {interest}.\n2. Bank {bank_interest}.", {1, 2, 7200, 1400},
+     "1. Byaaj ₹7,200.\n2. Bank ₹1,400.", "Byaaj 7 hazaar 200 rupaye. Bank 1 hazaar 400 rupaye."),  # "1." alone isn't spoken
+    ("kul 1 {months} mahine", {1, 12}, "kul 12 mahine", "kul 12 mahine"),
+    ("kul 5 {months} mahine", {12}, "kul 12 mahine", "kul 12 mahine"),
     # M1: the space after a money placeholder stays between the two figures.
     ("{interest} {months} mahine", {7200, 12}, "₹7,200 12 mahine", "7 hazaar 200 rupaye 12 mahine"),
     ("{interest} rupaye {months} mahine", {7200, 12}, "₹7,200 12 mahine", "7 hazaar 200 rupaye 12 mahine"),
@@ -2242,9 +2246,11 @@ def test_an_invisible_character_inside_a_scale_word_does_not_split_the_amount(sc
         assert not any(c.isdigit() for c in display), (pieces, display)
 
 
-def test_a_joiner_inside_an_ordinary_word_is_kept():
-    text = "র‍্যাব"  # ZWJ for the ya-phala form, no scale word
-    assert _stream([text])[0] == text
+def test_a_joiner_is_removed_even_inside_an_ordinary_word():
+    """Fail closed: every format character goes, the joiners in Indian conjuncts too (the
+    small change in how the word is drawn is accepted)."""
+    assert _stream(["র\u200d্যাব"])[0] == "র্যাব"
+    assert _stream(["क्\u200cष"])[0] == "क्ष"
 
 
 @pytest.mark.parametrize("text,allowed,display", [
@@ -2254,7 +2260,7 @@ def test_a_joiner_inside_an_ordinary_word_is_kept():
     ("kul {months}1 mahine", {12}, "kul 12 mahine"),
     ("kul {months}.5 mahine", {5, 12}, "kul 12 mahine"),
     ("kul 1 हज़ार{months} mahine", {1000, 12}, "kul 12 mahine"),
-    ("kul 1 {months} mahine", {1, 12}, "kul 1 12 mahine"),     # a space keeps them apart
+    ("kul 1 {months} mahine", {1, 12}, "kul 12 mahine"),       # a space doesn't keep them apart
     ("kul {months}. Phir 1 baar.", {1, 12}, "kul 12. Phir 1 baar."),
     ("{months}{months} mahine", {12}, "12 12 mahine"),          # two figures never glue
 ])
@@ -2264,10 +2270,76 @@ def test_a_model_digit_touching_a_placeholder_is_dropped(text, allowed, display)
         assert d == display, (pieces, d)
 
 
-@pytest.mark.parametrize("space", [" ", " ", " ", "　", " ", " ", " "])
-def test_every_non_ascii_space_between_digits_is_grouping(space):
+@pytest.mark.parametrize("space", ["\u2007", "\u2009", "\u202f", "\u3000", "\xa0", "\u2002",
+                                   "\u205f", "\t", " "])
+def test_every_space_between_digits_joins_them_into_one_amount(space):
+    """Every space becomes a plain one, and two digit runs one space apart are one amount:
+    kept only if the joined value is allowed, otherwise both go."""
     text = f"kul 1{space}600 rupaye"
     for pieces in _splits(text):
         display, _ = _stream(pieces, allowed={1, 600})
         assert not any(c.isdigit() for c in display), (pieces, display)
-    assert _stream([text], allowed={1600})[0] == "kul 1,600 rupaye"
+    assert _stream([text], allowed={1600})[0] == "kul 1 600 rupaye"
+
+
+# --- security review of round 2: one normalising pass, one boundary rule ----------------
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("a\u200bb\u00adc\u2060d\u034fe\ufe0ff\U000e0041g\u180eh\ufeffi", "abcdefghi"),  # ignorables, Cf
+    ("a\u00a0b\u2003c\td\u3000e", "a b c d e"),                                        # every space
+    ("a     b", "a b"),
+    ("a \n\n b", "a\nb"),
+    ("a\u2028b", "a\nb"),
+    ("a\x1fb\x00c", "abc"),                                                             # controls
+])
+def test_model_text_is_normalised_once(text, expected):
+    for pieces in _splits(text):
+        # A space already let go before a line break stays: "a \nb".
+        assert _stream(pieces)[0].replace(" \n", "\n") == expected, pieces
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # A grouping space no longer joins a model number to a figure.
+    ("kul {months}\u2009500 mahine", {12, 500, 12500}, "kul 12 mahine"),
+    ("kul 500\u202f{months} mahine", {12, 500, 50012}, "kul 12 mahine"),
+    ("kul {interest}\u00a05 baaki", {7200, 5}, "kul ₹7,200 baaki"),
+    ("kul {months}\t5 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul {months}\n5 mahine", {5, 12}, "kul 12\nmahine"),  # the line break stays
+    # Default-ignorable characters and marks on a digit don't separate it from a figure.
+    ("kul {months}\u034f5 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul {months}\ufe0f5 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul {months}\U000e01005 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul {months}\u03015 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul {months}\u20dd5 mahine", {5, 12}, "kul 12 mahine"),
+    ("kul 5\u0301{months} mahine", {5, 12}, "kul 12 mahine"),
+    ("kul 5\u0301 {months} mahine", {5, 12}, "kul 12 mahine"),
+    ("kul 5\u093e{months} mahine", {5, 12}, "kul 12 mahine"),
+    # A scale word on either side of a figure goes.
+    ("kul {interest} hazaar.", {7200}, "kul ₹7,200."),
+    ("kul {months} lakh mahine", {12}, "kul 12 mahine"),
+    ("kul {months} हज़ार mahine", {12}, "kul 12 mahine"),
+    ("kul {months} হাজারের mahine", {12}, "kul 12 mahine"),
+    ("kul {months} 5 hazaar mahine", {12, 5000}, "kul 12 mahine"),
+    ("kul lakh {months} mahine", {12}, "kul 12 mahine"),
+    ("kul 1 lakh {months} mahine", {12, 100000}, "kul 12 mahine"),
+    # Punctuation or an ordinary word ends the boundary.
+    ("kul {months}, 5 din", {5, 12}, "kul 12, 5 din"),
+    ("kul {months} mahine 5 din", {5, 12}, "kul 12 mahine 5 din"),
+    ("kul {months} lac", {12}, "kul 12 "),
+    ("kul {months} lack", {12}, "kul 12 lack"),
+    ("kul {months} hai.", {12}, "kul 12 hai."),
+    ("{interest} {months} mahine", {7200, 12}, "₹7,200 12 mahine"),
+])
+def test_model_text_touching_a_figure_across_spaces_has_no_number_or_scale_word(text, allowed, display):
+    for pieces in _splits(text):
+        d, _ = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+
+
+def test_a_letter_that_changes_length_in_lower_case_does_not_shift_a_scale_word():
+    """"İ" lower-cases to two characters; nothing may index the text by its lower case."""
+    text = "İİİİ kul 1 la\u200bkh 600 rupaye"
+    for pieces in _splits(text):
+        display, _ = _stream(pieces, allowed={1, 600, 100000})
+        assert not any(c.isdigit() for c in display), (pieces, display)

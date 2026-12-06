@@ -54,7 +54,8 @@ TEXT_KEYS = {"receipt_date"}
 
 # Digits in every script (Unicode Nd: Devanagari, Bengali, Gujarati, Tamil, Arabic-Indic,
 # full-width...): a number the model writes in any of them is checked.
-_MODEL_DIGITS = re.compile(r"\d+(?:[.,:/]\d+)*")
+# Two digit runs one space apart are one amount ("1 600" is 1,600): kept only if that is.
+_MODEL_DIGITS = re.compile(r"\d+(?:[.,:/ ]\d+)*")
 _SENTENCE_END = re.compile(r"[!?।]|\.(?!\d)")  # not the point in "2.5"
 
 
@@ -62,67 +63,62 @@ def _is_digit(c: str) -> bool:
     return unicodedata.category(c) == "Nd"
 
 
-def _is_grouping_space(c: str) -> bool:
-    """Any space but the plain one (thin, narrow, figure, no-break, ideographic...): between
-    two digits it groups them ("1 600" is 1,600), so it can't split an amount."""
-    return c != " " and unicodedata.category(c) == "Zs"
+# Default_Ignorable_Code_Point (Unicode DerivedCoreProperties) beyond the Cf characters:
+# the combining grapheme joiner, variation selectors, fillers and the like. Invisible,
+# so they could sit between a model's digit and a figure without showing.
+_DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
+                      (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+                      (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+                      (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+                      (0xE0000, 0xE0FFF))
+_LINE_BREAKS = frozenset("\n\r\x85")
 
 
-def _scale_word_insides(low: str) -> set[int]:
-    """Positions strictly inside a word in `low` (lower case, no format characters) that
-    is, holds or begins a scale word ("lakh", "hazaaron", "tho" with "usand" to come): a
-    format character there would split the word ("la<zero-width space>kh")."""
-    inside: set[int] = set()
-    i, n = 0, len(low)
-    while i < n:
-        if not _is_letter(low[i]):
-            i += 1
+def _is_ignorable(c: str, category: str) -> bool:
+    if category == "Cf":
+        return True
+    code = ord(c)
+    return any(low <= code <= high for low, high in _DEFAULT_IGNORABLE)
+
+
+def normalise_model_text(text: str, before: str = "") -> str:
+    """The model's text with one set of separators: plain space, newline and punctuation.
+    Every invisible character goes (Unicode Cf and Default_Ignorable_Code_Point, the
+    joiners in Indian conjuncts too: fail closed); a combining mark on a digit (or on the
+    "}" a placeholder's figure will replace) goes; every other space (no-break, thin,
+    tab...) is a plain space and every line separator a newline; other control characters
+    go; and a run of spaces is one (a newline wins). `before` is the text that came just
+    before, already normalised, so a token's first character is judged in context."""
+    out: list[str] = []
+    prev = before[-1:]
+    base = next((c for c in reversed(before) if unicodedata.category(c)[0] != "M"), "")
+    for c in text:
+        category = unicodedata.category(c)
+        if _is_ignorable(c, category):
             continue
-        j = i
-        while j < n and _is_letter(low[j]):
-            j += 1
-        word = low[i:j]
-        if any(w.startswith(word) or w in word for w in _SCALES_LOWER):
-            inside.update(range(i + 1, j))
-        i = j
-    return inside
-
-
-def _normalise_invisible(text: str) -> str:
-    """Invisible characters can't glue or split an amount. A format character (Unicode
-    Cf: zero-width space, joiners, word joiner, soft hyphen) stays only between two
-    letters or marks outside any scale word, where Indian scripts use it; anywhere else
-    it goes. Any space other than the plain one, between two digits, reads as digit
-    grouping ("1,600")."""
-    if not any(unicodedata.category(c) == "Cf" or _is_grouping_space(c) for c in text):
-        return text
-    n = len(text)
-    is_cf = [unicodedata.category(c) == "Cf" for c in text]
-    # The nearest character that is not a format character, on each side, and where each
-    # character sits in the text with every format character removed.
-    prev, nxt, at = [None] * n, [None] * n, [0] * n
-    last, count = None, 0
-    for i, c in enumerate(text):
-        prev[i], at[i] = last, count
-        if not is_cf[i]:
-            last, count = c, count + 1
-    last = None
-    for i in range(n - 1, -1, -1):
-        nxt[i] = last
-        if not is_cf[i]:
-            last = text[i]
-    inside = _scale_word_insides("".join(c for c, f in zip(text, is_cf) if not f).lower())
-    out = []
-    for i, c in enumerate(text):
-        if is_cf[i]:
-            if prev[i] is not None and nxt[i] is not None and _is_letter(prev[i]) \
-                    and _is_letter(nxt[i]) and at[i] not in inside:
-                out.append(c)
-        elif _is_grouping_space(c) and prev[i] is not None and nxt[i] is not None \
-                and _is_digit(prev[i]) and _is_digit(nxt[i]):
-            out.append(",")
+        if c in _LINE_BREAKS or category in ("Zl", "Zp"):
+            c = "\n"
+        elif category == "Zs" or c in "\t\x0b\x0c":
+            c = " "
+        elif category == "Cc":
+            continue
+        elif category[0] == "M":
+            if base == "}" or (base and _is_digit(base)):
+                continue
         else:
-            out.append(c)
+            base = c
+        if c in " \n" and prev in (" ", "\n"):
+            if c == "\n" and prev == " ":
+                if out:
+                    out[-1] = "\n"
+                else:
+                    out.append(c)  # the space went out with the last token
+                prev = "\n"
+            continue
+        if c in " \n":
+            base = c
+        out.append(c)
+        prev = c
     return "".join(out)
 
 
@@ -173,27 +169,23 @@ _INDIC_SCALES = sorted((w for w in SCALE_WORDS if not w.isascii()), key=len, rev
 # case ending ("হাজারের").
 _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
           + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
-_NUM = r"\d+(?:[.,]\d+)*"
+_NUM = r"\d+(?:[., ]\d+)*"
 _AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
 # A number held at the end of a token (a scale word or its next part may follow) is at
 # most this long. A longer chain of numbers is no real amount: it is dropped, never let go
 # unchecked, and so is a scale word or number arriving straight after it.
 MAX_NUMBER_TAIL = 64
-_CHAIN_MARKS = frozenset(".,:/")
-
-
-def _is_chain_char(c: str) -> bool:
-    """A digit in any script, or a mark inside a number ("20,000", "2.5")."""
-    return c in _CHAIN_MARKS or _is_digit(c)
+_CHAIN_MARKS = frozenset(".,:/")  # marks inside a number: "20,000", "2.5"
 _SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
 _SCALES_LOWER = sorted({w.lower() for w in SCALE_WORDS})
-_SPACE_RUN = re.compile(r"\s{2,}")
+_INDIC_SCALES_LOWER = [w for w in _SCALES_LOWER if not w.isascii()]
 
 
-def _collapse_spaces(text: str) -> str:
-    """Runs of spaces become one (a line break stays a line break), so padding can't
-    stretch an amount ("1 <100 spaces> हज़ार")."""
-    return _SPACE_RUN.sub(lambda m: "\n" if "\n" in m.group(0) else " ", text)
+def _may_be_scale_word(word: str) -> bool:
+    """`word` (lower case) is, or may still become, a scale word: "ha", "lakh", or an
+    Indian one with a case ending ("হাজারের")."""
+    return any(w.startswith(word) for w in _SCALES_LOWER) or any(
+        word.startswith(w) for w in _INDIC_SCALES_LOWER)
 
 
 def _is_letter(c: str) -> bool:
@@ -229,43 +221,95 @@ def _scale_at(text: str, start: int) -> int:
 
 
 def _amount_tail(text: str) -> int | None:
-    """Where a number that may still go on (a scale word or its next part to come)
-    starts at the end of `text`, or None. Scans back by hand, so it is linear in the
-    text (a regex anchored at the end could backtrack over the model's own digits)."""
+    """Where an amount that may still go on starts at the end of `text`, or None: its
+    first digit or scale word, followed only by numbers, scale words, spaces, and perhaps
+    a scale word in progress ("1 lakh 20 ha"). A bare scale word is held too, so a
+    placeholder arriving next can drop it ("lakh {interest}"). Scans back by hand, so it is
+    linear in the text (a regex anchored at the end could backtrack over the digits)."""
     j = len(text)
-    while j > 0 and _is_letter(text[j - 1]):  # a word in progress: "1 lakh 20 ha"
+    while j > 0 and _is_letter(text[j - 1]):  # a word in progress
         j -= 1
     word = text[j:].lower()
-    if word and not any(w.lower().startswith(word) for w in SCALE_WORDS):
+    if word and not _may_be_scale_word(word):
         return None
+    first = j if word else None
     k = j
     while k > 0:
-        if _is_chain_char(text[k - 1]) or text[k - 1].isspace():
+        c = text[k - 1]
+        if _is_digit(c):
+            k -= 1
+            first = k
+        elif c in _CHAIN_MARKS or c.isspace():
             k -= 1
         elif (n := _scale_before(text, k)):
             k -= n
+            first = k
         else:
             break
-    first = next((i for i in range(k, j) if _is_digit(text[i])), None)
     return first
 
 
-def _chain_end(text: str) -> int:
-    """End of the numbers, scale words and spaces at the start of `text` (trailing
-    spaces left out)."""
+def _touches_end(held: str) -> bool:
+    """`held` (an amount held at the end of the text), with only spaces after it, ends in
+    a digit, a number's mark or a scale word: a figure placed next would join it."""
+    rest = held.rstrip()
+    if not rest:
+        return False
+    if _is_digit(rest[-1]) or rest[-1] in _CHAIN_MARKS:
+        return True
+    j = len(rest)
+    while j > 0 and _is_letter(rest[j - 1]):
+        j -= 1
+    word = rest[j:].lower()
+    return word in _SCALES_LOWER or any(word.startswith(w) for w in _INDIC_SCALES_LOWER)
+
+
+_CLOSING = frozenset(".,!?;:।)")
+
+
+def _join_spaces(lead: str, rest: str) -> str:
+    """`lead` (spaces) and `rest` with the spaces where they meet as one."""
+    body = rest.lstrip()
+    gap = lead + rest[:len(rest) - len(body)]
+    return ("\n" if "\n" in gap else " " if gap else "") + body
+
+
+def _boundary_end(text: str, final: bool) -> tuple[int, bool]:
+    """How much of `text` (just after a placeholder's figure, or an over-long number that
+    was dropped) continues it: numbers and scale words across spaces, as (end, wait).
+    `wait` means what is left may still continue it once more text arrives (only spaces,
+    a "." that a digit may follow, a scale word in progress). Punctuation or any other
+    word ends it."""
     i = last = 0
-    while i < len(text):
-        if _is_chain_char(text[i]):
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if _is_digit(c):
             i += 1
             last = i
-        elif text[i].isspace():
+        elif c in _CHAIN_MARKS:
+            if i + 1 < n and _is_digit(text[i + 1]):
+                i += 1
+            elif i + 1 == n and not final:
+                return last, True
+            else:
+                break
+        elif c.isspace():
             i += 1
-        elif (n := _scale_at(text, i)):
-            i += n
+        elif _is_letter(c):
+            k = i
+            while k < n and _is_letter(text[k]):
+                k += 1
+            if (k == n and not final and k - i <= MAX_NUMBER_TAIL
+                    and _may_be_scale_word(text[i:k].lower())):
+                return last, True  # "la" may be "lakh" or "lack": wait
+            if not (m := _scale_at(text, i)):
+                break
+            i += m
             last = i
         else:
             break
-    return last
+    return last, i == n and not final
 
 
 def _scale_value(word: str) -> float:
@@ -307,7 +351,7 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
 def _to_number(text: str) -> float | None:
     """'23,600' -> 23600.0; digits in any script ("२०", "૨૦", "２０"). Dates and ratios -> None."""
     plain = "".join(str(unicodedata.digit(c)) if _is_digit(c) else c for c in text)
-    plain = plain.replace(",", "").rstrip(".")
+    plain = plain.replace(",", "").replace(" ", "").rstrip(".")
     if ":" in plain or "/" in plain:
         return None
     try:
@@ -430,10 +474,17 @@ class AnswerStream:
         self.after_percent = False  # "{annual_rate}%": the placeholder already has its "%"
         self.money_tail = ""
         self.digits_dropped = 0  # numbers the model wrote itself (removed)
-        self.drop_amount = False  # an over-long number was dropped: drop what continues it
-        self.touching = False  # the text so far ends in a placeholder's digit: no digit may follow
+        # The text so far ends in a placeholder's figure or a dropped over-long number:
+        # numbers and scale words that continue it (across spaces) are dropped.
+        self.dropping = False
+        self.drop_gap: str | None = None  # the spaces before what was dropped, to put back
+        self.normalised = ""  # the end of the model's text so far, normalised (context)
 
     def feed(self, chunk: str) -> tuple[str, list[str]]:
+        # One normalising pass over everything the model writes, before any holding or
+        # checking, so only plain spaces, newlines and punctuation separate anything.
+        chunk = normalise_model_text(chunk, self.normalised)
+        self.normalised = (self.normalised + chunk)[-8:]
         self.pending += chunk
         display, sentences = "", []
         while self.pending:
@@ -456,9 +507,9 @@ class AnswerStream:
             d, s = self.values.get(name, ("", ""))
             # A placeholder ends any number or currency word in progress: what is held is
             # checked and let go now, before the figure, never glued on after it. A held
-            # number that touches the figure ("1{months}" would read 112) is dropped.
-            held = _normalise_invisible(self.num_tail)
-            if d and held and not held[-1].isspace():
+            # amount that touches the figure across spaces ("1 {months}" would read 1 12,
+            # "lakh {interest}") is dropped.
+            if d and _touches_end(self.num_tail):
                 self.num_tail = ""
                 self.digits_dropped += 1
             pre, done = self._model_text("", final=True)
@@ -471,8 +522,7 @@ class AnswerStream:
             self.spoken_sentence += s
             self.after_money = name in MONEY_KEYS
             self.after_percent = d.endswith("%")
-            shown = self.display + display
-            self.touching = bool(shown) and _is_digit(shown[-1])
+            self.dropping, self.drop_gap = bool(d), None  # what follows may not continue the figure
         self.display += display
         return display, sentences
 
@@ -502,37 +552,29 @@ class AnswerStream:
         if self.after_percent and text:
             text = text[1:] if text.startswith("%") else text
             self.after_percent = False
-        text, self.num_tail = _collapse_spaces(_normalise_invisible(self.num_tail + text)), ""
-        while self.touching and text:
-            # Straight after a placeholder's figure: a number glued on ("{months}1",
-            # "{months}.5") would change it, so it goes, up to its last digit. Marks alone
-            # ("{months}.") wait to see whether a digit follows.
-            i = 0
-            while i < len(text) and _is_chain_char(text[i]):
-                i += 1
-            last_digit = max((k + 1 for k in range(i) if _is_digit(text[k])), default=0)
-            if last_digit:
+        text, self.num_tail = self.num_tail + text, ""
+        if self.dropping:
+            # Straight after a figure: a number or scale word that continues it, across
+            # spaces ("{months} 5", "{interest} hazaar", "{months}.5"), goes.
+            end, wait = _boundary_end(text, final)
+            if end:
                 self.digits_dropped += 1
-                text = text[last_digit:]
-                continue
-            if i and i == len(text) and not final:
-                self.num_tail = text  # "{months}," and then? wait for the next token
+                if self.drop_gap is None:  # the spaces before the first dropped piece stay
+                    self.drop_gap = text[:len(text) - len(text.lstrip())]
+                text = text[end:]
+            if wait:
+                self.num_tail = text  # only spaces, a "." or a scale word in progress: wait
                 return self._split("")
-            self.touching = False
-        if self.drop_amount:  # straight after a dropped number: its scale words and digits go too
-            rest = text[_chain_end(text):]
-            word = rest.strip().lower()
-            if not final and (not word or (_is_letter(word[0]) and rest == rest.rstrip() and all(
-                    _is_letter(c) for c in word) and any(w.lower().startswith(word) for w in SCALE_WORDS))):
-                self.num_tail = rest  # only spaces, or a scale word in progress: wait
-                return self._split("")
-            self.drop_amount = False
-            text = rest
+            if self.drop_gap is not None:
+                text = _join_spaces(self.drop_gap, text)
+            self.dropping, self.drop_gap = False, None
+            if text.lstrip()[:1] in _CLOSING:  # "{interest} hazaar." is "₹7,200.", not "₹7,200 ."
+                text = text.lstrip()
         start = None if final else _amount_tail(text)
         if start is not None:  # "23" now, ",600" or " हज़ार 600" in the next token
             if len(text) - start > MAX_NUMBER_TAIL:  # no real amount: drop it, never pass it on
                 self.digits_dropped += 1
-                self.drop_amount = True
+                self.dropping = True
                 text = text[:start]
             else:
                 self.num_tail, text = text[start:], text[:start]
