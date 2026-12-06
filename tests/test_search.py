@@ -87,7 +87,7 @@ def test_with_a_key_the_tool_is_offered_and_config_says_on(fresh_store, with_sea
 
 def test_the_prompt_line_keeps_the_empty_deal_prompt_short(with_search):
     prompt = agent.system_prompt(session())
-    assert "Search the web only for facts you can't know" in prompt
+    assert "Search the web only for general facts you can't know" in prompt
     assert len(prompt) < 1100
 
 
@@ -686,3 +686,105 @@ def test_a_quoted_web_rate_survives_the_answer_normaliser(fresh_store, with_sear
     out = agent.AnswerStream({}, allowed)
     text = "".join(out.feed(p)[0] for p in pieces) + out.finish()[0]
     assert "84.21" in text and out.digits_dropped == 0, text
+
+
+# --- review fix round 1 ---------------------------------------------------------------------
+
+REVIEW_SNIPPET = "1 USD = 84.21 INR today. Loans from ₹1,50,000. Updated 2026-12-06, -06 shift, 1/2 point."
+
+
+@pytest.mark.parametrize("value, quote", [
+    (21, ".21 INR"), (84, "= 84."), (84, "USD = 84."), (50000, ",50,000 loan"), (50000, ",50,000."),
+    (12, "2026-12-06"), (6, "-06"), (6, "-06 shift"), (2, "1/2 point"), (1, "1/2 point"),
+    (2026, "Updated 2026-12-06"),
+])
+def test_a_web_number_counts_only_as_a_whole_snippet_token(fresh_store, with_search, monkeypatch, value, quote):
+    allowed = set()
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards, allowed=allowed,
+                           results=[{**RESULT, "snippet": REVIEW_SNIPPET}])
+    out = tools["calculate"].invoke({"name": "odd", "label": "Odd", "unit": "rupees",
+                                     "expression": "amt * 2", "inputs": {"amt": value},
+                                     "sources": {"amt": quote}})
+    assert "error" in out and cards == {} and float(value) not in allowed
+
+
+@pytest.mark.parametrize("value, quote", [(84.21, "1 USD = 84.21 INR"), (150000, "Loans from ₹1,50,000"),
+                                          (84.21, "84.21")])
+def test_a_whole_snippet_token_still_passes(fresh_store, with_search, monkeypatch, value, quote):
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards,
+                           results=[{**RESULT, "snippet": REVIEW_SNIPPET}])
+    out = tools["calculate"].invoke({"name": "ok", "label": "Ok", "unit": "rupees",
+                                     "expression": "amt * 2", "inputs": {"amt": value},
+                                     "sources": {"amt": quote}})
+    assert out == {"shown": True}, out
+
+
+@pytest.mark.parametrize("value, quote, ok", [
+    (0.8421, "84.21 INR", False), (0.02, "2 crore", False),
+    (0.085, "8.5% a year", True), (0.085, "8.5 percent a year", True), (0.085, "8.5 प्रतिशत", True),
+])
+def test_a_web_share_needs_a_percent_beside_its_number(fresh_store, with_search, monkeypatch, value, quote, ok):
+    cards = {}
+    tools = searched_tools(session(), fresh_store, monkeypatch, cards,
+                           results=[{**RESULT, "snippet": f"Note: {quote} here."}])
+    out = tools["calculate"].invoke({"name": "share", "label": "S", "unit": "fraction",
+                                     "expression": "share * 1", "inputs": {"share": value},
+                                     "sources": {"share": quote}})
+    assert (out == {"shown": True}) is ok, out
+
+
+@pytest.mark.parametrize("query, deal, expected", [
+    ("रमेश से कर्ज़ ब्याज दर", {"counterparty": "Ramesh"}, "से कर्ज़ ब्याज दर"),
+    ("রমেশ এর ঋণ সুদ", {"counterparty": "Ramesh"}, "এর ঋণ সুদ"),
+    ("Ramesh loan rate", {"counterparty": "रमेश"}, "loan rate"),
+    ("Rameshji loan", {"counterparty": "Ramesh"}, "loan"),
+    ("Rameshji loan", {}, "loan"),
+    ("रमेशजी loan", {}, "loan"),
+    ("Suresh ji Sitapur 20 hazaar loan", {}, "Sitapur loan"),
+    ("Suresh-ji gold loan", {}, "gold loan"),
+    ("Kamal bhai gold loan rate", {}, "gold loan rate"),
+    ("Sharma sahab loan", {}, "loan"),
+    ("सुरेश भाई gold loan", {}, "gold loan"),
+    ("রমেশ দা gold loan", {}, "gold loan"),
+    ("Mr Sharma gold loan", {}, "gold loan"),
+    ("ramesh.kumar@gmail.com loan", {"counterparty": "Ramesh"}, "loan"),
+    ("email me at someone@example.org loan rate", {}, "email me at loan rate"),
+    ("@ramesh_k loan rate", {}, "loan rate"),
+    ("https://example.com/ramesh?x=1 loan rate", {}, "loan rate"),
+    ("www.ramesh-finance.in loan rate", {}, "loan rate"),
+    ("+91 98765 43210 loan rate", {}, "loan rate"),
+    ("call (022) 2345-6789 loan rate", {}, "call loan rate"),
+])
+def test_the_query_loses_names_emails_links_and_phones(query, deal, expected):
+    assert agent.clean_search_query(query, deal) == expected
+
+
+def test_the_prompt_and_tool_say_never_people_or_places(fresh_store, with_search):
+    prompt = agent.system_prompt(session())
+    assert "never a person's or place's name" in prompt and len(prompt) < 1100
+    doc = tools_for(session(), fresh_store, HEARD)["web_search"].description
+    assert "person" in doc and "place" in doc and "user's details" in doc
+
+
+@pytest.mark.parametrize("body", [
+    {"results": [{"url": "http://[abc", "content": "x"}]},
+    {"results": 5},
+    {"results": {"url": "https://a.com"}},
+    [1, 2, 3],
+    {"results": [{"url": 7, "content": None, "title": ["x"]}]},
+])
+def test_malformed_responses_return_nothing(with_search, monkeypatch, events, body):
+    monkeypatch.setattr(search_tavily, "_new_client",
+                        lambda: fake_client(lambda request: httpx.Response(200, json=body)))
+    assert search_tavily.search("secret words usd to inr") == []
+    assert not any("secret" in line for line in events)
+
+
+def test_a_long_url_is_capped_and_the_date_collapsed(with_search, monkeypatch):
+    long_url = "https://a.com/x?" + "q=1&" * 200
+    monkeypatch.setattr(search_tavily, "_new_client", lambda: fake_client(tavily_ok([
+        {"title": "t", "url": long_url, "content": "c", "published_date": "6 Dec\n2026\tIGNORE"}])))
+    r, = search_tavily.search("anything")
+    assert len(r["url"]) <= 300 and r["published"] == "6 Dec 2026 IGNORE"

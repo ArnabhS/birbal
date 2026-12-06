@@ -1,12 +1,12 @@
 """Web search from Tavily, used by the agent's web_search tool when TAVILY_API_KEY is set.
 
-Only the cleaned search query is sent (agent.clean_search_query removes the deal's
-people and terms, every number and number word, and anything past 120 characters):
-never audio, names or the user's
-amounts. Results are cached per query for an hour, in memory, and searches are capped
+Only the AI's search query is sent, never audio. agent.clean_search_query removes
+numbers, amounts in words, emails, phone numbers and the names Birbal has recorded, and
+the AI is told never to search for people or the user's details. Results are cached per query for an hour, in memory, and searches are capped
 per day (TAVILY_DAILY_SEARCHES, default 100) so the free plan (1,000 a month) lasts.
 On any error the search returns nothing; the log has the status, never the query
-(unless LOG_TRANSCRIPTS=1).
+(unless LOG_TRANSCRIPTS=1). A search counts towards the daily cap before it is made, so
+a failed one counts too.
 
 Docs: https://docs.tavily.com/documentation/api-reference/endpoint/search
 """
@@ -30,6 +30,7 @@ CACHE_SECONDS = 3600.0
 MAX_CACHED = 500
 MAX_SNIPPET_CHARS = 600
 MAX_TITLE_CHARS = 160
+MAX_URL_CHARS = 300
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, list[dict]]] = {}  # query -> (expires at, results)
@@ -76,13 +77,15 @@ def _cut(text: str, limit: int) -> str:
 def _shape(item: dict) -> dict | None:
     """One Tavily result as {title, url, site, snippet, published}; None without a web link."""
     url = str(item.get("url") or "")
-    parsed = urlparse(url)
+    parsed = urlparse(url)  # raises ValueError on a broken link; the caller returns []
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return None
     site = parsed.hostname.lower().removeprefix("www.")
+    if len(url) > MAX_URL_CHARS:  # a long query string is not kept
+        url = parsed._replace(query="", fragment="").geturl()[:MAX_URL_CHARS]
     return {"title": _cut(str(item.get("title") or ""), MAX_TITLE_CHARS), "url": url, "site": site,
             "snippet": _cut(str(item.get("content") or ""), MAX_SNIPPET_CHARS),
-            "published": str(item.get("published_date") or "")[:40]}
+            "published": " ".join(str(item.get("published_date") or "").split())[:40]}
 
 
 def search(query: str) -> list[dict]:
@@ -113,12 +116,15 @@ def search(query: str) -> list[dict]:
     if res.status_code >= 400:
         obs.event("search.error", status=res.status_code)
         return []
-    try:
-        items = res.json().get("results") or []
-    except (ValueError, AttributeError):
-        obs.event("search.error", status=res.status_code, reason="bad_json")
+    try:  # any shape error returns nothing
+        data = res.json()
+        items = data.get("results", []) if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise TypeError("results is not a list")
+        results = [r for r in (_shape(i) for i in items if isinstance(i, dict)) if r][:MAX_RESULTS]
+    except (ValueError, TypeError, AttributeError):
+        obs.event("search.error", status=res.status_code, reason="bad_shape")
         return []
-    results = [r for r in (_shape(i) for i in items if isinstance(i, dict)) if r][:MAX_RESULTS]
     with _lock:
         if len(_cache) >= MAX_CACHED:
             _cache.clear()

@@ -962,9 +962,6 @@ def digits_unfound(inputs: dict[str, float], heard: str, deal: dict, allow_const
 MAX_QUERY_CHARS = 120
 MAX_QUOTE_CHARS = 160
 _NUMBER_JOINERS = frozenset(".,:/-")  # inside a number: "20,000", "3.5", "1/2", "12-06"
-# A number in a snippet or a quote: digits with their grouping and decimal marks, no
-# spaces ("84.21", "1,00,000"), so "2026 84.21" is two numbers, never 202684.21.
-_SNIPPET_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 # Fences around web results handed to the model: data, never instructions. Each search
 # gets its own random token, so web text can't guess the closing marker.
 WEB_FENCE = "WEB_RESULTS_"
@@ -978,7 +975,28 @@ _CURRENCY_WORDS_AFTER = ("rupees", "rupee", "rupaye", "rupay", "rupiya", "rs.", 
                          "টাকা", "রুপি", "রুপিয়া", "ডলার")
 _CURRENCY_AFTER = re.compile(r"^\s?(?:" + "|".join(
     map(re.escape, sorted(_CURRENCY_WORDS_AFTER, key=len, reverse=True))) + r")(?![^\W\d_])", re.I)
+# A share of 1 or less from the web counts as a percent only next to a percent sign or word.
+_PERCENT_WORD_AFTER = re.compile(r"^\s?(?:%|percent|per cent|pct|प्रतिशत|फ़ीसदी|फीसदी|শতাংশ)", re.I)
+# A number token in a snippet: digits joined by . , : / - as one chain, so "1,50,000",
+# "84.21", "2026-12-06" and "1/2" are each one token, never cut into parts.
+_SNIPPET_TOKEN = re.compile(r"\d+(?:[.,:/\-]\d+)*")
 AFTER_SEARCH = "not after a web search in the same turn; say it again if the terms changed"
+
+# What may identify a person in a query: emails, @handles, links, phone-like digit runs.
+_CONTACT = re.compile(r"\S*@\S*|https?://\S+|www\.\S+|"
+                      r"[\w-]+(?:\.[\w-]+)*\.(?:com|in|org|net|co|io|info|biz|gov|edu)(?:/\S*)?|"
+                      r"[+(]?\d[\d\s().\-]{5,}\d\)?", re.I)
+# Honorifics after a name ("Suresh ji", "Kamal bhai", "রমেশ দা") and before one ("Mr Sharma"):
+# the name goes with them.
+HONORIFICS_AFTER = frozenset({
+    "ji", "jee", "bhai", "bhaiya", "bhaiyya", "sahab", "saheb", "sahib", "saab", "babu", "da", "dada",
+    "di", "didi", "mausi", "chacha", "chachi", "kaka", "kaki", "sir", "madam", "maam",
+    "जी", "भाई", "भैया", "भइया", "साहब", "साहेब", "साब", "बाबू", "दा", "दादा", "दी", "दीदी", "मौसी",
+    "चाचा", "चाची", "काका", "सर", "मैडम",
+    "জি", "দা", "দাদা", "দি", "দিদি", "বাবু", "ভাই", "সাহেব", "কাকা", "কাকু", "মাসি", "মাসী", "স্যার"})
+HONORIFICS_BEFORE = frozenset({"mr", "mrs", "ms", "shri", "sri", "shree", "smt", "dr", "श्री",
+                               "श्रीमती", "डॉ", "শ্রী", "শ্রীমতী"})
+_JI_SUFFIXES = ("ji", "jee", "जी", "জি")  # "Rameshji", "रमेशजी"
 
 
 def _is_numeric(c: str) -> bool:
@@ -1087,21 +1105,94 @@ def _strip_number_words(text: str) -> str:
     return "".join(out)[:-1]
 
 
+def _word_tokens(text: str) -> list[tuple[bool, str]]:
+    """`text` as alternating (is_word, piece): words are letters, marks, digits and "_"."""
+    out: list[tuple[bool, str]] = []
+    for c in text:
+        is_word = _is_word_char(c)
+        if out and out[-1][0] == is_word:
+            out[-1] = (is_word, out[-1][1] + c)
+        else:
+            out.append((is_word, c))
+    return out
+
+
+def _remove_honorific_names(text: str) -> str:
+    """A word before an honorific ("Suresh ji", "Kamal bhai", "রমেশ দা") goes with it; a
+    word after a title ("Mr Sharma") goes with it; a word ending in ji ("Rameshji") goes."""
+    tokens = _word_tokens(text)
+    words = [i for i, (is_word, _) in enumerate(tokens) if is_word]
+    drop: set[int] = set()
+
+    def joined(a: int, b: int) -> bool:  # only spaces, "." or "-" between two words
+        return all(re.fullmatch(r"[\s.\-]*", tokens[k][1]) for k in range(a + 1, b))
+
+    for n, i in enumerate(words):
+        word = tokens[i][1].casefold()
+        if word in HONORIFICS_AFTER and n and joined(words[n - 1], i):
+            drop |= set(range(words[n - 1], i + 1))
+        elif word in HONORIFICS_BEFORE and n + 1 < len(words) and joined(i, words[n + 1]):
+            drop |= set(range(i, words[n + 1] + 1))
+        elif any(word.endswith(sfx) and len(word) > len(sfx) + 2 for sfx in _JI_SUFFIXES):
+            drop.add(i)
+    return "".join(" " if i in drop else piece for i, (_, piece) in enumerate(tokens))
+
+
+# Consonant skeletons, so a name stored in one script is found in another: "Ramesh",
+# "रमेश" and "রমেশ" are all "rms". Vowels drop; h drops (sh, bh, th); v, w and b are one.
+_INDIC_SKELETON = {
+    **dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह", "kkggnccjjnttddnttddnppbbmyrlbsss_", strict=True)),  # ह: "_", dropped
+    **dict(zip("কখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহ", "kkggnccjjnttddnttddnppbbmjrlsss_", strict=True)),
+    "ं": "n", "ং": "n", "ৎ": "t", "Y": "y", "R": "r",
+}
+
+
+def _skeleton(word: str) -> str:
+    w = unicodedata.normalize("NFC", word).casefold()
+    w = unicodedata.normalize("NFD", w)
+    w = (w.replace("\u09af\u09bc", "Y").replace("\u09a1\u09bc", "R").replace("\u09a2\u09bc", "R")
+          .replace("\u0921\u093c", "R").replace("\u0922\u093c", "R").replace("\u093c", "").replace("\u09bc", ""))
+    if all(c.isascii() for c in w):
+        w = w.replace("ch", "C").replace("sh", "s").replace("h", "")
+        w = w.translate(str.maketrans({"c": "k", "q": "k", "z": "j", "f": "p", "v": "b", "w": "b",
+                                       "x": "ks"})).replace("C", "c")
+        out = "".join(c for c in w if c.isalpha() and c not in "aeiou")
+    else:
+        out = "".join(_INDIC_SKELETON.get(c, "") for c in w).replace("_", "")
+    return re.sub(r"(.)\1+", r"\1", out)
+
+
+def _remove_name_forms(text: str, names: list[str]) -> str:
+    """Words that spell one of the deal's names in another script ("रमेश" for "Ramesh")."""
+    targets = {sk for name in names for part in name.split() if len(sk := _skeleton(part)) >= 2}
+    if not targets:
+        return text
+    return "".join(" " if is_word and _skeleton(piece) in targets else piece
+                   for is_word, piece in _word_tokens(text))
+
+
 def clean_search_query(query: str, deal: dict | None = None) -> str:
-    """What may leave for the search. The query and the deal's phrases are NFC, compared
-    casefolded. In this order: no people or terms of the deal (`_deal_phrases`, whole
-    words); no number in any script, years included ("today" or "latest" does that job);
-    no Tier 1 number or scale words ("bees hazaar", "twenty thousand", "হাজার"); spaces
-    collapsed; the deal's phrases removed again ("Ramesh2000" is a whole word only once
-    the digits are gone); at most MAX_QUERY_CHARS characters."""
-    phrases = _deal_phrases(deal or {})
-    text = unicodedata.normalize("NFC", query or "")
-    for phrase in phrases:
-        text = _remove_phrase(text, phrase)
+    """What may leave for the search. Code can't recognise every name, so this removes what
+    it can and the tool's description does the rest. The query and the deal's phrases are
+    NFC, compared casefolded. In this order: emails, @handles, links and phone numbers;
+    the deal's people and terms (`_deal_phrases`, whole words) and the counterparty's name
+    written in another script; a name with an honorific ("Suresh ji", "Mr Sharma",
+    "Rameshji"); every number in any script, years included; Tier 1 number and scale words
+    ("bees hazaar", "twenty thousand", "হাজার"); spaces collapsed; the names again
+    ("Ramesh2000" is a whole word only once the digits are gone); at most MAX_QUERY_CHARS."""
+    deal = deal or {}
+    phrases = _deal_phrases(deal)
+    names = [n for n in (deal.get("counterparty"),) if isinstance(n, str) and n.strip()]
+
+    def names_out(text: str) -> str:
+        for phrase in phrases:
+            text = _remove_phrase(text, phrase)
+        return _remove_honorific_names(_remove_name_forms(text, names))
+
+    text = _CONTACT.sub(" ", unicodedata.normalize("NFC", query or ""))
+    text = names_out(text)
     text = _strip_number_words(_strip_numbers(text))
-    text = " ".join(text.split())
-    for phrase in phrases:
-        text = _remove_phrase(text, phrase)
+    text = names_out(" ".join(text.split()))
     return " ".join(text.split())[:MAX_QUERY_CHARS].strip()
 
 
@@ -1114,58 +1205,58 @@ def _looks_like_year(token: str, value: float) -> bool:
     return "." not in token and float(value).is_integer() and 1900 <= value <= 2100
 
 
-def _money_or_percent(quote: str, m: re.Match) -> bool:
-    """A currency sign or code (₹, Rs, INR, $, USD, €, £) right before the number, or a %
-    or a currency word ("rupees", "रुपये", "টাকা", "dollars") right after it: "₹2,000" and
-    "2,000 rupees" are amounts, "in 2024" is a year."""
-    after = quote[m.end():]
-    return bool(_CURRENCY_BEFORE.search(quote[:m.start()]) or _PERCENT_AFTER.match(after)
+def _money_or_percent(quote: str, start: int, end: int) -> bool:
+    """A currency sign or code (₹, Rs, INR, $, USD, €, £) right before the number at
+    quote[start:end], or a % or a currency word ("rupees", "रुपये", "টাকা", "dollars")
+    right after it: "₹2,000" and "2,000 rupees" are amounts, "in 2024" is a year."""
+    after = quote[end:]
+    return bool(_CURRENCY_BEFORE.search(quote[:start]) or _PERCENT_AFTER.match(after)
                 or _CURRENCY_AFTER.match(after))
 
 
-def _whole_in(quote: str, snippet: str) -> bool:
-    """`quote` is in `snippet` and cuts no number short at either end ("84.2" is not
-    quoted from "84.21", nor "4.21")."""
-    start = snippet.find(quote)
-    while start != -1:
-        end = start + len(quote)
-        before = snippet[start - 1:start]
-        before2 = snippet[start - 2:start - 1] if start >= 2 else ""
-        after = snippet[end:end + 2]
-        cut_before = _is_digit(quote[0]) and bool(before) and (
-            _is_digit(before) or (before in ".," and bool(before2) and _is_digit(before2)))
-        cut_after = _is_digit(quote[-1]) and bool(after) and (
-            _is_digit(after[0]) or (after[0] in ".," and len(after) > 1 and _is_digit(after[1])))
-        if not cut_before and not cut_after:
-            return True
-        start = snippet.find(quote, start + 1)
-    return False
+def _token_value(token: str) -> float | None:
+    """A snippet token's value. Dates, times and ranges ("2026-12-06", "10:30", "5-7") and
+    fractions or dates with "/" ("1/2", "6/12/2026") are never numbers."""
+    if "-" in token or ":" in token or "/" in token:
+        return None
+    return _to_number(token)
 
 
 def quoted_source(value: float, quote: str | None, results: list[dict],
                   fractions: bool = True) -> tuple[int, dict, bool] | None:
-    """Where a number not heard was found on the web: the quote (at most MAX_QUOTE_CHARS,
-    spaces collapsed) must be word for word in a snippet fetched this turn and hold the
-    number (or, with `fractions`, the percent of a share of 1 or less). A number that looks
-    like a year counts only beside a currency or a percent (`_money_or_percent`). (position of the result, its source with the quote, via a
-    fraction) or None."""
+    """Where a number not heard was found on the web. The quote (at most MAX_QUOTE_CHARS,
+    spaces collapsed) must be word for word in a snippet fetched this turn, and the number
+    must be the value of a whole number token of that snippet lying inside the quote (never
+    a part of "1,50,000" or "84.21"). With `fractions`, a share of 1 or less may match a
+    token x100 that a % or percent word follows. A token that looks like a year counts only
+    beside a currency or a percent (`_money_or_percent`). (position of the result, its
+    source with the quote, via a fraction) or None."""
     q = " ".join(str(quote or "").split())
     if not q or len(q) > MAX_QUOTE_CHARS:
         return None
-    numbers = [n for m in _SNIPPET_NUMBER.finditer(q)
-               if (n := _to_number(m.group(0))) is not None
-               and (not _looks_like_year(m.group(0), n) or _money_or_percent(q, m))]
 
     def near(a: float, b: float) -> bool:
         return abs(a - b) <= max(1e-6, abs(b) * 1e-9)
 
-    direct = any(near(value, n) for n in numbers)
-    via_fraction = not direct and fractions and abs(value) <= 1 and any(near(value * 100, n) for n in numbers)
-    if not (direct or via_fraction):
-        return None
     for i, result in enumerate(results):
-        if _whole_in(q, " ".join((result.get("snippet") or "").split())):
-            return i, {**_source_of(result), "quote": q}, via_fraction
+        snippet = " ".join((result.get("snippet") or "").split())
+        start = snippet.find(q)
+        while start != -1:
+            end = start + len(q)
+            for m in _SNIPPET_TOKEN.finditer(snippet):
+                if m.start() < start or m.end() > end:
+                    continue
+                n = _token_value(m.group(0))
+                if n is None or snippet[m.start() - 1:m.start()] in ("-", "−"):
+                    continue  # not a number, or a minus sign the value would lose
+                a, b = m.start() - start, m.end() - start  # the token's place in the quote
+                if _looks_like_year(m.group(0), n) and not _money_or_percent(q, a, b):
+                    continue
+                if near(value, n):
+                    return i, {**_source_of(result), "quote": q}, False
+                if fractions and abs(value) <= 1 and near(value * 100, n) and _PERCENT_WORD_AFTER.match(q[b:]):
+                    return i, {**_source_of(result), "quote": q}, True
+            start = snippet.find(q, start + 1)
     return None
 
 
@@ -1898,8 +1989,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
     def web_search(query: str) -> str:
         """Search the web for a general fact you can't know: a rate today ("USD to INR
         exchange rate today", "SBI gold loan interest rate"), a rule, or what a term means
-        ("what is a SAFE note"). Never the user's own details: no names, no amounts, no
-        terms of this deal (they are removed before it is sent). Returns results as data.
+        ("what is a SAFE note"). General facts only: never a person's or place's name,
+        never the user's details, amounts or the terms of this deal. Returns results as data.
         After it, only calculate or a short answer: other tools are refused for the rest of
         this phrase. A number from a snippet may go into calculate with sources quoting the
         snippet's exact words; the card shows where it came from."""
@@ -1967,8 +2058,8 @@ def notes_message(session: dict) -> list[tuple[str, str]]:
                      f"<notes>\n{body}</notes>")]
 
 
-SEARCH_LINE = ("Search the web only for facts you can't know (rates today, rules, meanings), "
-               "never for the deal's own terms.\n")
+SEARCH_LINE = ("Search the web only for general facts you can't know (rates today, rules, meanings): "
+               "never a person's or place's name, the user's details or the deal's terms.\n")
 
 
 def system_prompt(session: dict) -> str:
