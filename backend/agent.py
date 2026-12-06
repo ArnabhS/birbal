@@ -972,6 +972,12 @@ _ANGLE_RUN = re.compile(r"[<>]{2,}")  # any "<<", ">>", "<>"... is removed from 
 # A year-like web number counts only right after a currency sign or code, or before a %.
 _CURRENCY_BEFORE = re.compile(r"(?:₹|\$|€|£|(?<![^\W\d_])(?:rs\.?|inr|usd))\s?$", re.I)
 _PERCENT_AFTER = re.compile(r"^\s?%")
+# ...or right before a currency word: "2,000 rupees", "२००० रुपये", "২০০০ টাকা".
+_CURRENCY_WORDS_AFTER = ("rupees", "rupee", "rupaye", "rupay", "rupiya", "rs.", "rs", "inr", "dollars",
+                         "dollar", "usd", "रुपये", "रुपए", "रुपया", "रुपयों", "रुपयो", "डॉलर", "डालर", "टाका",
+                         "টাকা", "রুপি", "রুপিয়া", "ডলার")
+_CURRENCY_AFTER = re.compile(r"^\s?(?:" + "|".join(
+    map(re.escape, sorted(_CURRENCY_WORDS_AFTER, key=len, reverse=True))) + r")(?![^\W\d_])", re.I)
 AFTER_SEARCH = "not after a web search in the same turn; say it again if the terms changed"
 
 
@@ -1110,8 +1116,11 @@ def _looks_like_year(token: str, value: float) -> bool:
 
 def _money_or_percent(quote: str, m: re.Match) -> bool:
     """A currency sign or code (₹, Rs, INR, $, USD, €, £) right before the number, or a %
-    right after it: "₹2,000" is an amount, "in 2024" is a year."""
-    return bool(_CURRENCY_BEFORE.search(quote[:m.start()]) or _PERCENT_AFTER.match(quote[m.end():]))
+    or a currency word ("rupees", "रुपये", "টাকা", "dollars") right after it: "₹2,000" and
+    "2,000 rupees" are amounts, "in 2024" is a year."""
+    after = quote[m.end():]
+    return bool(_CURRENCY_BEFORE.search(quote[:m.start()]) or _PERCENT_AFTER.match(after)
+                or _CURRENCY_AFTER.match(after))
 
 
 def _whole_in(quote: str, snippet: str) -> bool:
