@@ -410,7 +410,7 @@ export function engineSummary(config, failedEngines, voiceFailed) {
   const chain = (config?.llm?.provider || "").split("+").filter(Boolean).map((n) => NAMES[n] || n);
   const ai = chain.length ? chain[0] + (chain.length > 1 ? ` (backup: ${chain.slice(1).join(", ")})` : "") : null;
   const short = { speechScribeShort: "ElevenLabs Scribe", speechWisprShort: "Wispr Flow", speechBrowserShort: "browser" };
-  return { speech, speechShort: short[speech], voice, ai,
+  return { speech, speechShort: short[speech], voice, ai, search: !!config?.search?.enabled,
     keysMissing: !s?.wispr && !s?.elevenlabs };
 }
 
@@ -434,6 +434,7 @@ export function DetailsSheet({ lang, summary, latency, onClose }) {
           {row(t("en", "speechLabel"), t("en", summary.speech))}
           {row(t("en", "voiceLabel"), t("en", summary.voice))}
           {row(t("en", "aiLabel"), summary.ai || t("en", "aiOffShort"))}
+          {row(t("en", "searchLabel"), t("en", summary.search ? "searchOn" : "searchOff"))}
           {row(t("en", "speedLabel"), latency === null ? "—" : duration(latency))}
         </dl>
         {(summary.keysMissing || !summary.ai) && <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", "keysHint")}</p>}

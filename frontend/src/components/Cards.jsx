@@ -62,14 +62,41 @@ export function UnverifiedChip({ lang }) {
   );
 }
 
+/** A number in this card was found on the web (a rate today), not heard. */
+export function WebChip({ lang }) {
+  return (
+    <span className="ml-2 inline-block rounded-full border border-bank px-2 py-px align-middle font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-bank">
+      {t(lang, "fromWeb")}
+    </span>
+  );
+}
+
+function webDate(published) {
+  if (!published) return "";
+  const date = new Date(published);
+  return Number.isNaN(date.getTime()) ? published.slice(0, 24)
+    : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** "Rate from example.com, 6 Dec 2026": where a web number came from, linked. */
+function WebSource({ source, lang }) {
+  const [before, after = ""] = t(lang, "webSource").split("{site}");
+  const date = webDate(source.published);
+  const site = /^https?:\/\//.test(source.url || "")
+    ? <a href={source.url} target="_blank" rel="noopener noreferrer" className="underline">{source.site}</a>
+    : source.site;
+  return <p className="m-0 mt-1 text-sm text-ink-soft">{before}{site}{after}{date && `, ${date}`}</p>;
+}
+
 /** A computed figure from the calculate tool: label, the number, and how it was worked out. */
 export function CalcCard({ card, lang }) {
   return (
     <section aria-live="polite" aria-atomic="true"
       className="pinned mt-5 px-4 pb-4 pt-3 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)] lg:px-5 lg:pb-5 lg:pt-4">
-      <p className="label">{card.label}{card.unverified && <UnverifiedChip lang={lang} />}</p>
+      <p className="label">{card.label}{card.unverified && <UnverifiedChip lang={lang} />}{card.source && <WebChip lang={lang} />}</p>
       <p className="poster m-0 mt-1 break-words text-[44px] leading-none text-sindoor motion-safe:animate-figure-in lg:text-5xl">{card.figure}</p>
       {card.formula && <p className="m-0 mt-2 font-serif text-lg italic leading-tight lg:text-xl">{card.formula}</p>}
+      {card.source?.site && <WebSource source={card.source} lang={lang} />}
     </section>
   );
 }
