@@ -960,6 +960,7 @@ def digits_unfound(inputs: dict[str, float], heard: str, deal: dict, allow_const
 # --- web search: the query that leaves, and numbers found in what came back -------------
 
 MAX_QUERY_CHARS = 120
+MAX_RAW_QUERY_CHARS = 500  # the model's query is cut to this before any cleaning, so it stays fast
 MAX_QUOTE_CHARS = 160
 _NUMBER_JOINERS = frozenset(".,:/-")  # inside a number: "20,000", "3.5", "1/2", "12-06"
 # Fences around web results handed to the model: data, never instructions. Each search
@@ -985,6 +986,7 @@ AFTER_SEARCH = "not after a web search in the same turn; say it again if the ter
 # What may identify a person in a query: emails, @handles, links, phone-like digit runs.
 _CONTACT = re.compile(r"\S*@\S*|https?://\S+|www\.\S+|"
                       r"[\w-]+(?:\.[\w-]+)*\.(?:com|in|org|net|co|io|info|biz|gov|edu)(?:/\S*)?|"
+                      r"\w+(?:\.\w+)*\.\w{2,}/\S+|"  # any domain with a path: t.me/…, wa.me/…
                       r"[+(]?\d[\d\s().\-]{5,}\d\)?", re.I)
 # Honorifics after a name ("Suresh ji", "Kamal bhai", "রমেশ দা") and before one ("Mr Sharma"):
 # the name goes with them.
@@ -996,7 +998,8 @@ HONORIFICS_AFTER = frozenset({
     "জি", "দা", "দাদা", "দি", "দিদি", "বাবু", "ভাই", "সাহেব", "কাকা", "কাকু", "মাসি", "মাসী", "স্যার"})
 HONORIFICS_BEFORE = frozenset({"mr", "mrs", "ms", "shri", "sri", "shree", "smt", "dr", "श्री",
                                "श्रीमती", "डॉ", "শ্রী", "শ্রীমতী"})
-_JI_SUFFIXES = ("ji", "jee", "जी", "জি")  # "Rameshji", "रमेशजी"
+# Honorifics glued to a name: "Rameshji", "Sureshbhai", "Hetalben", "रमेशजी", "सुरेशभाई".
+_JI_SUFFIXES = ("ji", "jee", "bhai", "bhaiya", "bhaiyya", "ben", "जी", "भाई", "भैया", "बेन", "জি")
 
 
 def _is_numeric(c: str) -> bool:
@@ -1118,21 +1121,26 @@ def _word_tokens(text: str) -> list[tuple[bool, str]]:
 
 
 def _remove_honorific_names(text: str) -> str:
-    """A word before an honorific ("Suresh ji", "Kamal bhai", "রমেশ দা") goes with it; a
-    word after a title ("Mr Sharma") goes with it; a word ending in ji ("Rameshji") goes."""
+    """A word before an honorific ("Suresh ji", "Kamal bhai", "রমেশ দা") goes with it; the
+    word after a title ("Mr Sharma"), and a capitalised one after that ("Mr Ramesh Sharma"),
+    go with it; a word with a glued honorific ("Rameshji", "Sureshbhai") goes."""
     tokens = _word_tokens(text)
     words = [i for i, (is_word, _) in enumerate(tokens) if is_word]
     drop: set[int] = set()
 
-    def joined(a: int, b: int) -> bool:  # only spaces, "." or "-" between two words
-        return all(re.fullmatch(r"[\s.\-]*", tokens[k][1]) for k in range(a + 1, b))
+    def joined(a: int, b: int) -> bool:  # only spaces, ".", "," or "-" between two words
+        return all(re.fullmatch(r"[\s.,\-]*", tokens[k][1]) for k in range(a + 1, b))
 
     for n, i in enumerate(words):
         word = tokens[i][1].casefold()
         if word in HONORIFICS_AFTER and n and joined(words[n - 1], i):
             drop |= set(range(words[n - 1], i + 1))
         elif word in HONORIFICS_BEFORE and n + 1 < len(words) and joined(i, words[n + 1]):
-            drop |= set(range(i, words[n + 1] + 1))
+            last = words[n + 1]
+            # "Mr Ramesh Sharma": a capitalised word after the first name goes too.
+            if n + 2 < len(words) and joined(last, words[n + 2]) and tokens[words[n + 2]][1][:1].isupper():
+                last = words[n + 2]
+            drop |= set(range(i, last + 1))
         elif any(word.endswith(sfx) and len(word) > len(sfx) + 2 for sfx in _JI_SUFFIXES):
             drop.add(i)
     return "".join(" " if i in drop else piece for i, (_, piece) in enumerate(tokens))
@@ -1189,7 +1197,9 @@ def clean_search_query(query: str, deal: dict | None = None) -> str:
             text = _remove_phrase(text, phrase)
         return _remove_honorific_names(_remove_name_forms(text, names))
 
-    text = _CONTACT.sub(" ", unicodedata.normalize("NFC", query or ""))
+    raw = (query or "")[:MAX_RAW_QUERY_CHARS]
+    # NFKC first, so a fullwidth "＠" or "．" reads as "@" or "." for the contact pass.
+    text = _CONTACT.sub(" ", unicodedata.normalize("NFC", unicodedata.normalize("NFKC", raw)))
     text = names_out(text)
     text = _strip_number_words(_strip_numbers(text))
     text = names_out(" ".join(text.split()))
@@ -1222,6 +1232,25 @@ def _token_value(token: str) -> float | None:
     return _to_number(token)
 
 
+def _plain_dashes(text: str) -> str:
+    """Every dash (Unicode Pd: ‐ ‒ – — …) and the minus sign as "-", one for one, so
+    "84.21–85" is one range token and "–5%" a minus."""
+    return "".join("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c for c in text)
+
+
+def _cut_before(snippet: str, start: int) -> bool:
+    """The token at `start` is not the whole number: a minus sign right before it (the
+    value would lose it), or a "." or "," right before it that does not follow a letter
+    (".5%" is 0.5, ",500" is part of something; "Rs.5,000" is fine)."""
+    before = snippet[start - 1:start]
+    if before == "-":
+        return True
+    if before in (".", ","):
+        prior = snippet[start - 2:start - 1] if start >= 2 else ""
+        return not (prior and _is_letter(prior))
+    return False
+
+
 def quoted_source(value: float, quote: str | None, results: list[dict],
                   fractions: bool = True) -> tuple[int, dict, bool] | None:
     """Where a number not heard was found on the web. The quote (at most MAX_QUOTE_CHARS,
@@ -1234,21 +1263,22 @@ def quoted_source(value: float, quote: str | None, results: list[dict],
     q = " ".join(str(quote or "").split())
     if not q or len(q) > MAX_QUOTE_CHARS:
         return None
+    q_dashed = _plain_dashes(q)
 
     def near(a: float, b: float) -> bool:
         return abs(a - b) <= max(1e-6, abs(b) * 1e-9)
 
     for i, result in enumerate(results):
-        snippet = " ".join((result.get("snippet") or "").split())
-        start = snippet.find(q)
+        snippet = _plain_dashes(" ".join((result.get("snippet") or "").split()))
+        start = snippet.find(q_dashed)
         while start != -1:
             end = start + len(q)
             for m in _SNIPPET_TOKEN.finditer(snippet):
                 if m.start() < start or m.end() > end:
                     continue
                 n = _token_value(m.group(0))
-                if n is None or snippet[m.start() - 1:m.start()] in ("-", "−"):
-                    continue  # not a number, or a minus sign the value would lose
+                if n is None or _cut_before(snippet, m.start()):
+                    continue  # not a number, or its start is not where the number starts
                 a, b = m.start() - start, m.end() - start  # the token's place in the quote
                 if _looks_like_year(m.group(0), n) and not _money_or_percent(q, a, b):
                     continue
@@ -1256,7 +1286,7 @@ def quoted_source(value: float, quote: str | None, results: list[dict],
                     return i, {**_source_of(result), "quote": q}, False
                 if fractions and abs(value) <= 1 and near(value * 100, n) and _PERCENT_WORD_AFTER.match(q[b:]):
                     return i, {**_source_of(result), "quote": q}, True
-            start = snippet.find(q, start + 1)
+            start = snippet.find(q_dashed, start + 1)
     return None
 
 
