@@ -58,10 +58,18 @@ def read(owner: str) -> list[str]:
     return [line[2:] for line in lines if line.startswith("- ")]
 
 
+_EVENT_MARK = re.compile(r"\[\s*event\b[^\]]*\]", re.IGNORECASE)
+
+
+def strip_event_marker(text: str) -> str:
+    """Heard words can never pose as an app event: any "[event ...]" is cut out."""
+    return _EVENT_MARK.sub("", text or "")
+
+
 def add(owner: str, note: str) -> list[str]:
     """Append one note (one line, trimmed); keeps the newest MAX_NOTES."""
     path = _path(owner)
-    text = _CONTROL.sub(" ", note or "").strip().lstrip("#-* ")[:MAX_NOTE_CHARS]
+    text = _CONTROL.sub(" ", strip_event_marker(note)).strip().lstrip("#-* ")[:MAX_NOTE_CHARS]
     if path is None or not text:
         return read(owner)
     notes = [n for n in read(owner) if n != text] + [text]

@@ -165,7 +165,8 @@ function Stamp({ label }) {
 }
 
 /** `r` is a draft being confirmed ({terms, readback, lender, user}) or a saved receipt. */
-export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay }) {
+// `openFp`: the fingerprint of the read-back that is waiting for taps; only its card has the button.
+export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp }) {
   return (
     <section aria-live="polite" className="pinned mt-5 px-4 pb-4 pt-3 motion-safe:animate-card-in lg:px-5 lg:pb-5 lg:pt-4">
       {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
@@ -178,7 +179,7 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
         {saved || r.user ? (
           <Stamp label={t(lang, "youYes")} />
         ) : (
-          onTap && r.tap && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
+          onTap && r.tap && r.fingerprint === openFp && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
             countWord={t(lang, "tapsCount")} onConfirm={() => onTap(r.fingerprint)} />
         )}
       </div>
@@ -201,13 +202,13 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
 }
 
 /** Deal-memory replies: receipt steps, balance, mismatch, payment questions. */
-export function MemoryCard({ whisper: w, lang, onTap, onPlay }) {
+export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp }) {
   if (w.event === "receipt_readback") {
-    return <ReceiptCard receipt={w.receipt} lang={lang} note={w.lines?.[0]} onTap={onTap} />;
+    return <ReceiptCard receipt={w.receipt} lang={lang} note={w.lines?.[0]} onTap={onTap} openFp={openFp} />;
   }
   // A spoken yes, or a tap on an older version: the read-back stays on screen with its button.
   if ((w.event === "receipt_tap_needed" || w.event === "receipt_stale") && w.receipt) {
-    return <ReceiptCard receipt={w.receipt} lang={lang} note={w.headline} onTap={onTap} />;
+    return <ReceiptCard receipt={w.receipt} lang={lang} note={w.headline} onTap={onTap} openFp={openFp} />;
   }
   if (w.event === "receipt_user_signed" || w.event === "play_receipt") {
     return (
@@ -267,7 +268,7 @@ export function AskCard({ ask, lang }) {
 }
 
 /** Whichever card a server reply calls for. Scrolls itself into view. */
-export function ReplyCard({ whisper, lang, latency, onTap, onPlay, still = false }) {
+export function ReplyCard({ whisper, lang, latency, onTap, onPlay, openFp, still = false }) {
   const ref = useRef(null);
   const key = whisper.type === "ask" ? `ask-${whisper.id}` : whisper;
   useEffect(() => {
@@ -277,7 +278,7 @@ export function ReplyCard({ whisper, lang, latency, onTap, onPlay, still = false
   }, [key]);
   return (
     <div ref={ref}>
-      {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} />}
+      {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} openFp={openFp} />}
       {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
       {whisper.type === "calc" && <CalcCard card={whisper} lang={lang} />}
       {(whisper.type === "whisper" || whisper.type === "question") && (

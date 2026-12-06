@@ -140,13 +140,13 @@ Graph state (TypedDict): `session_id, lang, mode ("live" | "ask" | "memory"), tr
 
 ### The spoken receipt (headline feature)
 
-Every agreed deal gets a receipt that both people hear and the borrower confirms (decided 29 Nov 2026: the borrower's "haan" after the read-back is the final yes).
+Every agreed deal gets a receipt that both people hear and the borrower confirms (decided 29 Nov 2026 that the borrower's yes after the read-back is final; changed 6 Dec 2026: that yes is three quick taps on the screen, never a spoken "haan"). The receipt is a record of what both people agreed.
 
 1. Trigger: the user says "deal pakki" / "save karo", or presses "Make receipt". Loans only for now: a deal of another kind gets "Receipts work for loans for now." (`receipt_loans_only`).
 2. Birbal announces the record aloud first: "Main yeh deal record kar raha hoon." Then it reads the terms back: "Toh tay hua: 20,000, 2 rupaye sainkda mahina, 10 mahine."
-3. It asks the borrower to confirm ("Sab sahi hai to aap haan boliye") and listens for one "haan" ("theek hai", "hā̃" in Bengali); an "I said yes" tap works too. The lender's yes isn't awaited; it is recorded only if tapped.
+3. It asks the borrower to confirm ("Sahi hai toh teen baar tap kariye"): three taps within 1,500 ms of each other on one button (`TripleTap`) are the final yes. A spoken "haan" or "theek hai" saves nothing: Birbal repeats the tap instruction (`receipt_tap_needed`). The tap carries the read-back's fingerprint; if the terms changed since (by voice or through the AI), the tap is refused and the new read-back is shown (`receipt_stale`). The lender signs later on their own phone (Round 3 signing), never by a spoken yes.
 4. Any "nahi" or a changed number goes back to editing the terms, then reads them again.
-5. On the borrower's yes, save a `receipt`: terms, the read-back text, the confirmation times (the borrower's; the lender's empty unless tapped), timestamp, language, and a SHA-256 fingerprint of all of those. Any later edit creates a new receipt version; the old one is kept.
+5. On the borrower's three taps, save a `receipt` (`save_user_signed`, status `borrower_only`): terms, the read-back text, the borrower's confirmation time (the lender's empty until they sign), timestamp, language, and a SHA-256 fingerprint made with a random salt that is new for each read-back. Any later edit creates a new receipt version; the old one is kept.
 6. "Send to lender": a `https://wa.me/?text=...` link with the receipt text in the deal's language. No WhatsApp API or key needed.
 7. Playback: "Receipt sunao" reads the receipt aloud with its date.
 
@@ -155,7 +155,7 @@ Privacy: the receipt stores text, never audio. Storing the confirmation audio wi
 ### Deal memory intents (rule-based first)
 
 - `make_receipt`: "deal pakki", "save karo", "receipt banao"
-- `confirm` / `reject`: "haan", "theek hai" / "nahi", "galat hai"
+- `confirm` / `reject`: "haan", "theek hai" / "nahi", "galat hai". While a receipt read-back is open, a spoken `confirm` only gets the tap instruction; `reject` or a changed number goes back to editing. The borrower's final yes is the triple tap (`tap_user`). A payment's "haan, mila" from the lender is still spoken.
 - `log_payment`: "aaj 2,000 diye", "600 de diye". If the lender is present, ask "Lender se poochho: mila?" and mark the payment `confirmed_by_lender` on their "haan".
 - `get_balance`: "kitna baaki hai", "kato baki" (Bengali)
 - `check_claim`: "woh bol raha hai 15,000 baaki" or "woh 3 rupaye bol raha hai" → compare with the receipt and the balance, then whisper both figures and the receipt date
@@ -321,7 +321,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **First visit:** "How Birbal helps" in three numbered steps, a phrase to try saying, and "Listen to a demo first".
 - **Deal sheet** ("Is deal mein"): a passbook entry with three ruled columns, Raqam / Byaaj (or Kist) / Muddat, filled as terms are heard. A term not heard yet shows "Abhi nahi suna"; an unclear one (no period) gets a haldi "?". It explains why Birbal asks.
 - **Latest whisper card** under the sheet, with how fast it came ("840 ms itne mein bataya"). Earlier whispers move into the **conversation** (Baatcheet), interleaved with what was said; last three shown, "Poori dekhein" for all.
-- **Receipt prompt** explains itself: "Deal pakki? Rasid banao. Aap haan bolenge to pakki."
+- **Receipt prompt** explains itself: "Deal pakki? Rasid banao. Aap teen baar tap karenge to pakki."
 - **Listen dock** fixed at the thumb above the tabs: one big button, a live mic level meter, the state ("Sun raha hoon…" / "Samajh raha hoon…") and a one-line engine label that opens **Details** (speech engine, voice, AI help, last whisper time, which keys to set). Technical labels live there, not on the main screen.
 - **Tabs:** Abhi ki deal / Meri deals / Demo.
 
@@ -333,7 +333,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Whisper:** the whisper card appears with one short reveal.
 - **Ask when unsure:** the card turns `--haldi` with the question in large type: "Poochho: mahine ka ya saal ka?" No number is shown.
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
-- **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Aap: haan") that stamps in when the borrower says yes, the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
+- **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Aap: pakka kiya") that stamps in after the borrower's three taps (the tap button shows only on the newest read-back), the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
 - **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI: OpenRouter (Groq backup)" or "AI key not set: rules only".
 - **AI answer:** a quiet card labelled "AI se jawab (Groq)" whose text fills in as it streams, with a cursor until it ends.

@@ -1740,6 +1740,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         else:
             merged.pop("unclear", None)
         session["deal"] = merged
+        memory.close_stale_flow(session)  # an open read-back no longer matches the deal
         allowed.update(numbers_of(merged))
         generic_deal = not is_loan_kind(merged.get("kind"))
         # A loan in another currency: no rupee cost card, no rupee questions.

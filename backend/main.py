@@ -384,18 +384,34 @@ def handle_and_save(session: dict, msg: dict) -> dict | None:
     return reply
 
 
+def clean_fingerprint(value) -> str | None:
+    """A fingerprint as the client sent it: lowercased, and only if it is 64 hex characters."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    return value if len(value) == 64 and all(c in "0123456789abcdef" for c in value) else None
+
+
 def remember(session: dict, role: str, text: str | None) -> None:
-    """Recent turns for the AI, so it doesn't ask what was already answered."""
+    """Recent turns for the AI, so it doesn't ask what was already answered. Any
+    "[event ...]" in heard words is cut out: only the app writes events (`note_event`)."""
+    _append_history(session, role, notes.strip_event_marker(text or ""))
+
+
+def _append_history(session: dict, role: str, text: str) -> None:
     if text and text.strip():
         history = session.setdefault("history", [])
         history.append((role, text.strip()[:MAX_UTTERANCE_CHARS]))
         del history[:-2 * HISTORY_TURNS]
 
 
+EVENT_MARK = "[event from the app, not speech]"
+
+
 def note_event(session: dict, text: str) -> None:
     """Tell the AI something that happened on the screen (not said aloud), as a line in
     the recent turns, e.g. that the user confirmed the receipt with three taps."""
-    remember(session, "user", f"[event] {text}")
+    _append_history(session, "user", f"{EVENT_MARK} {text}")
 
 
 def handle_message(session: dict, msg: dict) -> dict | None:
@@ -673,8 +689,8 @@ async def live_socket(websocket: WebSocket) -> None:
             value = raw_msg.get(field)
             if isinstance(value, (int, str)) and not isinstance(value, bool):
                 msg[field] = value if isinstance(value, int) else value[:32]
-        fp = raw_msg.get("fingerprint")
-        if isinstance(fp, str) and len(fp) == 64 and all(c in "0123456789abcdef" for c in fp):
+        fp = clean_fingerprint(raw_msg.get("fingerprint"))
+        if fp:
             msg["fingerprint"] = fp  # the read-back's fingerprint a triple tap carries
         if "text" in raw_msg:  # bounded once, before anything compares or merges it
             msg["text"] = str(raw_msg["text"])[:MAX_UTTERANCE_CHARS]
