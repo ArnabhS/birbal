@@ -68,3 +68,12 @@ def test_constant_only_calls_are_checked_too():
     assert not formula.constant_parts_ok("a * annualise(2, 12)")
     assert formula.constant_parts_ok("a * max(100, 365)")
     assert formula.constant_parts_ok("pmt(a / 12, 12, b)")
+
+
+def test_chained_constants_must_fold_to_a_conversion_factor():
+    ok = ["a / 100 * 12", "a * 12 / 100", "(1 + r) ** n", "p * r / 100 * m / 12", "1 - x / 100", "1 + r", "a * 100"]
+    bad = ["a * 100 * 100", "a * 365 * 52", "a + 100 + 100", "a / (100 * 100)"]
+    for expr in ok:
+        assert formula.constant_parts_ok(expr), expr
+    for expr in bad:
+        assert not formula.constant_parts_ok(expr), expr
