@@ -17,9 +17,20 @@ EXPECTED = {
 }
 
 
+def play_turn(session, turn):
+    """One script line through the live graph; a triple tap goes to the receipt, as the app does."""
+    from backend import memory
+    from backend.store import get_store
+
+    if turn.get("action") == "triple_tap":
+        fp = session["memory"]["flow"]["fingerprint"]
+        return memory.handle("tap_user", "", session, get_store(), fingerprint=fp)
+    return run_live(session, turn["text"])["whisper"]
+
+
 def play(script):
     session = {"id": "t", "owner": "owner-samples-1", "lang": script["lang"], "deal": {}, "memory": {}}
-    return [run_live(session, turn["text"])["whisper"] for turn in script["turns"]]
+    return [play_turn(session, turn) for turn in script["turns"]]
 
 
 def test_the_demo_scripts_load():
@@ -53,6 +64,8 @@ def test_user_questions_never_trigger_a_whisper_during_negotiation():
     for script in LIVE_SCRIPTS:
         session = {"id": "t", "owner": "owner-samples-2", "lang": script["lang"], "deal": {}, "memory": {}}
         for turn in script["turns"]:
+            if turn.get("action"):
+                continue
             out = run_live(session, turn["text"])
             if turn["speaker"] == "user" and turn["text"].endswith("?"):
                 assert out["whisper"] is None, (script["id"], turn["text"])
@@ -71,9 +84,9 @@ def test_home_tailoring_business_script():
 
     script = next(s for s in load_scripts() if s["id"] == "6-tailoring-business-hinglish")
     session = {"id": "t", "owner": "owner-tailoring-1", "lang": script["lang"], "deal": {}, "memory": {}}
-    cards = [run_live(session, turn["text"])["whisper"] for turn in script["turns"]]
+    cards = [play_turn(session, turn) for turn in script["turns"]]
     events = [c and (c.get("event") or c["type"]) for c in cards]
-    assert events == [None, "whisper", None, "whisper", "receipt_readback", "receipt_saved"]
+    assert events == [None, "whisper", None, "whisper", "receipt_readback", "receipt_user_signed"]
     assert cards[1]["headline"] == "115% saal" and "₹5,000 zyada" in cards[1]["lines"][0]
     assert cards[3]["headline"] == "61% saal" and "₹3,000 zyada" in cards[3]["lines"][0]
     assert cards[4]["headline"] == "Toh tay hua: ₹15,000, ₹450 har hafte, 40 kist."
@@ -138,3 +151,20 @@ def test_eval_found_figures_reads_labelled_results_and_fractions():
         "kept": {"value": 0.9, "label": "You keep", "unit": "fraction", "unverified": False},
         "old": 72}}
     assert sorted(ev.found_figures(deal, [])) == [72, 90, 11000000]
+
+
+def test_receipt_scripts_end_with_a_triple_tap_not_a_spoken_haan():
+    """The borrower's confirmation is three taps; a spoken yes no longer saves a receipt."""
+    checked = 0
+    for script in load_scripts():
+        turns = script["turns"]
+        reads_back = any("pakki" in t.get("text", "").lower() or "পাকা" in t.get("text", "") for t in turns)
+        if not reads_back:
+            continue
+        checked += 1
+        taps = [i for i, t in enumerate(turns) if t.get("action") == "triple_tap"]
+        assert len(taps) == 1 and turns[taps[0]]["speaker"] == "user", script["id"]
+        assert "text" not in turns[taps[0]]
+        assert not turns[taps[0] - 1].get("text", "").lower().startswith(("haan, sab", "হ্যাঁ, সব"))
+        assert all(t.get("action") in (None, "triple_tap") for t in turns), script["id"]
+    assert checked >= 3

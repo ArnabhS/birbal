@@ -22,7 +22,7 @@ import { pauseCloud, resumeCloud, speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const MEMORY_REFRESH = ["receipt_saved", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
+const MEMORY_REFRESH = ["receipt_user_signed", "payment_logged", "payment_confirmed", "payment_unconfirmed"];
 
 // The other person's role word: the lender in a loan, else what the server heard.
 function otherSideWord(deal, ui) {
@@ -109,6 +109,10 @@ export default function App() {
     return done;
   };
 
+  /** The borrower's three taps: the message carries the fingerprint of the read-back shown. */
+  const confirmByTaps = (fingerprint) =>
+    sendControl({ type: "confirm", who: "user", method: "triple_tap", fingerprint });
+
   /** Speak a whisper: the ElevenLabs voice when set up, else (or on failure) the
    *  browser's own voice. Resolves { startedAt } when done. */
   const speakWhisper = async (text, langCode, speakId) => {
@@ -181,6 +185,7 @@ export default function App() {
       done();
       return;
     }
+    if (w.receipt?.tap && w.receipt.fingerprint) io.current.readbackFingerprint = w.receipt.fingerprint;
     setReply({ whisper: w, screen: now.current.screen });
     setCards((c) => [...c, { key: `r${msg.id}-${c.length}`, whisper: w }]);
     // Earlier whispers stay in the conversation; only the latest gets the big card.
@@ -526,6 +531,16 @@ export default function App() {
     for (const [index, turn] of sample.turns.entries()) {
       await holdWhilePaused(run);
       if (io.current.demoRun !== run) return;
+      if (turn.action === "triple_tap") {
+        // The borrower taps three times: a pause so the button is seen, then the same
+        // message the button sends, with the fingerprint of the read-back on screen.
+        await sleep(1200);
+        await holdWhilePaused(run);
+        if (io.current.demoRun !== run) return;
+        await confirmByTaps(io.current.readbackFingerprint);
+        await sleep(350);
+        continue;
+      }
       if (!now.current.muted && canSpeak()) {
         await speakTurn(turn, index);
       } else {
@@ -552,7 +567,7 @@ export default function App() {
       whisper={reply.whisper}
       lang={ui}
       latency={latency}
-      onTap={(who) => sendControl({ type: "confirm", who })}
+      onTap={confirmByTaps}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
     />
   );
@@ -666,7 +681,7 @@ export default function App() {
       {allOpen && (
         <CardsSheet lang={ui} deal={deal} cards={cards} onClose={() => setAllOpen(false)}
           onNewDeal={() => { stopDemo(); newDeal(); }}
-          onTap={(who) => sendControl({ type: "confirm", who })}
+          onTap={confirmByTaps}
           onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (

@@ -25,7 +25,7 @@
     },
     {
       "speaker": "user",
-      "text": "Haan, sab sahi hai."
+      "action": "triple_tap"
     }
   ],
   "voices": {
