@@ -113,3 +113,18 @@ def test_history_is_capped():
         main.remember(session, "user", f"phrase {i}")
     assert len(session["history"]) == 2 * main.HISTORY_TURNS
     assert session["history"][-1] == ("user", "phrase 39")
+
+
+def test_the_read_back_survives_a_reload_and_the_tap_still_signs(fresh_store):
+    """The pending read-back (with its fingerprint and salt) is kept with the live session."""
+    from backend import memory
+
+    terms = {"principal": 20000, "rate_value": 2, "rate_basis": "per_hundred",
+             "rate_period": "month", "duration_months": 10}
+    s = {"id": "s", "owner": "live-owner-1", "lang": "hi-Latn", "memory": {}, "deal": dict(terms)}
+    fp = memory.handle("make_receipt", "", s, fresh_store)["receipt"]["fingerprint"]
+    fresh_store.save_live("live-owner-1", {"deal": s["deal"], "memory": s["memory"]})
+    back = fresh_store.load_live("live-owner-1", timedelta(hours=6))
+    s2 = {"id": "s2", "owner": "live-owner-1", "lang": "hi-Latn", **back}
+    card = memory.handle("tap_user", "", s2, fresh_store, fingerprint=fp)
+    assert card["event"] == "receipt_user_signed"

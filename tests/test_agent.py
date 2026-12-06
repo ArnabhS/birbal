@@ -12,7 +12,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
-from backend import agent, main
+from backend import agent, main, memory
 from backend.adapters import llm
 from backend.main import app
 
@@ -200,12 +200,18 @@ def test_receipt_and_payment_through_the_ai(fresh_store, monkeypatch):
     session = session_with_deal()
     turns = [
         ("deal pakki, likh lo", "make_receipt", {}, "receipt_readback"),
-        ("haan theek hai", "yes", {}, "receipt_saved"),
+        ("haan theek hai", "yes", {}, "receipt_tap_needed"),
+        ("[three taps]", None, {}, "receipt_user_signed"),
         ("aaj do hazaar diye", "log_payment", {"amount": 2000}, "payment_logged"),
         ("haan mil gaya", "yes", {}, "payment_confirmed"),
         ("woh pandrah hazaar bol raha hai", "check_claim", {"amount": 15000}, "mismatch"),
     ]
     for text, action, extra, event in turns:
+        if action is None:  # the borrower taps three times: no model, no spoken words
+            fp = session["memory"]["flow"]["fingerprint"]
+            card = memory.handle("tap_user", "", session, fresh_store, fingerprint=fp)
+            assert card["event"] == event
+            continue
         model = ScriptedModel(script=[tool_call("deal_book", {"action": action, **extra}),
                                       AIMessage(content="")])
         monkeypatch.setattr(llm, "chat_models", lambda m=model: [("groq", m)])
@@ -228,7 +234,8 @@ def test_prompt_is_short_and_says_what_is_awaited():
     assert len(prompt) < 1100 and "Waiting" not in prompt
     assert "money conversation" in prompt and "loan deal" not in prompt
     session["memory"]["flow"] = {"lender_at": None, "user_at": None}
-    assert "Waiting for: the user to confirm the receipt" in agent.system_prompt(session)
+    assert "Waiting for: the user to tap three times to confirm the receipt read back." \
+        in agent.system_prompt(session)
     session["memory"] = {"pending_payment": {"amount": 600}}
     assert "Waiting for: the other side to confirm the payment" in agent.system_prompt(session)
 
@@ -650,7 +657,7 @@ def test_yes_to_the_read_back_is_answered_without_the_ai(with_llm, monkeypatch):
         assert ws.receive_json()["whisper"]["event"] == "receipt_readback"
         out = say(ws, "हाँ, सही है।", 2)
     assert len(out) == 1 and out[0]["confidence"] == "memory"
-    assert out[0]["whisper"]["event"] == "receipt_saved" and model.calls == 1
+    assert out[0]["whisper"]["event"] == "receipt_tap_needed" and model.calls == 1
 
 
 def test_only_answers_to_a_waiting_question_skip_the_ai():

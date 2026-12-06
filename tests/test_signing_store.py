@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS payments (
 
 def test_user_signed_receipt_then_other_side_signs(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
-    r = fresh_store.save_user_signed(deal, TERMS, "Toh tay hua...", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "Toh tay hua...", "hi-Latn", salt=store_mod.new_fp_salt())
     assert r["status"] == "borrower_only" and r["terms_fingerprint"] == store_mod.terms_fingerprint(
         TERMS, "Toh tay hua...", "hi-Latn", r["fp_salt"])
     assert r["share_token"] and r["kind"] == "loan" and r["user_confirmed_at"] and r["fingerprint"]
@@ -66,13 +66,13 @@ def test_user_signed_receipt_then_other_side_signs(fresh_store):
 
 def test_refusal_sets_lender_refused(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
-    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
     assert fresh_store.sign_other(r["id"], r["terms_fingerprint"], "no", "R", "")["status"] == "lender_refused"
 
 
 def test_wrong_fingerprint_or_second_signature_is_refused(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
-    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
     with pytest.raises(ValueError):
         fresh_store.sign_other(r["id"], "0" * 64, "yes", "R", "")
     fresh_store.sign_other(r["id"], r["terms_fingerprint"], "no", "R", "")
@@ -82,7 +82,7 @@ def test_wrong_fingerprint_or_second_signature_is_refused(fresh_store):
 
 def test_sign_token_is_single_use_and_expires(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
-    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
     now = datetime(2026, 12, 6, tzinfo=timezone.utc)
     tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"], now=now)
     assert fresh_store.peek_sign_token(tok, now=now + timedelta(seconds=119))
@@ -93,7 +93,7 @@ def test_sign_token_is_single_use_and_expires(fresh_store):
 
 def test_lookups_and_owner(fresh_store):
     deal = fresh_store.create_deal("o1", "", "hi-Latn")
-    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
     assert fresh_store.receipt_by_fingerprint(r["terms_fingerprint"])["id"] == r["id"]
     assert fresh_store.receipt_by_share_token(r["share_token"])["id"] == r["id"]
     assert fresh_store.receipt_by_fingerprint("nope") is None
@@ -103,8 +103,8 @@ def test_lookups_and_owner(fresh_store):
 
 def test_new_version_keeps_the_old_one(fresh_store):
     deal = fresh_store.create_deal("o1", "", "en")
-    a = fresh_store.save_user_signed(deal, TERMS, "x", "en")
-    b = fresh_store.save_user_signed(deal, {**TERMS, "rate_value": 3}, "x", "en")
+    a = fresh_store.save_user_signed(deal, TERMS, "x", "en", salt=store_mod.new_fp_salt())
+    b = fresh_store.save_user_signed(deal, {**TERMS, "rate_value": 3}, "x", "en", salt=store_mod.new_fp_salt())
     assert (a["version"], b["version"]) == (1, 2) and a["terms_fingerprint"] != b["terms_fingerprint"]
     assert len(fresh_store.receipts(deal)) == 2
 
@@ -128,7 +128,7 @@ def test_old_databases_get_the_new_columns(tmp_path):
     s = store_mod.Store(path)
     assert s.receipts(1)[0]["status"] == "legacy"
     deal = s.create_deal("o", "", "en")
-    assert s.save_user_signed(deal, TERMS, "x", "en")["status"] == "borrower_only"
+    assert s.save_user_signed(deal, TERMS, "x", "en", salt=store_mod.new_fp_salt())["status"] == "borrower_only"
 
 
 def test_salt_changes_the_fingerprint_and_is_deterministic():
@@ -138,8 +138,8 @@ def test_salt_changes_the_fingerprint_and_is_deterministic():
 
 
 def test_same_terms_for_two_owners_get_different_fingerprints_and_unique_lookup(fresh_store):
-    a = fresh_store.save_user_signed(fresh_store.create_deal("o1", "", "en"), TERMS, "x", "en")
-    b = fresh_store.save_user_signed(fresh_store.create_deal("o2", "", "en"), TERMS, "x", "en")
+    a = fresh_store.save_user_signed(fresh_store.create_deal("o1", "", "en"), TERMS, "x", "en", salt=store_mod.new_fp_salt())
+    b = fresh_store.save_user_signed(fresh_store.create_deal("o2", "", "en"), TERMS, "x", "en", salt=store_mod.new_fp_salt())
     assert a["terms_fingerprint"] != b["terms_fingerprint"] and a["fp_salt"] != b["fp_salt"]
     assert fresh_store.receipt_by_fingerprint(a["terms_fingerprint"])["id"] == a["id"]
     assert fresh_store.owner_of_receipt(
@@ -165,3 +165,9 @@ def test_legacy_rows_with_empty_fingerprints_do_not_collide(fresh_store):
     fresh_store.add_receipt(deal, TERMS, "x", "en", "", "t", "2026-01-01T00:00:00+00:00")
     fresh_store.add_receipt(deal, TERMS, "y", "en", "", "t", "2026-01-02T00:00:00+00:00")
     assert fresh_store.receipt_by_fingerprint("") is None
+
+
+def test_a_receipt_cannot_be_saved_without_the_read_backs_salt(fresh_store):
+    deal = fresh_store.create_deal("o", "", "en")
+    with pytest.raises(TypeError):
+        fresh_store.save_user_signed(deal, TERMS, "x", "en")

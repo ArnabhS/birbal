@@ -222,12 +222,14 @@ class Store:
     # --- two-sided signing ------------------------------------------------------------
 
     def save_user_signed(self, deal_id: int, terms: dict, readback: str, lang: str,
-                         kind: str = "loan", salt: str | None = None) -> dict:
+                         kind: str = "loan", *, salt: str) -> dict:
         """Next receipt version, signed by the user (triple tap); the other side may sign later.
-        `salt` is the one made when this read-back started (a new one if not given)."""
+        `salt` is required: the one made when this read-back started (`new_fp_salt`), so the
+        fingerprint the user saw is the one saved."""
+        if not salt:
+            raise ValueError("a receipt needs the salt made when its read-back started")
         created = now_iso()
         kept = receipt_terms(terms)
-        salt = salt or new_fp_salt()
         tfp = terms_fingerprint(kept, readback, lang, salt)
         legacy_fp = fingerprint(kept, readback, "", created, created, lang)
         with self.lock, self.conn:

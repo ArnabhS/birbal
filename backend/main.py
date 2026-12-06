@@ -251,6 +251,8 @@ async def demo_speech(request: Request) -> JSONResponse:
     if not _demo_limiter.allow(_client_key(request)):
         obs.event("demo_speech.refused", reason="rate limited")
         return JSONResponse({"error": "rate limited"}, status_code=429)
+    if not isinstance(turn.get("text"), str):  # a tap has no words to speak
+        return JSONResponse({"error": "unknown demo line"}, status_code=404)
     gender = demo_voice(script, turn["speaker"])
     ticket = _demo_tickets.issue(turn["text"], script["lang"], gender)
     return JSONResponse({"speak_id": ticket, "gender": gender}, headers={"Cache-Control": "no-store"})
@@ -390,6 +392,12 @@ def remember(session: dict, role: str, text: str | None) -> None:
         del history[:-2 * HISTORY_TURNS]
 
 
+def note_event(session: dict, text: str) -> None:
+    """Tell the AI something that happened on the screen (not said aloud), as a line in
+    the recent turns, e.g. that the user confirmed the receipt with three taps."""
+    remember(session, "user", f"[event] {text}")
+
+
 def handle_message(session: dict, msg: dict) -> dict | None:
     """One client message -> one reply (or None). Kept free of I/O for testing.
 
@@ -397,7 +405,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                   {"type": "interim", "text": "..."}      partial speech, highlights only
                   {"type": "utterance", "text": "...", "id": 7}   final phrase
                   {"type": "receipt"}                      "Make receipt" button
-                  {"type": "confirm", "who": "lender"|"user"}   a tapped confirmation
+                  {"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": "<64 hex>"}
+                                                       the borrower's three taps on the read-back
                   {"type": "focus", "deal_id": 3}          payments/balance refer to this deal
                   {"type": "reset"}                        start a new deal
     """
@@ -424,10 +433,15 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         notes.clear(session["owner"])
         return {"type": "reset"}
     if kind in ("receipt", "confirm"):
-        intent = "make_receipt" if kind == "receipt" else (
-            "tap_lender" if msg.get("who") == "lender" else "tap_user")
+        if kind == "confirm" and (msg.get("who") != "user" or msg.get("method") != "triple_tap"):
+            return None  # only the borrower's three taps confirm here; the lender signs elsewhere
+        intent = "make_receipt" if kind == "receipt" else "tap_user"
         session.setdefault("memory", {})
-        card = memory.handle(intent, "", session, get_store(), again=kind == "receipt")
+        card = memory.handle(intent, "", session, get_store(), again=kind == "receipt",
+                             fingerprint=msg.get("fingerprint"))
+        if card and card.get("event") == "receipt_user_signed":
+            note_event(session, f"The user confirmed version {card['receipt']['version']} "
+                                "with three taps.")
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}
@@ -648,7 +662,7 @@ async def live_socket(websocket: WebSocket) -> None:
         if not isinstance(raw_msg, dict):
             return None
         msg = {}
-        for field in ("type", "lang", "intent", "who"):
+        for field in ("type", "lang", "intent", "who", "method"):
             if isinstance(raw_msg.get(field), str):
                 msg[field] = raw_msg[field][:32]
         if raw_msg.get("demo") is True:  # a demo script line: answered by the rules
@@ -659,6 +673,9 @@ async def live_socket(websocket: WebSocket) -> None:
             value = raw_msg.get(field)
             if isinstance(value, (int, str)) and not isinstance(value, bool):
                 msg[field] = value if isinstance(value, int) else value[:32]
+        fp = raw_msg.get("fingerprint")
+        if isinstance(fp, str) and len(fp) == 64 and all(c in "0123456789abcdef" for c in fp):
+            msg["fingerprint"] = fp  # the read-back's fingerprint a triple tap carries
         if "text" in raw_msg:  # bounded once, before anything compares or merges it
             msg["text"] = str(raw_msg["text"])[:MAX_UTTERANCE_CHARS]
             msg["_key"] = phrase_key(msg["text"])

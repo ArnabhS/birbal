@@ -12,6 +12,7 @@ from pathlib import Path
 
 DEMO_DIR = Path(__file__).resolve().parent.parent / "demo"
 SPEAKERS = {"lender", "user"}
+ACTIONS = {"triple_tap"}  # a line with no words: the borrower taps the screen three times
 
 
 def _valid(script: dict) -> bool:
@@ -21,7 +22,8 @@ def _valid(script: dict) -> bool:
         and isinstance(script.get("title"), str)
         and isinstance(script.get("turns"), list)
         and all(
-            isinstance(t, dict) and t.get("speaker") in SPEAKERS and isinstance(t.get("text"), str)
+            isinstance(t, dict) and t.get("speaker") in SPEAKERS
+            and (isinstance(t.get("text"), str) or t.get("action") in ACTIONS)
             for t in script["turns"]
         )
     )
