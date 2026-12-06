@@ -343,6 +343,23 @@ def check_period(terms: dict, period_said: str | None, heard: str, deal: dict,
     return ["the period wasn't said: Birbal will ask"]
 
 
+def _known_numbers(deal: dict, allow_constants: bool) -> set[float]:
+    known = numbers_of(deal) | {float(v) for v in (deal.get("results") or {}).values()}
+    known |= {float(v) for v in (deal.get("terms") or {}).values()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if allow_constants:
+        known |= {float(c) for c in formula.CONSTANTS}
+    return known
+
+
+def _unfound(inputs: dict[str, float], said: list[float], known: set[float]) -> list[str]:
+    def near(value: float, pool) -> bool:
+        return any(abs(value - p) <= max(1e-6, abs(p) * 1e-9) for p in pool)
+
+    return [name for name, value in inputs.items()
+            if not (near(value, said) or near(value * 100, said) or near(value, known))]
+
+
 def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
                  allow_constants: bool = True) -> list[str]:
     """Names of inputs nobody said. An input counts as heard if its value (or the value
@@ -354,18 +371,16 @@ def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
 
     if not lexicon.for_lang(lang):
         return []
-    said = [float(a) for a in amounts(heard, lang)]
-    known = numbers_of(deal) | {float(v) for v in (deal.get("results") or {}).values()}
-    known |= {float(v) for v in (deal.get("terms") or {}).values()
-              if isinstance(v, (int, float)) and not isinstance(v, bool)}
-    if allow_constants:
-        known |= {float(c) for c in formula.CONSTANTS}
+    return _unfound(inputs, [float(a) for a in amounts(heard, lang)],
+                    _known_numbers(deal, allow_constants))
 
-    def near(value: float, pool) -> bool:
-        return any(abs(value - p) <= max(1e-6, abs(p) * 1e-9) for p in pool)
 
-    return [name for name, value in inputs.items()
-            if not (near(value, said) or near(value * 100, said) or near(value, known))]
+def digits_unfound(inputs: dict[str, float], heard: str, deal: dict) -> list[str]:
+    """For languages without our lexicon: names whose value is not written as digits
+    (ASCII, Devanagari or Bengali) in the heard text. Weaker than `heard_inputs`, so
+    the caller marks such a result unverified rather than refusing it."""
+    said = [n for n in (_to_number(m) for m in _MODEL_DIGITS.findall(heard)) if n is not None]
+    return _unfound(inputs, said, _known_numbers(deal, True))
 
 
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
@@ -474,56 +489,99 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
         return result
 
-    @tool
+    constants_text = ", ".join(whispers.fmt_num(c) for c in sorted(formula.CONSTANTS))
+    reserved = MONEY_KEYS | RATE_KEYS | COUNT_KEYS | TEXT_KEYS | set(FIGURE_KEYS.values())
+
     def calculate(name: str, label: str, expression: str, inputs: dict[str, float],
                   unit: Literal["rupees", "percent", "months", "years", "count", "times", "number"]) -> dict:
-        """The only way to get a new number: a formula over named inputs, worked out by
-        code. Every input must be a number that was heard (this phrase or the recent
-        conversation), a saved term or an earlier result; a number nobody said is
-        refused, and so is any number written inside the formula other than 0, 1, 2, 4,
-        12, 52, 100 or 365. Write a percent as said ("10" with "/ 100" in the formula) or
-        as a fraction (0.10). Operators: + - * / % ^ and brackets. Functions: pmt(rate,
-        count, principal), fv(rate, count, present), pv(rate, count, future), npv(rate,
-        flow0, flow1, ...), irr(flow0, flow1, ...), rate(count, instalment, received),
-        annualise(rate, periods_per_year), min, max, abs, round. `name` is a short
-        lowercase word with underscores: answer with {name}, and reuse earlier results by
-        that name as inputs. `label` says what it is, in the user's language. unit:
-        what the result is. Explain nothing yourself; the card shows the formula.
-        Returns {placeholder} to quote, or an error."""
+        def refuse(reason: str, message: str, **extra) -> dict:
+            log("calculate", unit=unit, inputs=len(inputs or {}), refused=reason)
+            return {"error": message}
+
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name or "") or name in formula.FUNCTIONS:
-            return {"error": "name must be a short lowercase word with underscores"}
+            return refuse("name", "name must be a short lowercase word with underscores")
+        if name in reserved:
+            return refuse("reserved_name", "that name is taken by a figure Birbal already uses; pick another")
         try:
             numbers = {k: float(v) for k, v in (inputs or {}).items()}
         except (TypeError, ValueError):
-            return {"error": "inputs must be numbers"}
+            return refuse("inputs", "inputs must be numbers")
         try:
             loose = sorted(x for x in formula.literals(expression) if x not in formula.CONSTANTS)
             if loose:
-                return {"error": "write numbers as inputs, not inside the formula: only "
-                                 "0, 1, 2, 4, 12, 52, 100, 365 may appear in it"}
+                return refuse("literal", f"write numbers as inputs, not inside the formula: only "
+                                         f"{constants_text} may appear in it")
+            if not formula.constant_parts_ok(expression):
+                return refuse("constant_math", "do not work numbers out inside the formula: pass "
+                                               "each as an input, using only a constant on its own")
+            tree = ast.parse(expression.strip(), mode="eval")
+            used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} - set(formula.FUNCTIONS)
+            calls = {n.func.id for n in ast.walk(tree)
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            used -= calls
+            if not used:
+                return refuse("no_inputs", "the formula must use at least one input or earlier result")
+            results = session.setdefault("deal", {}).setdefault("results", {})
+            lang_in = session["lang"]
+            heard_text = f"{earlier} {phrase}" if phrase is not None else None
+            # An earlier result is used by its name; an explicit input of that name wins
+            # only when its value was actually heard.
+            for key in [k for k in used if k in results]:
+                if key in numbers and numbers[key] != results[key] and heard_text is not None \
+                        and not heard_inputs({key: numbers[key]}, heard_text, lang_in,
+                                             {k: v for k, v in deal().items() if k != "results"}):
+                    continue
+                numbers[key] = float(results[key])
+            numbers = {k: v for k, v in numbers.items() if k in used}
+            if heard_text is not None:
+                deal_view = {k: v for k, v in deal().items() if k != "results"}
+                saved = {k: numbers[k] for k in used if k in results and numbers[k] == results[k]}
+                explicit = {k: v for k, v in numbers.items() if k not in saved}
+                unheard = heard_inputs(explicit, heard_text, lang_in, deal_view)
+                if unheard:
+                    return refuse("unheard", "these inputs were never said, saved or worked out: "
+                                             + ", ".join(sorted(unheard)) + ". Ask the user instead of guessing.")
             value = formula.evaluate(expression, numbers)
         except formula.FormulaError as error:
-            log("calculate", unit=unit, inputs=len(numbers), funcs="-", failed=True)
-            return {"error": str(error)}
-        funcs = sorted({n.func.id for n in ast.walk(ast.parse(expression.strip(), mode="eval"))
-                        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)})
-        log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-")
-        if phrase is not None:
-            unheard = heard_inputs(numbers, f"{earlier} {phrase}", session["lang"], deal())
-            if unheard:
-                return {"error": "these inputs were never said, saved or worked out: "
-                                 + ", ".join(unheard) + ". Ask the user instead of guessing."}
-        results = session.setdefault("deal", {}).setdefault("results", {})
+            return refuse("formula", str(error))
+        unverified = []
+        if heard_text is not None:
+            from .parser import lexicon
+            if not lexicon.for_lang(lang_in):
+                unverified = digits_unfound(explicit, heard_text, deal_view)
+        funcs = sorted(calls)
+        log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-",
+            unverified=len(unverified))
         shown = {k: whispers.indian_grouping(round(v)) if abs(v) >= 1000 else whispers.fmt_num(v)
                  for k, v in numbers.items()}
         formula_text = formula.pretty(expression, shown)
         display, spoken = placeholder_forms(name, value, lang, unit)
         results[name] = value
         publish({name: value}, unit)
-        cards[f"calc:{name}"] = {"type": "calc", "lang": session["lang"], "label": label,
-                                 "figure": display, "formula": formula_text,
-                                 "spoken": f"{label}: {spoken}"}
-        return {"shown": True, "placeholder": f"{{{name}}}"}
+        card = {"type": "calc", "lang": session["lang"], "label": label,
+                "figure": display, "formula": formula_text, "spoken": f"{label}: {spoken}"}
+        if unverified:
+            card["unverified"] = True
+        cards[f"calc:{name}"] = card
+        return dict(SHOWN)
+
+    calculate.__doc__ = f"""The only way to get a new number: one formula over named inputs,
+        worked out by code. The card with the figure, the formula and a spoken line is
+        shown as the answer, so write nothing after calling it; do one calculation per
+        phrase and combine steps in one formula. Every input must be a number that was
+        heard (this phrase or the recent conversation) or a saved term; a number nobody
+        said is refused, and so is any number written inside the formula other than
+        {constants_text}. The formula must use at least one input. An earlier result can
+        be used by its name in the formula, with no inputs entry. Write a percent as said
+        ("10" with "/ 100" in the formula) or as a fraction (0.10). Operators: + - * / % ^
+        and brackets. Functions: pmt(rate, count, principal), fv(rate, count, present),
+        pv(rate, count, future), npv(rate, flow0, flow1, ...), irr(flow0, flow1, ...),
+        rate(count, instalment, received), annualise(rate, periods_per_year), min, max,
+        abs, round. `name` is a short lowercase word with underscores, not one Birbal
+        already uses (interest, annual_rate, months...). `label` says what it is, in the
+        user's language. unit: what the result is. Explain nothing yourself; the card
+        shows the formula. Returns an error if refused."""
+    calculate = tool(calculate)
 
     @tool
     def deal_book(

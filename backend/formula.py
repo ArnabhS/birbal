@@ -202,3 +202,21 @@ def literals(expression: str) -> set[float]:
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     }
+
+
+def constant_parts_ok(expression: str) -> bool:
+    """False if any part made only of numbers (no input names) works out to something
+    other than a plain constant: `a * (100 * 100)` would otherwise make up a factor."""
+    tree = _parse(expression)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Call)):
+            continue
+        if any(isinstance(n, ast.Name) for n in ast.walk(node)):
+            continue
+        try:
+            value = _walk(node, {})
+        except (FormulaError, ArithmeticError, ValueError, TypeError):
+            return False
+        if value not in CONSTANTS and not (isinstance(node, ast.UnaryOp) and -value in CONSTANTS):
+            return False
+    return True

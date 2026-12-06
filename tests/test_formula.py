@@ -53,3 +53,12 @@ def test_literals_lists_the_numbers_written_in_the_formula():
     assert formula.literals("a * 100 + 0.07 / b") == {100.0, 0.07}
     with pytest.raises(formula.FormulaError):
         formula.literals("a # b")
+
+
+def test_constant_parts_must_be_plain_constants():
+    assert formula.constant_parts_ok("a * 100")
+    assert formula.constant_parts_ok("a / 100 * 12")
+    assert formula.constant_parts_ok("a * -1")
+    assert not formula.constant_parts_ok("a * (100 * 100)")
+    assert not formula.constant_parts_ok("a * (12 / 100)")
+    assert not formula.constant_parts_ok("100 * 365")
