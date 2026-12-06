@@ -468,6 +468,47 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict |
     return _card("receipt_user_signed", lang, display, spoken, receipt=receipt_view(receipt, lang))
 
 
+# --- the other side signs on their own phone ------------------------------------------------
+
+
+def receipt_awaiting_other(store: Store, session: dict, deal_id: int | None = None) -> dict | None:
+    """The receipt a new QR is for: the latest version of the deal asked about (or the
+    deal just signed here), if it is waiting for the other side; else the owner's newest
+    deal whose latest version is. A refused or superseded version never is."""
+    owner, mem = session["owner"], session.get("memory") or {}
+    chosen = deal_id or mem.get("receipt_deal_id")
+    if chosen:
+        candidates = [d for d in [store.deal(owner, chosen)] if d]
+    else:
+        candidates = store.deals(owner)
+    for deal in candidates:
+        latest = store.latest_receipt(deal["id"])
+        if latest and latest.get("status") == "borrower_only":
+            return latest
+    return None
+
+
+def sign_qr_card(session: dict, store: Store, deal_id: int | None = None) -> dict:
+    """"Naya QR": the receipt waiting for the other side (main.py adds the QR and link),
+    or a calm line when nothing is waiting."""
+    lang = session["lang"]
+    receipt = receipt_awaiting_other(store, session, deal_id)
+    if receipt is None:
+        return _line_card("receipt_nothing_to_sign", "nothing_to_sign", lang)
+    display, spoken = whispers.memory_line("sign_qr", lang)
+    return _card("receipt_sign_qr", lang, display, spoken, receipt=receipt_view(receipt, lang))
+
+
+def other_side_card(receipt: dict) -> dict:
+    """What the owner's screen shows when the other side answers on their phone: signed
+    by both, or refused (the receipt stays saved as the borrower's alone). No name or
+    number of the other side: only that they answered."""
+    lang = receipt["lang"]
+    key = "signed_both" if receipt.get("status") == "signed_both" else "lender_refused"
+    display, spoken = whispers.memory_line(key, lang)
+    return _card(f"receipt_{key}", lang, display, spoken, receipt=receipt_view(receipt, lang))
+
+
 def _play_receipt(receipt: dict | None, lang: str, view: dict) -> dict:
     if receipt is None:
         return _line_card("no_deal", "no_deal", lang)

@@ -1,0 +1,505 @@
+"""The other side signs on their own phone: the QR token, the signing API, the lender's
+page and the live update on the borrower's screen."""
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import main, obs, signing
+from backend import store as store_mod
+from backend.adapters import stt_wispr
+from backend.main import app
+
+TERMS = {"principal": 20000, "rate_value": 2, "rate_basis": "per_hundred", "rate_period": "month",
+         "duration_months": 10}
+PHONE = "+919876543210"
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits(monkeypatch):
+    """Each test gets its own rate limiters, and no PUBLIC_URL from outside."""
+    monkeypatch.setattr(main, "_sign_limiter", stt_wispr.RateLimiter(limit=10, window=60))
+    monkeypatch.setattr(main, "_sign_peek_limiter", stt_wispr.RateLimiter(limit=30, window=60))
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+
+
+@pytest.fixture
+def events(monkeypatch):
+    lines = []
+    monkeypatch.setattr(obs._logger, "info", lambda msg: lines.append(msg))
+    return lines
+
+
+def signed_receipt(store, owner="owner-x", terms=TERMS):
+    deal = store.create_deal(owner, "", "hi-Latn")
+    return store.save_user_signed(deal, terms, "Toh tay hua...", "hi-Latn", salt=store_mod.new_fp_salt())
+
+
+def body(r, answer="yes", name="Ramesh", phone=""):
+    return {"fingerprint": r["terms_fingerprint"], "answer": answer, "name": name, "phone": phone}
+
+
+# --- the brief's tests ------------------------------------------------------------------------------
+
+
+def test_lender_signs_once_through_the_link(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.get(f"/api/sign/{tok}").json()["version"] == 1
+    assert c.post(f"/api/sign/{tok}", json=body(r)).json()["status"] == "signed_both"
+    assert c.post(f"/api/sign/{tok}", json=body(r)).status_code == 410
+
+
+def test_refusal_and_bad_input(fresh_store):
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    assert c.post(f"/api/sign/{tok}", json=body(r, name="")).status_code == 400
+    assert c.post(f"/api/sign/{tok}", json={**body(r, name="R"), "fingerprint": "0" * 64}).status_code == 409
+    tok2 = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    assert c.post(f"/api/sign/{tok2}", json=body(r, answer="no", name="R")).json()["status"] == "lender_refused"
+
+
+def test_signature_saved_even_with_the_users_screen_closed(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    TestClient(app).post(f"/api/sign/{tok}", json=body(r, name="R"))
+    assert fresh_store.latest_receipt(r["deal_id"])["status"] == "signed_both"
+
+
+def test_open_screen_hears_the_signature():
+    q = asyncio.Queue()
+    off = signing.register("owner-x", q)
+    assert signing.notify("owner-x", {"type": "result"}) == 1
+    off()
+    assert signing.notify("owner-x", {"type": "result"}) == 0
+
+
+def test_phone_number_never_logged(fresh_store, events, caplog):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    res = TestClient(app).post(f"/api/sign/{tok}", json=body(r, name="R", phone=PHONE))
+    assert res.status_code == 200
+    logged = "\n".join(events) + caplog.text
+    assert "9876543210" not in logged and tok not in logged
+    assert any(line.startswith("sign.answer") for line in events)
+
+
+# --- review focus: scanned twice, late, refused, screen closed ---------------------------------------
+
+
+def test_late_get_and_late_post_are_gone(fresh_store):
+    r = signed_receipt(fresh_store)
+    old = datetime.now(timezone.utc) - timedelta(seconds=121)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"], now=old)
+    c = TestClient(app)
+    late_get = c.get(f"/api/sign/{tok}")
+    assert late_get.status_code == 410 and late_get.json() == {"error": "expired or used"}
+    assert c.post(f"/api/sign/{tok}", json=body(r)).status_code == 410
+    assert fresh_store.latest_receipt(r["deal_id"])["status"] == "borrower_only"
+
+
+def test_scanned_twice_get_after_use_is_gone(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.get(f"/api/sign/{tok}").status_code == 200
+    assert c.get(f"/api/sign/{tok}").status_code == 200  # looking doesn't use it up
+    assert c.post(f"/api/sign/{tok}", json=body(r)).status_code == 200
+    assert c.get(f"/api/sign/{tok}").status_code == 410
+
+
+def test_refusal_keeps_the_borrower_only_receipt(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    assert TestClient(app).post(f"/api/sign/{tok}", json=body(r, answer="no")).json() == {"status": "lender_refused"}
+    saved = fresh_store.latest_receipt(r["deal_id"])
+    assert saved["id"] == r["id"] and saved["status"] == "lender_refused"
+    assert [(s["side"], s["answer"]) for s in saved["signatures"]] == [("user", "yes"), ("other", "no")]
+
+
+def test_my_deals_shows_signed_by_both_on_the_next_visit():
+    client = TestClient(app)
+    client.get("/")  # the owner cookie
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    tok = card["sign_url"].rsplit("/", 1)[1]
+    phone = TestClient(app)
+    fp = phone.get(f"/api/sign/{tok}").json()["fingerprint"]
+    assert phone.post(f"/api/sign/{tok}", json={"fingerprint": fp, "answer": "yes", "name": "Zubeida",
+                                                 "phone": PHONE}).status_code == 200
+    deals = client.get("/api/deals").json()["deals"]
+    signed = next(d for d in deals if d["id"] == card["receipt"]["deal_id"])
+    assert signed["receipt"]["status"] == "signed_both"
+    text = json.dumps(deals, ensure_ascii=False)
+    assert "Zubeida" not in text and "9876543210" not in text  # the other side's details stay off the list
+
+
+def test_reset_demo_data_deletes_the_lenders_number(fresh_store):
+    client = TestClient(app)
+    client.get("/")
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    tok = card["sign_url"].rsplit("/", 1)[1]
+    TestClient(app).post(f"/api/sign/{tok}", json={"fingerprint": card["receipt"]["fingerprint"], "answer": "yes",
+                                                    "name": "Zubeida", "phone": PHONE})
+    assert fresh_store.conn.execute("SELECT COUNT(*) FROM signatures WHERE phone = ?", (PHONE,)).fetchone()[0] == 1
+    assert client.post("/api/demo/reset").json() == {"ok": True}
+    assert fresh_store.conn.execute("SELECT COUNT(*) FROM signatures WHERE phone = ?", (PHONE,)).fetchone()[0] == 0
+
+
+# --- carried findings: allowlist, superseded version, cross-checks, validation -----------------------
+
+
+def test_get_returns_only_the_allowed_fields(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    res = TestClient(app).get(f"/api/sign/{tok}")
+    data = res.json()
+    assert set(data) == {"version", "fingerprint", "kind", "readback", "lang", "expires_in"}
+    assert data["fingerprint"] == r["terms_fingerprint"] and data["kind"] == "loan"
+    assert data["readback"] == "Toh tay hua..." and data["lang"] == "hi-Latn"
+    assert 100 < data["expires_in"] <= 120
+    for secret in (r["share_token"], r["fp_salt"], tok):
+        assert secret not in res.text
+    assert res.headers["cache-control"] == "no-store"
+
+
+def test_get_reads_the_terms_in_the_picked_language(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    en = c.get(f"/api/sign/{tok}?lang=en").json()
+    assert en["lang"] == "en" and en["readback"].startswith("So it's agreed")
+    bn = c.get(f"/api/sign/{tok}?lang=bn").json()
+    assert bn["lang"] == "bn" and bn["readback"] not in (en["readback"], "Toh tay hua...")
+    assert en["fingerprint"] == bn["fingerprint"] == r["terms_fingerprint"]  # one version, any language
+    odd = c.get(f"/api/sign/{tok}?lang=<script>").json()
+    assert odd["lang"] == "hi-Latn" and odd["readback"] == "Toh tay hua..."
+
+
+def test_a_superseded_version_cannot_be_signed(fresh_store):
+    r1 = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r1["id"], r1["terms_fingerprint"])
+    fresh_store.save_user_signed(r1["deal_id"], {**TERMS, "rate_value": 3}, "Naya...", "hi-Latn",
+                                 salt=store_mod.new_fp_salt())
+    c = TestClient(app)
+    assert c.get(f"/api/sign/{tok}").status_code == 409
+    res = c.post(f"/api/sign/{tok}", json=body(r1))
+    assert res.status_code == 409 and res.json()["error"] == "superseded"
+    assert fresh_store.receipts(r1["deal_id"])[0]["status"] == "borrower_only"
+
+
+def test_token_and_fingerprint_must_be_for_the_same_receipt(fresh_store):
+    a = signed_receipt(fresh_store)
+    b = signed_receipt(fresh_store, terms={**TERMS, "principal": 5000})
+    tok = fresh_store.issue_sign_token(a["id"], a["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.post(f"/api/sign/{tok}", json=body(b)).status_code == 409  # b's fingerprint, a's token
+    bad = fresh_store.issue_sign_token(a["id"], b["terms_fingerprint"])  # a token bound to the wrong version
+    assert c.post(f"/api/sign/{bad}", json=body(b)).status_code == 409
+    assert c.post(f"/api/sign/{bad}", json=body(a)).status_code == 409
+    assert fresh_store.latest_receipt(a["deal_id"])["status"] == "borrower_only"
+    assert fresh_store.latest_receipt(b["deal_id"])["status"] == "borrower_only"
+
+
+def test_an_answered_receipt_is_not_signed_again_with_another_token(fresh_store):
+    r = signed_receipt(fresh_store)
+    first = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    second = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.post(f"/api/sign/{first}", json=body(r, answer="no")).status_code == 200
+    assert c.get(f"/api/sign/{second}").status_code == 409
+    assert c.post(f"/api/sign/{second}", json=body(r)).status_code == 409
+    assert fresh_store.latest_receipt(r["deal_id"])["status"] == "lender_refused"
+
+
+@pytest.mark.parametrize("phone", ["", "9876543210", PHONE, "+9198765432101", "0987654321"])
+def test_good_phones(fresh_store, phone):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    assert TestClient(app).post(f"/api/sign/{tok}", json=body(r, phone=phone)).status_code == 200
+    assert fresh_store.latest_receipt(r["deal_id"])["signatures"][1]["phone"] == phone
+
+
+@pytest.mark.parametrize("phone", ["12345", "98765 43210", "+91-9876543210", "98765432101234", "++919876543210",
+                                   "९८७६५४३२१०", "abcdefghij", " 9876543210", "9876543210\n", 9876543210, None])
+def test_bad_phones_are_refused_without_echoing_them(fresh_store, phone):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    res = c.post(f"/api/sign/{tok}", json=body(r, phone=phone))
+    assert res.status_code == 400 and res.json() == {"error": "bad phone"}
+    assert c.get(f"/api/sign/{tok}").status_code == 200  # the token is not used up by a bad form
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\x00\x07", "x" * 41, None, 7])
+def test_bad_names_are_refused(fresh_store, name):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    res = TestClient(app).post(f"/api/sign/{tok}", json=body(r, name=name))
+    assert res.status_code == 400 and res.json() == {"error": "bad name"}
+
+
+def test_name_loses_control_characters_and_keeps_indian_letters(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    name = "  रमे‍श\x00\n‮<b>  "
+    assert TestClient(app).post(f"/api/sign/{tok}", json=body(r, name=name)).status_code == 200
+    assert fresh_store.latest_receipt(r["deal_id"])["signatures"][1]["name"] == "रमे‍श<b>"
+
+
+def test_name_of_forty_characters_is_fine(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    assert TestClient(app).post(f"/api/sign/{tok}", json=body(r, name="R" * 40)).status_code == 200
+
+
+@pytest.mark.parametrize("payload", [None, [], "yes", {"answer": "maybe"}, {"fingerprint": "zz"}])
+def test_malformed_bodies_are_refused(fresh_store, payload):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    sent = {**body(r), **payload} if isinstance(payload, dict) else payload
+    res = TestClient(app).post(f"/api/sign/{tok}", json=sent)
+    assert res.status_code == 400
+    assert fresh_store.latest_receipt(r["deal_id"])["status"] == "borrower_only"
+
+
+def test_not_json_is_refused(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    res = TestClient(app).post(f"/api/sign/{tok}", content=b"{nope", headers={"content-type": "application/json"})
+    assert res.status_code == 400
+
+
+def test_unknown_or_odd_tokens_are_gone():
+    c = TestClient(app)
+    for tok in ("nope", "x" * 200, "%00"):
+        assert c.get(f"/api/sign/{tok}").status_code == 410
+        assert c.post(f"/api/sign/{tok}", json={"fingerprint": "0" * 64, "answer": "yes", "name": "R",
+                                                 "phone": ""}).status_code == 410
+
+
+def test_another_site_cannot_post_a_signature(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers={"origin": "https://evil.example"}).status_code == 403
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers={"origin": "http://testserver"}).status_code == 200
+
+
+def test_signing_is_rate_limited(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    codes = [c.post(f"/api/sign/{tok}", json=body(r, name="")).status_code for _ in range(11)]
+    assert codes == [400] * 10 + [429]
+
+
+# --- the owner's screen hears it ---------------------------------------------------------------------
+
+
+def test_owner_is_told_without_the_name_or_phone(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    q = asyncio.Queue()
+    off = signing.register("owner-x", q)
+    other = asyncio.Queue()
+    off_other = signing.register("someone-else", other)
+    try:
+        TestClient(app).post(f"/api/sign/{tok}", json=body(r, name="Ramesh", phone=PHONE))
+    finally:
+        off()
+        off_other()
+    msg = q.get_nowait()
+    assert msg["type"] == "result" and msg["confidence"] == "memory"
+    assert msg["whisper"]["event"] == "receipt_signed_both"
+    assert msg["whisper"]["receipt"]["status"] == "signed_both"
+    text = json.dumps(msg, ensure_ascii=False)
+    for private in ("Ramesh", "9876543210", r["share_token"], r["fp_salt"], tok):
+        assert private not in text
+    assert other.empty()
+
+
+def test_owner_is_told_of_a_refusal(fresh_store):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    q = asyncio.Queue()
+    off = signing.register("owner-x", q)
+    try:
+        TestClient(app).post(f"/api/sign/{tok}", json=body(r, answer="no"))
+    finally:
+        off()
+    w = q.get_nowait()["whisper"]
+    assert w["event"] == "receipt_lender_refused" and w["receipt"]["status"] == "lender_refused"
+    assert w["headline"] and w["speak"]
+
+
+def test_notify_from_another_thread_reaches_the_queue():
+    async def scenario():
+        q = asyncio.Queue()
+        off = signing.register("owner-t", q)
+        count = await asyncio.to_thread(signing.notify, "owner-t", {"type": "result", "n": 1})
+        got = await asyncio.wait_for(q.get(), 1)
+        off()
+        return count, got
+
+    count, got = asyncio.run(scenario())
+    assert count == 1 and got == {"type": "result", "n": 1}
+
+
+def tap_a_receipt(ws):
+    ws.send_json({"type": "hello", "lang": "hi-Latn"})
+    ws.receive_json()
+    ws.send_json({"type": "utterance", "id": 1, "text": "Bees hazaar, do rupaye sainkda mahina, das mahine"})
+    ws.receive_json()
+    ws.send_json({"type": "receipt", "id": 2})
+    readback = ws.receive_json()["whisper"]
+    ws.send_json({"type": "confirm", "id": 3, "who": "user", "method": "triple_tap",
+                  "fingerprint": readback["receipt"]["fingerprint"]})
+    card = ws.receive_json()["whisper"]
+    assert card["event"] == "receipt_user_signed"
+    return card
+
+
+def test_tapped_receipt_card_carries_the_qr_and_the_link():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    assert card["sign_url"].startswith("http://testserver/sign/")
+    assert card["sign_qr_svg"].startswith("<svg") and "<script" not in card["sign_qr_svg"]
+    assert card["sign_expires_in"] == 120
+    tok = card["sign_url"].rsplit("/", 1)[1]
+    assert client.get(f"/api/sign/{tok}").json()["fingerprint"] == card["receipt"]["fingerprint"]
+
+
+def test_open_screen_changes_by_itself_when_the_lender_signs(events):
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        tok = card["sign_url"].rsplit("/", 1)[1]
+        res = TestClient(app).post(f"/api/sign/{tok}", json={
+            "fingerprint": card["receipt"]["fingerprint"], "answer": "yes", "name": "Ramesh", "phone": PHONE})
+        assert res.json() == {"status": "signed_both"}
+        pushed = ws.receive_json()
+        assert pushed["type"] == "result" and pushed["whisper"]["event"] == "receipt_signed_both"
+        assert "Ramesh" not in json.dumps(pushed) and "9876543210" not in json.dumps(pushed)
+        # The socket still answers normally afterwards.
+        ws.send_json({"type": "focus", "id": 9, "deal_id": card["receipt"]["deal_id"]})
+        assert ws.receive_json()["type"] == "focused"
+    assert not any(tok in line or "9876543210" in line for line in events)
+    assert signing.notify(owner_of(card), {"type": "result"}) == 0  # unregistered on disconnect
+
+
+def owner_of(card):
+    return store_mod.get_store().owner_of_receipt(card["receipt"]["id"])
+
+
+def test_naya_qr_gives_a_fresh_token():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        ws.send_json({"type": "sign_qr", "id": 4})
+        fresh = ws.receive_json()["whisper"]
+    assert fresh["event"] == "receipt_sign_qr" and fresh["receipt"]["id"] == card["receipt"]["id"]
+    assert fresh["sign_url"] != card["sign_url"] and fresh["sign_qr_svg"].startswith("<svg")
+
+
+def test_naya_qr_with_nothing_waiting():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        ws.send_json({"type": "sign_qr", "id": 1})
+        w = ws.receive_json()["whisper"]
+    assert w["event"] == "receipt_nothing_to_sign" and "sign_url" not in w
+
+
+def test_naya_qr_for_a_refused_receipt_is_a_fresh_chance(fresh_store):
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        tok = card["sign_url"].rsplit("/", 1)[1]
+        TestClient(app).post(f"/api/sign/{tok}", json={
+            "fingerprint": card["receipt"]["fingerprint"], "answer": "no", "name": "R", "phone": ""})
+        assert ws.receive_json()["whisper"]["event"] == "receipt_lender_refused"
+        ws.send_json({"type": "sign_qr", "id": 5})
+        w = ws.receive_json()["whisper"]
+    # A refused version stays refused: the user changes the terms (a new version) to ask again.
+    assert w["event"] == "receipt_nothing_to_sign"
+
+
+# --- the lender's page -------------------------------------------------------------------------------
+
+
+def test_sign_page_is_served_without_caching_or_referrer(fresh_store):
+    if not (main.FRONTEND_DIR / "sign.html").is_file():
+        pytest.skip("frontend not built")
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    res = TestClient(app).get(f"/sign/{tok}")
+    assert res.status_code == 200 and "text/html" in res.headers["content-type"]
+    assert res.headers["cache-control"] == "no-store"
+    assert res.headers["referrer-policy"] == "no-referrer"
+    assert "noindex" in res.headers["x-robots-tag"]
+    assert "Birbal" in res.text
+    assert TestClient(app).get(f"/api/sign/{tok}").status_code == 200  # opening the page used nothing up
+
+
+# --- the public link and the QR ------------------------------------------------------------------------
+
+
+def test_public_base_prefers_a_valid_public_url(monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://birbal.onrender.com/")
+    assert signing.public_base({}, "http://evil.example") == "https://birbal.onrender.com"
+    monkeypatch.setenv("PUBLIC_URL", "http://localhost:3000")
+    assert signing.public_base({}, "http://x") == "http://localhost:3000"
+
+
+@pytest.mark.parametrize("bad", ["http://birbal.example", "javascript:alert(1)", "https://", "ftp://x.example",
+                                 "https://user:pw@x.example", "https://x.example/path?q=1", "https://x.exa mple"])
+def test_public_base_ignores_a_bad_public_url(monkeypatch, bad):
+    monkeypatch.setenv("PUBLIC_URL", bad)
+    assert signing.public_base({}, "http://localhost:3000") == "http://localhost:3000"
+
+
+def test_public_base_honours_forwarded_proto_only_behind_a_trusted_proxy(monkeypatch):
+    headers = {"x-forwarded-proto": "https"}
+    assert signing.public_base(headers, "http://birbal.onrender.com") == "http://birbal.onrender.com"
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    assert signing.public_base(headers, "http://birbal.onrender.com") == "https://birbal.onrender.com"
+    assert signing.public_base({"x-forwarded-proto": "gopher"}, "http://h.example") == "http://h.example"
+    assert signing.public_base({}, "ws://h.example:3000/ws") == "http://h.example:3000"
+    assert signing.public_base({}, "wss://h.example/ws") == "https://h.example"
+
+
+@pytest.mark.parametrize("fallback", ["http://ev<il>.example", "http://a b", "", "http://x.example@evil", "nope"])
+def test_public_base_refuses_an_odd_host(fallback):
+    assert signing.public_base({}, fallback) == ""
+
+
+def test_qr_svg_is_a_plain_svg():
+    svg = signing.qr_svg("https://birbal.example/sign/abc")
+    assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
+    assert "<?xml" not in svg and "<script" not in svg and "abc" not in svg
+
+
+def test_access_log_never_shows_a_sign_token():
+    flt = signing.RedactSignTokens()
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1,
+                            '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "GET", "/sign/SeCrEt-tok?x=1", "1.1", 200), None)
+    assert flt.filter(rec) and "SeCrEt" not in rec.getMessage() and "/sign/" in rec.getMessage()
+    rec2 = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1,
+                             '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "POST", "/api/sign/SeCrEt", "1.1", 410), None)
+    flt.filter(rec2)
+    assert "SeCrEt" not in rec2.getMessage()
+    plain = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, "GET /sign/SeCrEt done", None, None)
+    flt.filter(plain)
+    assert "SeCrEt" not in plain.getMessage()
+    assert any(isinstance(f, signing.RedactSignTokens) for f in logging.getLogger("uvicorn.access").filters)

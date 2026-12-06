@@ -16,6 +16,8 @@ services:
         value: "1"
       - key: KEEPALIVE_URL           # https://<your-service>.onrender.com/api/health
         sync: false
+      - key: PUBLIC_URL              # https://<your-service>.onrender.com (the sign QR links here)
+        sync: false
       - key: LOG_TRANSCRIPTS         # never log words on the live link
         value: "0"
       - key: DB_PATH
