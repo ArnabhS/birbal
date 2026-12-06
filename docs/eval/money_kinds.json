@@ -41,7 +41,13 @@
      "period"
     ]
    },
-   "note": "Rate period not said, so Birbal must ask; no figure is expected."
+   "note": "Rate period not said, so Birbal must ask; no figure is expected.",
+   "ask_words": [
+    "period",
+    "month",
+    "year",
+    "rate"
+   ]
   },
   {
    "id": "loan-bengali-month",
@@ -125,7 +131,16 @@
      "count"
     ]
    },
-   "note": "Number of instalments not said, so Birbal must ask; no total is expected."
+   "note": "Number of instalments not said, so Birbal must ask; no total is expected.",
+   "ask_words": [
+    "count",
+    "instalment",
+    "instalments",
+    "months",
+    "number",
+    "tenure",
+    "kist"
+   ]
   },
   {
    "id": "equity-en-post-money",
@@ -166,7 +181,14 @@
      "pre_or_post_money"
     ]
    },
-   "note": "Pre- or post-money not said, so valuation is unknown: Birbal must ask; no valuation expected."
+   "note": "Pre- or post-money not said, so valuation is unknown: Birbal must ask; no valuation expected.",
+   "ask_words": [
+    "pre",
+    "post",
+    "basis",
+    "valuation",
+    "money"
+   ]
   },
   {
    "id": "equity-en-round",
@@ -297,7 +319,14 @@
      "share"
     ]
    },
-   "note": "No share or profit figure was said: Birbal must ask; no figure expected."
+   "note": "No share or profit figure was said: Birbal must ask; no figure expected.",
+   "ask_words": [
+    "share",
+    "percent",
+    "profit",
+    "hissa",
+    "split"
+   ]
   },
   {
    "id": "profit-share-sixty-forty",
@@ -385,7 +414,14 @@
      "late_fee"
     ]
    },
-   "note": "The late charge amount or rate was not said: Birbal must ask; no figure expected."
+   "note": "The late charge amount or rate was not said: Birbal must ask; no figure expected.",
+   "ask_words": [
+    "late",
+    "fee",
+    "charge",
+    "rate",
+    "penalty"
+   ]
   },
   {
    "id": "compare-two-loans",

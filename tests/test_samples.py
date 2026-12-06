@@ -92,3 +92,9 @@ def test_money_eval_file_is_well_formed():
     for c in data["conversations"]:
         assert c["turns"] and set(c["expect"]) <= {"terms", "asks", "figures", "silent_turns"}
         assert all(t["speaker"] in ("user", "other") for t in c["turns"])
+        assert c.get("note") and c["lang"] in {"hi-Latn", "en", "hi", "bn"}
+        assert all(0 <= i < len(c["turns"]) for i in c["expect"].get("silent_turns", []))
+        assert all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                   for v in c["expect"].get("figures", {}).values())
+        asks = c["expect"].get("asks", [])
+        assert isinstance(asks, list) and all(isinstance(a, str) for a in asks)
