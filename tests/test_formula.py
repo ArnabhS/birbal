@@ -36,3 +36,14 @@ def test_pretty_shows_values_and_signs():
 def test_complex_results_are_refused(bad):
     with pytest.raises(FormulaError):
         evaluate(bad, {})
+
+@pytest.mark.parametrize("bad", ["a / b # * 1000", "a + \\\n b", "a +\nb", "a\x00", "a\t+ b"])
+def test_text_that_could_disguise_the_formula_is_refused(bad):
+    with pytest.raises(FormulaError):
+        evaluate(bad, {"a": 1, "b": 2})
+    with pytest.raises(FormulaError):
+        formula.pretty(bad, {"a": "x"})
+
+def test_pretty_follows_the_parse_and_leaves_function_names():
+    assert formula.pretty("pmt(r, n, p)", {"pmt": "X", "r": "1%"}) == "pmt(1%, n, p)"
+    assert formula.pretty("(a + b) * 2", {"a": "A", "b": "B"}) == "(A + B) × 2"
