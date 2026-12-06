@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import unicodedata
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -58,12 +59,17 @@ def read(owner: str) -> list[str]:
     return [line[2:] for line in lines if line.startswith("- ")]
 
 
-_EVENT_MARK = re.compile(r"\[\s*event\b[^\]]*\]", re.IGNORECASE)
+# Bracket look-alikes that NFKC leaves alone; fullwidth and small forms fold to [ ] under NFKC.
+_BRACKET_LOOKALIKES = set("【】〔〕〖〗〘〙〚〛⟦⟧⁅⁆❲❳⦋⦌")
 
 
 def strip_event_marker(text: str) -> str:
-    """Heard words can never pose as an app event: any "[event ...]" is cut out."""
-    return _EVENT_MARK.sub("", text or "")
+    """Heard words can never pose as an app event (`[event from the app...]`): speech and
+    typed input never need square brackets, so every one is removed (fullwidth and other
+    look-alikes included, judged after NFKC; other characters are left as they were).
+    No pattern is matched, so nested or unclosed forms cannot survive."""
+    return "".join(c for c in text or ""
+                   if c not in _BRACKET_LOOKALIKES and unicodedata.normalize("NFKC", c) not in ("[", "]"))
 
 
 def add(owner: str, note: str) -> list[str]:
