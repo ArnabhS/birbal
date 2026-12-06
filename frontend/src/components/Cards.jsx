@@ -51,6 +51,18 @@ function splitFigure(headline) {
   return [m[0].trim(), headline.replace(m[0], "").replace(/\s+/g, " ").trim()];
 }
 
+/** A computed figure from the calculate tool: label, the number, and how it was worked out. */
+export function CalcCard({ card, lang }) {
+  return (
+    <section aria-live="assertive" aria-atomic="true"
+      className="pinned mt-5 px-4 pb-4 pt-3 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)] lg:px-5 lg:pb-5 lg:pt-4">
+      <p className="label">{card.label}{card.unverified && <span className="ml-2 text-ink-soft">{t(lang, "unverified")}</span>}</p>
+      <p className="poster m-0 mt-1 break-words text-[44px] leading-none text-sindoor motion-safe:animate-figure-in lg:text-5xl">{card.figure}</p>
+      {card.formula && <p className="m-0 mt-2 font-serif text-lg italic leading-tight lg:text-xl">{card.formula}</p>}
+    </section>
+  );
+}
+
 /** The whisper: what was said, resolving into what it really costs (a card pinned to
  *  the page, like the deck's), or the question to ask when Birbal is unsure. */
 export function WhisperCard({ whisper: w, lang, latency }) {
@@ -224,6 +236,7 @@ export function ReplyCard({ whisper, lang, latency, onTap, onPlay, still = false
     <div ref={ref}>
       {whisper.type === "memory" && <MemoryCard whisper={whisper} lang={lang} onTap={onTap} onPlay={onPlay} />}
       {whisper.type === "ask" && <AskCard ask={whisper} lang={lang} />}
+      {whisper.type === "calc" && <CalcCard card={whisper} lang={lang} />}
       {(whisper.type === "whisper" || whisper.type === "question") && (
         <WhisperCard whisper={whisper} lang={lang} latency={latency} />
       )}

@@ -153,6 +153,9 @@ const EN = {
   stopDemo: "Stop the demo",
   lender: "Lender",
   you: "You",
+  unverified: "Unverified",
+  roleOtherFallback: "Other side",
+  needsAiKind: "This kind of deal needs an AI key",
   connecting: "Connecting…",
   offline: "Connection lost. Reconnecting…",
 };
@@ -256,6 +259,9 @@ const STRINGS = {
     stopDemo: "Demo rokiye",
     lender: "Lender",
     you: "Aap",
+    unverified: "Anumaan",
+    roleOtherFallback: "Saamne wale",
+    needsAiKind: "Is tarah ki deal ke liye AI key chahiye",
   },
   hi: {
     tabDeal: "अभी की डील",
@@ -356,6 +362,9 @@ const STRINGS = {
     stopDemo: "डेमो रोकिए",
     lender: "लेनदार",
     you: "आप",
+    unverified: "अनुमान",
+    roleOtherFallback: "सामने वाले",
+    needsAiKind: "इस तरह की डील के लिए AI key चाहिए",
   },
   en: {},
   bn: {
@@ -457,6 +466,9 @@ const STRINGS = {
     stopDemo: "ডেমো থামান",
     lender: "মহাজন",
     you: "আপনি",
+    unverified: "অনুমান",
+    roleOtherFallback: "সামনের জন",
+    needsAiKind: "এই ধরনের ডিলের জন্য AI কী লাগবে",
   },
 };
 
