@@ -270,10 +270,19 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
             {t(lang, "fingerprint")}: <b className="font-semibold tracking-[0.12em] text-ink">{r.fingerprint_short}</b>
             {r.version > 1 && ` (${t(lang, "version")} ${r.version})`}
           </p>
+          {/* wa.me links: the user picks who gets it in WhatsApp; Birbal stores no contact. */}
           <div className="mt-3 flex flex-wrap gap-2">
-            <a className="btn-primary no-underline" href={r.whatsapp_url} target="_blank" rel="noopener noreferrer">
+            <a className="btn-primary no-underline" href={r.whatsapp_other_url} target="_blank" rel="noopener noreferrer">
               {t(lang, "sendToLender")}
             </a>
+            <a className="btn-quiet no-underline" href={r.whatsapp_trusted_url} target="_blank" rel="noopener noreferrer">
+              {t(lang, "sendToTrusted")}
+            </a>
+            {r.agreement_url && (
+              <a className="btn-quiet no-underline" href={r.agreement_url} target="_blank" rel="noopener noreferrer">
+                {t(lang, "openAgreement")}
+              </a>
+            )}
             {onPlay && <button type="button" className="btn-quiet" onClick={onPlay}>{t(lang, "playReceipt")}</button>}
           </div>
           {r.status === "borrower_only" && (sign?.svg || onNewQr) && <SignQr sign={sign} lang={lang} onNewQr={onNewQr} />}

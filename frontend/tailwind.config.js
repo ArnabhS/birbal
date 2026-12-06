@@ -3,7 +3,7 @@
  * Contrast (WCAG AA, paper / card): ink 11.9 / 13.3, ink-soft 5.6 / 6.2, rust 4.6 / 5.2,
  * bank 4.5 / 5.0; ink on haldi 7.0; paper on ink 11.9. */
 export default {
-  content: ["./index.html", "./sign.html", "./src/**/*.{js,jsx}"],
+  content: ["./index.html", "./sign.html", "./agreement.html", "./src/**/*.{js,jsx}"],
   theme: {
     // From 900px the column is centred and Try a demo sits beside it; from 1280px the
     // deck's poster sits on the left, so a laptop recording looks like the pitch.

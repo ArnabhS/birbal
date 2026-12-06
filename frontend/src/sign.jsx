@@ -164,7 +164,9 @@ function SignPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ fingerprint: view.fingerprint, answer: yes ? "yes" : "no", name: cleanName, phone: cleanPhone }),
+        // `lang`: the language the terms were read in here, so the agreement can show both.
+        body: JSON.stringify({ fingerprint: view.fingerprint, answer: yes ? "yes" : "no", name: cleanName, phone: cleanPhone,
+          lang: view.lang }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
