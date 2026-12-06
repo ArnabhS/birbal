@@ -70,7 +70,9 @@ COMPUTED = ("interest", "annual_rate", "effective_rate", "total", "extra", "bank
 
 
 def found_figures(deal: dict, cards: list[dict]) -> list[float]:
-    values = [numeric(v) for v in (deal.get("results") or {}).values()]
+    # A fraction (0.9) is shown and spoken as a percent (90%): score it as shown.
+    values = [r["value"] * 100 if r["unit"] == "fraction" else r["value"]
+              for r in agent.results_of(deal).values()]
     costs = agent.cost_figures(deal)
     values += [numeric(costs[k]) for k in COMPUTED if k in costs]
     values += [number_in(c.get("figure")) for c in cards if c.get("type") == "calc"]

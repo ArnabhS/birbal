@@ -77,3 +77,10 @@ def test_chained_constants_must_fold_to_a_conversion_factor():
         assert formula.constant_parts_ok(expr), expr
     for expr in bad:
         assert not formula.constant_parts_ok(expr), expr
+
+def test_caret_is_a_power_like_double_star():
+    assert evaluate("(1 + r) ^ n", {"r": 0.1, "n": 2}) == pytest.approx(1.21)
+    assert evaluate("(1 + r) ** n", {"r": 0.1, "n": 2}) == pytest.approx(1.21)
+    assert formula.pretty("(1 + r) ^ n", {"r": "0.1", "n": "2"}) == "(1 + 0.1) ^ 2"
+    with pytest.raises(FormulaError):
+        evaluate("9 ^ 9 ^ 9", {})  # still capped like **

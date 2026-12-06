@@ -129,3 +129,12 @@ def test_non_loan_demos_need_ai_and_have_voices():
     for sid in ["7-founder-investor-en", "8-dealer-emi-hinglish", "9-shop-udhaar-hinglish"]:
         assert scripts[sid]["needs_ai"] is True and set(scripts[sid]["voices"]) == {"user", "lender"}
         assert 4 <= len(scripts[sid]["turns"]) <= 8
+
+
+def test_eval_found_figures_reads_labelled_results_and_fractions():
+    ev = _eval_script()
+    deal = {"kind": "equity", "results": {
+        "post_money": {"value": 11000000, "label": "Post-money", "unit": "rupees", "unverified": False},
+        "kept": {"value": 0.9, "label": "You keep", "unit": "fraction", "unverified": False},
+        "old": 72}}
+    assert sorted(ev.found_figures(deal, [])) == [72, 90, 11000000]

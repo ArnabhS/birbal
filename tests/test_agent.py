@@ -901,7 +901,7 @@ def test_monthly_payment_figures_for_how_much_a_month(fresh_store):
                                "inputs": inputs})   # (20,000 + 4,800) / 12
     tools["calculate"].invoke({"name": "interest_per_month", "label": "Interest a month", "unit": "rupees",
                                "expression": "principal * rate_value / 100", "inputs": inputs})
-    assert session["deal"]["results"]["interest_per_month"] == 400
+    assert session["deal"]["results"]["interest_per_month"]["value"] == 400
     assert values["per_month"][0] == "₹2,067"
 
 
@@ -917,7 +917,7 @@ def test_calculate_shows_a_hisaab_card(fresh_store, monkeypatch):
                      [("ten lakh for ten percent", [call, AIMessage(content="")])])
     card, = end["cards"]
     assert card["type"] == "calc" and card["figure"] == "₹1,00,00,000"
-    assert "÷" in card["formula"] and session["deal"]["results"]["valuation"] == 10000000
+    assert "÷" in card["formula"] and session["deal"]["results"]["valuation"]["value"] == 10000000
 
 
 def test_calculate_refuses_a_number_nobody_said(fresh_store):
@@ -956,7 +956,7 @@ def test_earlier_results_can_be_inputs(fresh_store):
     out = tools["calculate"].invoke({"name": "kept", "label": "You keep", "unit": "percent",
         "expression": "founder_share * (1 - round_cut / 100)",
         "inputs": {"founder_share": 90, "round_cut": 20}})
-    assert out["shown"] and session["deal"]["results"]["kept"] == 72
+    assert out["shown"] and session["deal"]["results"]["kept"]["value"] == 72
 
 
 def test_loan_cost_and_repayment_plan_are_gone(fresh_store):
@@ -984,7 +984,7 @@ def test_a_later_phrase_builds_on_an_earlier_result_by_name(fresh_store):
     out = _tools(session, fresh_store, "after a twenty percent round")["calculate"].invoke(
         {"name": "kept", "label": "Kept", "unit": "rupees",
          "expression": "valuation * (1 - cut / 100)", "inputs": {"cut": 20}})
-    assert out == {"shown": True} and session["deal"]["results"]["kept"] == 8000000
+    assert out == {"shown": True} and session["deal"]["results"]["kept"]["value"] == 8000000
 
 
 def test_an_explicit_input_named_like_a_result_wins_only_if_heard(fresh_store):
@@ -994,7 +994,7 @@ def test_an_explicit_input_named_like_a_result_wins_only_if_heard(fresh_store):
                                "expression": "base + 1", "inputs": {"base": 80}})
     tools["calculate"].invoke({"name": "guessone", "label": "G", "unit": "number",
                                "expression": "base + 1", "inputs": {"base": 77}})
-    assert session["deal"]["results"]["heardone"] == 81 and session["deal"]["results"]["guessone"] == 51
+    assert session["deal"]["results"]["heardone"]["value"] == 81 and session["deal"]["results"]["guessone"]["value"] == 51
 
 
 def test_calculate_what_if_uses_the_heard_number_not_the_deals(fresh_store):
@@ -1006,7 +1006,7 @@ def test_calculate_what_if_uses_the_heard_number_not_the_deals(fresh_store):
                                "inputs": {"principal": 20000, "rate_value": 3, "months": 6}})
     card = cards["calc:whatif"]
     assert card["figure"] == "₹3,600" and card["figure"] != "₹7,200"
-    assert session["deal"]["results"]["whatif"] == 3600
+    assert session["deal"]["results"]["whatif"]["value"] == 3600
 
 
 def test_card_figure_and_spoken_use_the_unit_forms(fresh_store):
@@ -1020,8 +1020,8 @@ def test_card_figure_and_spoken_use_the_unit_forms(fresh_store):
     tools["calculate"].invoke({"name": "mult", "label": "Guna", "unit": "times",
                                "expression": "a * 2", "inputs": {"a": 3}})
     assert cards["calc:big"]["figure"] == "₹20,00,000"
-    assert cards["calc:big"]["spoken"] == "Raqam: 20 lakh rupaye"
-    assert cards["calc:pct"]["figure"] == "36%" and cards["calc:pct"]["spoken"] == "Dar: 36%"
+    assert cards["calc:big"]["speak"] == "Raqam: 20 lakh rupaye"
+    assert cards["calc:pct"]["figure"] == "36%" and cards["calc:pct"]["speak"] == "Dar: 36%"
     assert cards["calc:mult"]["figure"] == "6 guna"
 
 
@@ -1099,7 +1099,7 @@ def test_an_input_equal_to_an_earlier_result_counts_as_heard(fresh_store):
     session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {"results": {"valuation": 8000000}}}
     out = _tools(session, fresh_store, "what about the round")["calculate"].invoke(
         {"name": "tenth", "label": "T", "unit": "rupees", "expression": "v / 100", "inputs": {"v": 8000000}})
-    assert out == {"shown": True} and session["deal"]["results"]["tenth"] == 80000
+    assert out == {"shown": True} and session["deal"]["results"]["tenth"]["value"] == 80000
 
 
 def test_an_input_equal_to_a_constant_still_has_to_be_heard(fresh_store):
@@ -1305,3 +1305,309 @@ def test_plain_demo_lines_still_use_the_rules_with_a_key(with_llm, monkeypatch):
     main.handle_message(main.new_session("o"), {"type": "utterance", "id": 1, "demo": True,
                                                 "text": "Bees hazaar le lo, teen rupaye sainkda."})
     assert called == []
+
+
+# --- final fix wave (6 Dec) ---
+
+
+def _calc(name="valuation", label="Valuation", expression="investment / stake", unit="rupees", **inputs):
+    return {"name": name, "label": label, "unit": unit, "expression": expression,
+            "inputs": inputs or {"investment": 1000000, "stake": 0.10}}
+
+
+def _ws_session(deal=None, lang="en"):
+    return {"id": "ws-final", "owner": "ws-final", "has_owner_cookie": False, "lang": lang,
+            "deal": deal or {}, "memory": {}, "history": []}
+
+
+def _say_all(ws, text, msg_id=1, **extra):
+    """Every message for one phrase, up to and including ask_end."""
+    ws.send_json({"type": "utterance", "id": msg_id, "text": text, **extra})
+    out = []
+    while not out or out[-1]["type"] != "ask_end":
+        out.append(ws.receive_json())
+    return out
+
+
+def test_calc_card_is_spoken_and_goes_into_history(with_llm, monkeypatch):
+    model = ScriptedModel(script=[tool_call("calculate", _calc()), AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    session = _ws_session()
+    monkeypatch.setattr(main, "new_session", lambda owner: session)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "en"})
+        ws.receive_json()
+        out = _say_all(ws, "ten lakh for ten percent")
+    calc = [m["whisper"] for m in out if m["type"] == "result" and (m.get("whisper") or {}).get("type") == "calc"]
+    assert calc and calc[0]["speak"] == "Valuation: 1 crore rupees" and "spoken" not in calc[0]
+    assert ("assistant", "Valuation: 1 crore rupees") in session["history"]
+
+
+def test_unclear_question_card_is_spoken(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    cards = {}
+    _tools(_gen_session(), fresh_store, "ten lakh for ten percent", cards)["record_terms"].invoke(
+        {"kind": "equity", "unclear": [{"term": "basis", "question": "Ask: pre-money or post-money?"}]})
+    assert cards["terms"]["speak"] == "Ask: pre-money or post-money?" and "spoken" not in cards["terms"]
+
+
+def test_calc_label_shows_no_digit(fresh_store):
+    session = _gen_session()
+    cards = {}
+    _tools(session, fresh_store, "ten lakh for ten percent", cards)["calculate"].invoke(
+        _calc(label="Valuation at 5 crore"))
+    card = cards["calc:valuation"]
+    assert not any(c.isdigit() for c in card["label"]) and card["label"] == "Valuation at crore"
+    assert session["deal"]["results"]["valuation"]["label"] == "Valuation at crore"
+    _tools(session, fresh_store, "ten lakh for ten percent", cards)["calculate"].invoke(
+        _calc(name="post_money", label="12345"))
+    assert cards["calc:post_money"]["label"] == "post money"
+
+
+def test_term_names_and_unclear_terms_with_digits_are_dropped(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    out = _tools(session, fresh_store, "ten lakh for ten percent")["record_terms"].invoke({
+        "kind": "equity", "terms": [_term(name="stake_10"), _term(name="Stake"), _term()],
+        "unclear": [{"term": "round2", "question": "Ask: which round?"},
+                    {"term": "basis", "question": "Ask: pre or post?"}]})
+    assert [t["name"] for t in session["deal"]["terms"]] == ["stake"]
+    assert [u["term"] for u in session["deal"]["unclear"]] == ["basis"]
+    assert any("name" in note and "dropped" in note for note in out["ignored"])
+
+
+def test_digits_in_a_text_value_must_be_in_its_quote(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    tools = _tools(session, fresh_store, "you get a board seat, and 2 votes in series A")
+    tools["record_terms"].invoke({"kind": "equity", "terms": [
+        _term("board", "3 board seats", "board seat", "Board", unit="text"),
+        _term("votes", "2 votes", "2 votes", "Votes", unit="text")]})
+    values = {t["name"]: t["value"] for t in session["deal"]["terms"]}
+    assert values == {"board": "board seats", "votes": "2 votes"}
+
+
+def test_a_big_input_never_counts_as_a_percent_of_what_was_heard(fresh_store, monkeypatch):
+    session = _gen_session()
+    out = _tools(session, fresh_store, "ten lakh")["calculate"].invoke(
+        {"name": "x", "label": "X", "unit": "rupees", "expression": "a * 2", "inputs": {"a": 10000}})
+    assert "error" in out and "results" not in session["deal"]
+    assert agent.heard_inputs({"a": 0.10}, "ten percent", "en", {}) == []      # a fraction: fine
+    assert agent.heard_inputs({"a": 10000}, "ten lakh", "en", {}) == ["a"]
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    out = _tools(session, fresh_store, "ten lakh, ten percent")["record_terms"].invoke({"kind": "equity", "terms": [
+        _term("amount", 10000, "ten lakh", "Amount", unit="rupees"),
+        _term("stake", 0.10, "ten percent", "Stake")]})                        # terms: never x100
+    assert "terms" not in session["deal"] and len(out["ignored"]) == 2
+
+
+def test_fraction_unit_shows_a_percent_and_percent_is_refused_for_a_share(fresh_store):
+    session = _gen_session()
+    cards, values = {}, {}
+    tools = _tools(session, fresh_store, "ten lakh for ten percent", cards, values)
+    ok = tools["calculate"].invoke({"name": "kept", "label": "You keep", "unit": "fraction",
+                                    "expression": "1 - stake", "inputs": {"stake": 0.10}})
+    assert ok == {"shown": True} and cards["calc:kept"]["figure"] == "90%"
+    assert cards["calc:kept"]["speak"] == "You keep: 90%" and values["kept"] == ("90%", "90%")
+    bad = tools["calculate"].invoke({"name": "kept_pct", "label": "You keep", "unit": "percent",
+                                     "expression": "1 - stake", "inputs": {"stake": 0.10}})
+    assert "error" in bad and "fraction" in bad["error"] and "calc:kept_pct" not in cards
+    said = tools["calculate"].invoke({"name": "kept_said", "label": "You keep", "unit": "percent",
+                                      "expression": "100 - stake", "inputs": {"stake": 10}})
+    assert said == {"shown": True} and cards["calc:kept_said"]["figure"] == "90%"
+
+
+def test_a_non_loan_deal_gets_a_calm_card_when_every_provider_fails(with_llm, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    broken = ScriptedModel(script=[AIMessage(content="x")], fail=True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", broken)])
+    equity = {"kind": "equity investment", "terms": [
+        {"name": "stake", "label": "Stake", "value": 10, "unit": "percent", "said_by": "other"}]}
+    session = _ws_session(deal=dict(equity))
+    monkeypatch.setattr(main, "new_session", lambda owner: session)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "en"})
+        ws.receive_json()
+        out = _say_all(ws, "twenty lakh at three percent a month")
+    results = [m for m in out if m["type"] == "result"]
+    assert results[0]["confidence"] == "ask"          # the phrase's own result, as always
+    card = results[-1]["whisper"]
+    assert card["event"] == "ai_unavailable" and card["speak"].startswith("Birbal can't work this out")
+    assert "figure" not in card and out[-1]["error"] == "ai unavailable"
+    assert session["deal"] == equity                   # no loan keys merged
+
+
+def test_a_non_loan_demo_line_never_falls_back_to_the_loan_rules(with_llm, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    broken = ScriptedModel(script=[AIMessage(content="x")], fail=True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", broken)])
+    session = _ws_session(lang="hi-Latn")
+    monkeypatch.setattr(main, "new_session", lambda owner: session)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        out = _say_all(ws, "Bees hazaar, teen rupaye sainkda mahina", demo=True, demo_ai=True)
+    assert out[-2]["whisper"]["event"] == "ai_unavailable"
+    assert "principal" not in session["deal"]
+
+
+def test_a_stalled_answer_on_a_non_loan_deal_shows_the_calm_card(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    model = FailsOnFollowUp(script=[tool_call("record_terms", {"kind": "equity", "terms": [_term()]}),
+                                    AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", model)])
+    # record_terms shows no card for an equity deal, then the follow-up call breaks
+    session = _gen_session(lang="bn")
+    end = collect(session, "ten percent", fresh_store)[-1]
+    assert [c["event"] for c in end["cards"]] == ["ai_unavailable"]
+    assert end["cards"][0]["headline"] == "বীরবল এখন হিসাব করতে পারছে না। একটু পরে আবার বলুন।"
+
+
+def test_a_what_if_saves_no_generic_terms(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    out = _tools(session, fresh_store, "what if they ask for ten percent")["record_terms"].invoke({
+        "kind": "equity", "terms": [_term()], "unclear": [{"term": "basis", "question": "Ask: pre or post?"}]})
+    assert "terms" not in session["deal"] and "unclear" not in session["deal"]
+    assert out["ignored"] == [agent.WHAT_IF_NOTE] and "calculate" in agent.WHAT_IF_NOTE
+
+
+def test_kind_loan_turns_a_deal_back_into_a_loan(fresh_store, monkeypatch):
+    for mode in ("all", "loan"):
+        monkeypatch.setenv("MONEY_KINDS", mode)
+        session = _gen_session(deal={"kind": "dealer credit"})
+        cards = {}
+        out = _tools(session, fresh_store, "twenty thousand at three percent per month for twelve months",
+                     cards)["record_terms"].invoke({
+            "kind": "loan", "principal": 20000, "rate_value": 3, "rate_basis": "percent",
+            "rate_period": "month", "period_said": "per month", "duration_months": 12, "said_by": "other"})
+        assert "kind" not in session["deal"], mode
+        assert cards["terms"]["type"] == "whisper" and out["figures"], mode
+
+
+def test_a_non_loan_kind_with_loan_fields_waits_for_no_loan_term(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    cards = {}
+    out = _tools(session, fresh_store, "twenty thousand, dealer gives it", cards)["record_terms"].invoke(
+        {"kind": "dealer credit", "principal": 20000})
+    assert out["still_needed"] == [] and "figures" not in out and cards == {}
+
+
+def test_a_terms_quote_is_never_stored(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    _tools(session, fresh_store, "ten lakh for ten percent")["record_terms"].invoke({"kind": "equity", "terms": [
+        _term("investment", 1000000, "ten lakh", "Investment", unit="rupees"), _term()]})
+    assert session["deal"]["terms"] and all("quote" not in t for t in session["deal"]["terms"])
+    assert "ten lakh" not in agent.system_prompt(session)
+
+
+def test_save_session_drops_quotes_and_round_trips(fresh_store):
+    owner = "owner-quote-trip"
+    session = {"id": "s", "owner": owner, "has_owner_cookie": True, "lang": "en", "memory": {},
+               "deal": {"kind": "equity", "terms": [{**_term(), "quote": "ten percent"}]}}
+    main.save_session(session)
+    restored = main.new_session(owner)
+    assert restored["deal"]["terms"] == [{k: v for k, v in _term().items() if k != "quote"}]
+
+
+def test_prompt_names_results_with_labels_and_open_questions():
+    session = _gen_session(deal={"kind": "equity", "results": {
+        "post_money": {"value": 11000000, "label": "Post-money valuation", "unit": "rupees", "unverified": False},
+        "kept": 72},
+        "unclear": [{"term": "basis", "question": "Ask: pre or post?"}]})
+    prompt = agent.system_prompt(session)
+    assert '"results": {"post_money": "Post-money valuation", "kept": "kept"}' in prompt
+    assert '"unclear": ["basis"]' in prompt
+    assert "11000000" not in prompt and "72" not in prompt and "pre or post" not in prompt
+    assert len(agent.system_prompt(_gen_session())) < 1100
+
+
+def test_unverified_results_stay_unverified_and_out_of_the_heard_pool(fresh_store):
+    session = _gen_session(lang="ta")
+    cards = {}
+    _tools(session, fresh_store, "கடன் 20000 ரூபாய்", cards)["calculate"].invoke(
+        {"name": "v", "label": "V", "unit": "rupees", "expression": "a * 2", "inputs": {"a": 35000}})
+    assert cards["calc:v"]["unverified"] is True and session["deal"]["results"]["v"]["unverified"] is True
+    assert 70000 not in agent.numbers_of(session["deal"])
+    _tools(session, fresh_store, "சரி", cards)["calculate"].invoke(
+        {"name": "w", "label": "W", "unit": "rupees", "expression": "v * 1", "inputs": {}})
+    assert cards["calc:w"]["unverified"] is True and session["deal"]["results"]["w"]["unverified"] is True
+    _tools(session, fresh_store, "சரி", cards)["calculate"].invoke(  # the value passed as a plain input
+        {"name": "x", "label": "X", "unit": "rupees", "expression": "a * 1", "inputs": {"a": 70000}})
+    assert cards["calc:x"]["unverified"] is True
+
+
+def test_unverified_result_is_not_allowed_as_model_digits(fresh_store):
+    session = _gen_session(lang="ta")
+    allowed = set()
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="கடன்", allowed=allowed)}
+    tools["calculate"].invoke({"name": "v", "label": "V", "unit": "rupees", "expression": "a * 2",
+                               "inputs": {"a": 35000}})
+    assert 70000.0 not in allowed
+
+
+def test_receipts_are_for_loans_only(fresh_store, monkeypatch):
+    session = _gen_session(deal={"kind": "equity investment", "terms": [
+        {"name": "stake", "label": "Stake", "value": 10, "unit": "percent", "said_by": "other"}]})
+    cards = {}
+    out = _tools(session, fresh_store, "deal done", cards)["deal_book"].invoke({"action": "make_receipt"})
+    assert out == {"shown": True} and cards["book:make_receipt"]["event"] == "receipt_loans_only"
+    assert cards["book:make_receipt"]["headline"] == "Receipts work for loans for now."
+    assert "flow" not in session["memory"]
+    live = main.new_session("owner-receipt-btn")
+    live["lang"] = "hi-Latn"
+    live["deal"] = dict(session["deal"])
+    reply = main.handle_message(live, {"type": "receipt", "id": 3})
+    assert reply["whisper"]["event"] == "receipt_loans_only"
+    assert reply["whisper"]["speak"] == "Rasid abhi sirf loan ke liye banti hai."
+    assert "only for loans" in agent.make_tools(session, fresh_store, {}, {})[2].description
+
+
+def test_loan_words_beyond_english():
+    for kind in ("karz", "Karza", "qarz", "qarza", "कर्ज", "कर्ज़", "क़र्ज़", "ऋण", "लोन", "ঋণ", "লোন",
+                 "কর্জ", "sone ka karz", "दुकान का कर्ज़"):
+        assert agent.is_loan_kind(kind), kind
+    for kind in ("equity", "उधार", "বাকি", "karzdar"):
+        assert not agent.is_loan_kind(kind), kind
+
+
+def test_a_refused_calculation_writes_nothing(fresh_store):
+    session = _gen_session()
+    for call in (_calc(investment=1000000, stake=0.07),                   # 0.07 never said
+                 {**_calc(), "expression": "1000000 / stake"},             # number in the formula
+                 {**_calc(), "name": "Bad Name"}):
+        assert "error" in _tools(session, fresh_store, "ten lakh for ten percent")["calculate"].invoke(call)
+    assert session["deal"] == {}
+
+
+def test_unclear_questions_merge_by_term(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session(deal={"kind": "equity", "unclear": [{"term": "basis", "question": "Ask: pre or post?"}]})
+    tools = _tools(session, fresh_store, "ten lakh for ten percent")
+    tools["record_terms"].invoke({"unclear": [{"term": "vesting", "question": "Ask: over how long?"}]})
+    assert [u["term"] for u in session["deal"]["unclear"]] == ["basis", "vesting"]
+    tools["record_terms"].invoke({"unclear": [{"term": "basis", "question": "Ask: before or after the money?"}]})
+    assert session["deal"]["unclear"] == [{"term": "vesting", "question": "Ask: over how long?"},
+                                          {"term": "basis", "question": "Ask: before or after the money?"}]
+    tools = _tools(session, fresh_store, "it is post money")
+    tools["record_terms"].invoke({"terms": [_term("basis", "post-money", "post money", "Basis", unit="text")]})
+    assert [u["term"] for u in session["deal"]["unclear"]] == ["vesting"]
+
+
+def test_ai_demo_line_with_a_key_but_kinds_off_says_off_on_this_server(with_llm, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "loan")
+    reply = main.handle_message(main.new_session("o"), {"type": "utterance", "id": 1, "text": "x y",
+                                                        "demo": True, "demo_ai": True})
+    assert reply["whisper"]["event"] == "needs_ai" and reply["whisper"]["reason"] == "kinds_off"
+    assert reply["whisper"]["headline"] == "Is server par band hai"
+
+
+def test_new_notice_lines_exist_in_every_tier_one_language():
+    from backend import whispers
+    for lang in ("hi-Latn", "hi", "en", "bn"):
+        for event in ("ai_unavailable", "kinds_off", "needs_ai"):
+            card = whispers.compose_notice(event, lang)
+            assert card["headline"] and card["speak"] and not any(c.isdigit() for c in card["headline"])
+        assert whispers.memory_line("receipt_loans_only", lang)[0]
