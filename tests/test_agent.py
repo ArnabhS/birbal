@@ -1,6 +1,7 @@
 """The AI path, tested offline with scripted fake chat models (never a real provider)."""
 
 import asyncio
+import copy
 import json
 import re
 import unicodedata
@@ -2159,3 +2160,68 @@ def test_invisible_characters_do_not_split_an_amount(text):
     for pieces in _splits(text):
         display, _ = _stream(pieces, allowed={1, 600, 1000})
         assert not any(c.isdigit() for c in display), (pieces, display)
+
+
+USD_DEAL = {"terms": [{"name": "principal", "label": "Amount", "value": 1000000, "unit": "money",
+                       "currency": "USD", "said_by": "other"}]}
+USD_PHRASE = "one million at 5 percent, a dollar is 84 rupees"
+
+
+def test_a_result_worked_out_from_foreign_money_stays_foreign(fresh_store):
+    """I3 (a): a "number" result over dollars is tagged USD, so a later rupee
+    calculation over it is refused too, and the refusal offers no way around it."""
+    session = _gen_session(deal=copy.deepcopy(USD_DEAL))
+    tools = _tools(session, fresh_store, USD_PHRASE)
+    out = tools["calculate"].invoke({"name": "yearly", "label": "Yearly", "unit": "number",
+                                     "expression": "principal * pct / 100",
+                                     "inputs": {"principal": 1000000, "pct": 5}})
+    assert out == {"shown": True}
+    assert session["deal"]["results"]["yearly"]["currency"] == "USD"
+    out = tools["calculate"].invoke({"name": "yearly_rs", "label": "Y", "unit": "rupees",
+                                     "expression": "yearly * 1", "inputs": {}})
+    assert "USD" in out["error"] and "unit number" not in out["error"]
+    out = tools["calculate"].invoke({"name": "yearly_rs", "label": "Y", "unit": "rupees",
+                                     "expression": "y * 1", "inputs": {"y": 50000}})  # by value
+    assert "error" in out
+
+
+@pytest.mark.parametrize("rate_name", ["pct_inr", "fx_fee", "conversion_cost", "inr", "exchange_rate_guess"])
+def test_only_an_exchange_rate_by_its_exact_name_converts(fresh_store, rate_name):
+    """I3 (b): a name that merely contains inr, fx or conver is not an exchange rate."""
+    session = _gen_session(deal=copy.deepcopy(USD_DEAL))
+    out = _tools(session, fresh_store, USD_PHRASE)["calculate"].invoke(
+        {"name": "x", "label": "X", "unit": "rupees", "expression": f"principal * {rate_name}",
+         "inputs": {"principal": 1000000, rate_name: 84}})
+    assert "error" in out and "USD" in out["error"]
+
+
+@pytest.mark.parametrize("rate_name", ["exchange_rate", "usd_to_inr"])
+def test_a_heard_exchange_rate_converts_and_the_result_is_rupees(fresh_store, rate_name):
+    session = _gen_session(deal=copy.deepcopy(USD_DEAL))
+    cards = {}
+    tools = _tools(session, fresh_store, USD_PHRASE, cards)
+    out = tools["calculate"].invoke({"name": "inr_amount", "label": "In rupees", "unit": "rupees",
+                                     "expression": f"principal * {rate_name}",
+                                     "inputs": {"principal": 1000000, rate_name: 84}})
+    assert out == {"shown": True} and cards["calc:inr_amount"]["figure"] == "₹8,40,00,000"
+    assert "currency" not in session["deal"]["results"]["inr_amount"]
+    out = tools["calculate"].invoke({"name": "pct_of", "label": "P", "unit": "rupees",
+                                     "expression": "inr_amount * 5 / 100", "inputs": {}})
+    assert out == {"shown": True}
+    # An exchange rate nobody said is refused like any number.
+    out = tools["calculate"].invoke({"name": "z", "label": "Z", "unit": "rupees",
+                                     "expression": f"principal * {rate_name}",
+                                     "inputs": {"principal": 1000000, rate_name: 90}})
+    assert "not heard" in out["error"]
+
+
+def test_a_rupee_term_in_a_foreign_currency_call_becomes_money(fresh_store, monkeypatch):
+    """I4: currency="USD" with a generic term in rupees saves it as USD money."""
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = _gen_session()
+    _tools(session, fresh_store, "one million dollars loan at five percent a year")["record_terms"].invoke({
+        "kind": "loan", "currency": "USD", "rate_value": 5, "rate_period": "year", "period_said": "a year",
+        "terms": [_term(name="amount", value=1000000, unit="rupees", quote="one million dollars",
+                        label="Amount")]})
+    term, = session["deal"]["terms"]
+    assert term["unit"] == "money" and term["currency"] == "USD"

@@ -301,9 +301,11 @@ def results_of(deal: dict) -> dict[str, dict]:
     for name, entry in (deal.get("results") or {}).items():
         if isinstance(entry, dict) and _is_number(entry.get("value")):
             out[name] = {"value": float(entry["value"]), "label": str(entry.get("label") or ""),
-                         "unit": entry.get("unit"), "unverified": bool(entry.get("unverified"))}
+                         "unit": entry.get("unit"), "unverified": bool(entry.get("unverified")),
+                         "currency": entry.get("currency")}
         elif _is_number(entry):
-            out[name] = {"value": float(entry), "label": "", "unit": None, "unverified": False}
+            out[name] = {"value": float(entry), "label": "", "unit": None, "unverified": False,
+                         "currency": None}
     return out
 
 
@@ -766,8 +768,9 @@ _CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 LOAN_MONEY_FIELDS = {"principal": "Amount", "instalment": "Instalment", "deduction": "Cut upfront",
                      "total_repayable": "Total to repay"}
 FOREIGN_LOAN_NOTE = "only rupee loans get the cost card; say the amount is not in rupees"
-# An input that converts foreign money to rupees ("exchange_rate", "usd_to_inr").
-_EXCHANGE_NAME = re.compile(r"exchange|fx|conver|inr")
+# The only inputs that convert foreign money to rupees: "exchange_rate" or "usd_to_inr"
+# (a three-letter code). Still heard-checked like any input.
+_EXCHANGE_NAME = re.compile(r"exchange_rate|[a-z]{3}_to_inr")
 
 
 def currency_code(value: str | None) -> str | None:
@@ -780,6 +783,16 @@ def foreign_terms(deal: dict) -> list[dict]:
     """The deal's money terms in a currency other than rupees."""
     return [t for t in deal.get("terms") or []
             if isinstance(t, dict) and t.get("unit") == "money" and _is_number(t.get("value"))]
+
+
+def foreign_amounts(deal: dict) -> list[dict]:
+    """Everything in the deal that is foreign money, each {"name", "value", "currency"}:
+    its money terms, and the results worked out from them without an exchange rate."""
+    found = [{"name": t["name"], "value": float(t["value"]), "currency": t.get("currency") or "?"}
+             for t in foreign_terms(deal)]
+    found += [{"name": name, "value": r["value"], "currency": r["currency"]}
+              for name, r in results_of(deal).items() if r.get("currency")]
+    return found
 
 
 class Unclear(BaseModel):
@@ -1084,8 +1097,14 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         kept_in = []
         for t in generic_in:  # a label is words the AI wrote: no digits on screen
             t["label"] = _no_digits(t.get("label"), 40) or t["name"].replace("_", " ")
+            if t.get("unit") == "rupees" and currency is not None and code != "INR":
+                # "currency": USD for the call: a term said in rupees here is USD money.
+                if not code:
+                    ignored.append(f"{t['name']}: currency must be an ISO 4217 code such as USD")
+                    continue
+                t["unit"], t["currency"] = "money", code
             if t.get("unit") == "money":  # money keeps its currency; rupees are plain rupees
-                money_code = currency_code(t.get("currency"))
+                money_code = currency_code(t.get("currency") or currency)
                 if not money_code:
                     ignored.append(f"{t['name']}: currency must be an ISO 4217 code such as USD")
                     continue
@@ -1229,19 +1248,25 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                     said = [written[k] if k in written else k for k in sorted(unheard)]
                     return refuse("unheard", f"{', '.join(said)} {'was' if len(said) == 1 else 'were'} "
                                              "not heard; ask for it, or use only numbers that were said")
-            if unit == "rupees":
-                # Foreign money is not rupees until a heard exchange rate converts it.
-                foreign = foreign_terms(deal())
-                in_foreign = sorted(k for k, v in numbers.items()
-                                    if any(k == t["name"] or abs(v - t["value"]) <= 1e-9 * max(1, abs(v))
-                                           for t in foreign))
-                converted = any(_EXCHANGE_NAME.search(k) for k in numbers if k not in in_foreign)
-                if in_foreign and not converted:
-                    codes = sorted({t["currency"] for t in foreign})
-                    said = ", ".join(written.get(k, k) for k in in_foreign)
-                    return refuse("currency", f"{said} is in {'/'.join(codes)}, not rupees: convert it "
-                                              "first with a heard exchange rate passed as an input "
-                                              "named exchange_rate, or use unit number")
+            # Foreign money is not rupees until a heard exchange rate converts it. A result
+            # worked out from it without one keeps its currency, so it can't be laundered
+            # through a "number" result into a later rupee figure.
+            foreign = foreign_amounts(deal())
+            in_foreign = sorted(k for k, v in numbers.items()
+                                if any(k == f["name"] or abs(v - f["value"]) <= 1e-9 * max(1, abs(v))
+                                       for f in foreign))
+            converted = any(_EXCHANGE_NAME.fullmatch(k) for k in explicit if k not in in_foreign)
+            foreign_codes = sorted({f["currency"] for f in foreign
+                                    if f["name"] in in_foreign or any(
+                                        abs(numbers[k] - f["value"]) <= 1e-9 * max(1, abs(numbers[k]))
+                                        for k in in_foreign)})
+            result_currency = "/".join(foreign_codes) if in_foreign and not converted else None
+            if unit == "rupees" and result_currency:
+                said = ", ".join(written.get(k, k) for k in in_foreign)
+                return refuse("currency", f"{said} is in {result_currency}, not rupees: convert it "
+                                          "first with the exchange rate that was said, passed as an "
+                                          "input named exchange_rate (or usd_to_inr); if none was "
+                                          "said, ask for it")
             value = formula.evaluate(expression, numbers)
         except formula.FormulaError as error:
             return refuse("formula", f"{error}: fix the formula and call calculate again")
@@ -1268,6 +1293,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         display, spoken = placeholder_forms(name, value, lang, unit)
         session.setdefault("deal", {}).setdefault("results", {})[name] = {
             "value": value, "label": label, "unit": unit, "unverified": bool(unverified)}
+        if result_currency:
+            session["deal"]["results"][name]["currency"] = result_currency
         publish({name: value}, unit, trusted=not unverified)
         card = {"type": "calc", "lang": session["lang"], "label": label,
                 "figure": display, "formula": formula_text, "speak": f"{label}: {spoken}"}
