@@ -78,9 +78,10 @@ def issue_client_token(client_id: str, *, opener=urllib.request.urlopen) -> dict
     }
 
 
-def client_key(ip: str) -> str:
+def client_key(ip: str, v6_prefix: int = 64) -> str:
     """Rate-limit key for an address: IPv6 grouped by /64 (one host often controls
-    a whole /64); IPv4-mapped IPv6 treated as the IPv4 address."""
+    a whole /64), or by `v6_prefix` (48: one site's allocation, so rotating addresses
+    within it doesn't make new keys); IPv4-mapped IPv6 treated as the IPv4 address."""
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
@@ -88,7 +89,7 @@ def client_key(ip: str) -> str:
     if addr.version == 6:
         if addr.ipv4_mapped:
             return str(addr.ipv4_mapped)
-        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+        return str(ipaddress.ip_network(f"{addr}/{v6_prefix}", strict=False))
     return str(addr)
 
 
@@ -99,12 +100,16 @@ class RateLimiter:
     drops only expired entries, and refuses new keys rather than resetting.
     If the global cap is used up, browsers fall back to browser speech: that is
     preferred over letting anyone drain the Wispr quota. `global_limit=None`: no shared
-    cap (for keys anyone can make up, where a shared cap would let one visitor block all)."""
+    cap (for keys anyone can make up, where a shared cap would let one visitor block all).
+    `evict_when_full`: a full table drops the least recently seen key instead of refusing
+    new ones, so one visitor making many keys can't lock everyone new out (for limits with
+    no paid quota behind them)."""
 
     def __init__(self, limit: int = 10, window: float = 60.0, global_limit: int | None = 60,
-                 max_keys: int = 10_000, clock=time.monotonic):
+                 max_keys: int = 10_000, clock=time.monotonic, evict_when_full: bool = False):
         self.limit, self.window, self.clock = limit, window, clock
         self.global_limit, self.max_keys = global_limit, max_keys
+        self.evict_when_full = evict_when_full
         self.calls: dict[str, list[float]] = {}
         self.all_calls: list[float] = []
         self.lock = threading.Lock()  # the endpoint runs in a threadpool
@@ -125,8 +130,12 @@ class RateLimiter:
         if key not in self.calls and len(self.calls) >= self.max_keys:
             self._prune(now)
             if len(self.calls) >= self.max_keys:
-                return False  # fail closed for new keys
-        recent = [t for t in self.calls.get(key, []) if now - t < self.window]
+                if not self.evict_when_full:
+                    return False  # fail closed for new keys
+                while len(self.calls) >= self.max_keys:  # dicts keep order: the first was seen longest ago
+                    del self.calls[next(iter(self.calls))]
+        # Popped and put back, so the table's order is from least to most recently seen.
+        recent = [t for t in self.calls.pop(key, []) if now - t < self.window]
         if len(recent) >= self.limit:
             self.calls[key] = recent
             return False

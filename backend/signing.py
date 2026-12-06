@@ -146,17 +146,19 @@ def qr_svg(url: str) -> str:
 # --- the borrower's open screens -------------------------------------------------------------
 
 _lock = threading.Lock()
-_screens: dict[str, list[tuple[asyncio.Queue, asyncio.AbstractEventLoop | None]]] = {}
+_screens: dict[str, list[tuple[asyncio.Queue, asyncio.AbstractEventLoop | None, str]]] = {}
 
 
-def register(owner: str, queue: asyncio.Queue) -> Callable[[], None]:
+def register(owner: str, queue: asyncio.Queue, base: str = "") -> Callable[[], None]:
     """An open /ws connection for `owner` wants to hear when the other side answers.
-    Returns the function that unregisters it (call it on disconnect)."""
+    `base`: that screen's own public address (`public_base` when it connected), so links
+    in what it is sent point where the owner reaches the app, never where the other side
+    did. Returns the function that unregisters it (call it on disconnect)."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
-    entry = (queue, loop)
+    entry = (queue, loop, base)
     with _lock:
         _screens.setdefault(owner, []).append(entry)
 
@@ -178,9 +180,10 @@ def _put(queue: asyncio.Queue, message: dict) -> None:
         pass
 
 
-def notify(owner: str, message: dict) -> int:
+def notify(owner: str, message: dict | Callable[[str], dict]) -> int:
     """Hand `message` to each open screen of `owner`; returns how many there were.
-    Safe from any thread: a queue owned by another event loop gets it on that loop."""
+    `message` may be a function of the screen's own base address, called once per
+    screen. Safe from any thread: a queue owned by another event loop gets it on that loop."""
     with _lock:
         targets = list(_screens.get(owner, []))
     try:
@@ -188,15 +191,15 @@ def notify(owner: str, message: dict) -> int:
     except RuntimeError:
         here = None
     sent = 0
-    for queue, loop in targets:
-        if loop is None or loop is here:
-            if queue.full():
-                continue
-            _put(queue, message)
-        elif loop.is_closed():
+    for queue, loop, base in targets:
+        local = loop is None or loop is here
+        if (local and queue.full()) or (not local and loop.is_closed()):
             continue
+        payload = message(base) if callable(message) else message
+        if local:
+            _put(queue, payload)
         else:
-            loop.call_soon_threadsafe(_put, queue, message)
+            loop.call_soon_threadsafe(_put, queue, payload)
         sent += 1
     return sent
 

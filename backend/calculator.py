@@ -304,17 +304,20 @@ def balance(deal: dict, payments: list[dict], as_of: date) -> dict:
 # --- repayment schedule ------------------------------------------------------------
 
 
+def nth_due_date(start: date, period: str, k: int) -> date | None:
+    """Due date of the k-th payment after `start` (k from 1), without listing the others;
+    None for a period with no schedule. Raises ValueError or OverflowError past year 9999."""
+    if period in ("month", "quarter", "half_year", "year"):
+        return add_months(start, int(MONTHS_PER_PERIOD[period]) * k)
+    days = {"week": 7, "day": 1}.get(period)
+    return None if days is None else start + timedelta(days=days * k)
+
+
 def due_dates(start: date, period: str, count: int) -> list[date]:
     """Due date of each of the first `count` payments after `start`."""
-    if period == "month":
-        return [add_months(start, k) for k in range(1, count + 1)]
-    if period in ("quarter", "half_year", "year"):
-        step = MONTHS_PER_PERIOD[period]
-        return [add_months(start, step * k) for k in range(1, count + 1)]
-    days = {"week": 7, "day": 1}.get(period)
-    if days is None:
+    if nth_due_date(start, period, 1) is None:
         return []
-    return [start + timedelta(days=days * k) for k in range(1, count + 1)]
+    return [nth_due_date(start, period, k) for k in range(1, count + 1)]
 
 
 def on_time(payments: list[dict], start: date, period: str | None) -> tuple[int, int]:

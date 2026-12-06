@@ -264,9 +264,17 @@ class Store:
 
     def issue_sign_token(self, receipt_id: int, fingerprint: str, ttl_seconds: int = 120,
                          now: datetime | None = None) -> str:
+        """A new single-use sign link for this receipt. Only the newest one works: the
+        receipt's older unused tokens are revoked (marked used), and every expired token,
+        for any receipt, is deleted, so tokens can't pile up."""
         now = now or datetime.now(timezone.utc)
         value = secrets.token_urlsafe(24)
         with self.lock, self.conn:
+            expired = [row["token"] for row in self.conn.execute("SELECT token, expires_at FROM sign_tokens")
+                       if datetime.fromisoformat(row["expires_at"]) <= now]
+            self.conn.executemany("DELETE FROM sign_tokens WHERE token = ?", [(t,) for t in expired])
+            self.conn.execute("UPDATE sign_tokens SET used_at = ? WHERE receipt_id = ? AND used_at = ''",
+                              (now.isoformat(), receipt_id))
             self.conn.execute(
                 "INSERT INTO sign_tokens (token, receipt_id, fingerprint, expires_at) VALUES (?, ?, ?, ?)",
                 (value, receipt_id, fingerprint, (now + timedelta(seconds=ttl_seconds)).isoformat()),
