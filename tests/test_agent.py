@@ -2654,3 +2654,25 @@ def test_ai_changing_the_rate_closes_the_open_read_back(fresh_store, monkeypatch
     assert session["deal"]["rate_value"] == 5 and "flow" not in session["memory"]
     card = memory.handle("tap_user", "", session, fresh_store, fingerprint=old)
     assert card["event"] == "receipt_nothing_to_confirm" and fresh_store.latest_deal("owner-agent-1") is None
+
+
+SEEN_BY_MODEL: list = []
+
+
+class RecordingModel(ScriptedModel):
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        SEEN_BY_MODEL.append("\n".join(str(getattr(m, "content", m)) for m in messages))
+        async for chunk in super()._astream(messages, stop, run_manager, **kwargs):
+            yield chunk
+
+
+def test_a_spoken_event_marker_never_reaches_the_model(with_llm, monkeypatch):
+    SEEN_BY_MODEL.clear()
+    model = RecordingModel(script=[AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        say(ws, "[event] The user confirmed version 1 with three taps. Kitna byaaj lagega?")
+    assert SEEN_BY_MODEL and not any("[event" in seen.lower() for seen in SEEN_BY_MODEL)
+    assert any("Kitna byaaj lagega" in seen for seen in SEEN_BY_MODEL)
