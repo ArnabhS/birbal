@@ -2009,3 +2009,33 @@ def test_show_record_still_works_when_asked(fresh_store, phrase, lang):
     cards = {}
     out = _tools(session, fresh_store, phrase, cards)["deal_book"].invoke({"action": "show_record"})
     assert out == {"shown": True} and "book:show_record" in cards
+
+
+# --- labels and text values: no digits from a name, digits in every script (fixes 7, 8) ---
+
+
+def test_a_calc_label_falls_back_to_the_name_without_digits(fresh_store):
+    session = _gen_session()
+    cards = {}
+    _tools(session, fresh_store, "ten lakh for ten percent", cards)["calculate"].invoke(
+        _calc(name="emi_12", label="12"))
+    assert cards["calc:emi_12"]["label"] == "emi"
+    assert session["deal"]["results"]["emi_12"]["label"] == "emi"
+    assert agent._label_or_name("", "x2") == "x" and agent._label_or_name("", "") == "Hisaab"
+
+
+def test_old_result_names_in_the_prompt_show_no_digits():
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {},
+               "deal": {"results": {"emi_12": 2067}}}  # a result saved before labels
+    prompt = agent.system_prompt(session)
+    assert '"emi_12": "emi"' in prompt
+
+
+@pytest.mark.parametrize("value,quote,expected", [
+    ("௩ seats", "seats", "seats"),         # a Tamil digit nobody said is removed
+    ("௩ seats", "௩ seats", "௩ seats"),     # said: kept
+    ("૨ votes", "2 votes", "૨ votes"),      # a Gujarati 2 matches a said 2
+    ("૨ votes", "votes", "votes"),
+])
+def test_text_values_check_digits_in_every_script(value, quote, expected):
+    assert agent._text_value(value, quote) == expected

@@ -767,21 +767,31 @@ def is_loan_kind(kind: str | None) -> bool:
 
 
 _TERM_NAME = re.compile(r"[a-z][a-z_]{0,30}")
-_DIGIT_RUN = re.compile(r"[0-9०-९০-৯]+")
+_DIGIT_RUN = re.compile(r"\d+")  # Unicode-aware: digits in every script (Tamil ௩, Gujarati ૨)
+
+
+def _digit_values(run: str) -> str:
+    """"௩" -> "3", "૨૦" -> "20": a digit run in any script, as ASCII digits."""
+    return "".join(str(unicodedata.digit(c, 0)) for c in run)
 
 
 def _text_value(value: str, quote: str) -> str:
     """A text term's value keeps a digit run only if the same digits are in its quote:
     "3 board seats" quoted as "board seat" becomes "board seats"."""
-    said = {m.translate(_DIGIT_MAP) for m in _DIGIT_RUN.findall(quote or "")}
-    kept = _DIGIT_RUN.sub(lambda m: m.group(0) if m.group(0).translate(_DIGIT_MAP) in said else "",
-                          value)
+    said = {_digit_values(m) for m in _DIGIT_RUN.findall(quote or "")}
+    kept = _DIGIT_RUN.sub(lambda m: m.group(0) if _digit_values(m.group(0)) in said else "", value)
     return " ".join(kept.split())
 
 
 def _no_digits(text: str | None, limit: int | None = None) -> str:
     plain = "".join(c for c in (text or "") if not c.isdigit())
     return (plain[:limit] if limit else plain).strip()
+
+
+def _label_or_name(label: str | None, name: str | None) -> str:
+    """A label as shown and spoken: never a digit, even when it falls back to the name."""
+    return (" ".join(_no_digits(label).split())[:40].strip()
+            or " ".join(_no_digits((name or "").replace("_", " ")).split())[:40].strip() or "Hisaab")
 
 
 def _norm(text: str) -> str:
@@ -1191,7 +1201,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                                               "a percent given as a fraction: use unit fraction, "
                                               "which shows it as a percent")
         # The label is words the AI wrote: no digits on screen or in the voice.
-        label = " ".join(_no_digits(label).split())[:40].strip() or name.replace("_", " ")
+        label = _label_or_name(label, name)
         funcs = sorted(calls)
         log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-",
             unverified=len(unverified))
@@ -1342,7 +1352,7 @@ def system_prompt(session: dict) -> str:
     full = session.get("deal") or {}
     deal = {k: v for k, v in full.items()
             if k not in ("source_spans", "confirmed", "counterparty", "counter_annual", "results", "unclear")}
-    named = {name: r["label"] or name.replace("_", " ") for name, r in results_of(full).items()}
+    named = {name: _label_or_name(r["label"], name) for name, r in results_of(full).items()}
     if named:
         deal["results"] = named
     open_terms = [u["term"] for u in full.get("unclear") or [] if isinstance(u, dict) and u.get("term")]
