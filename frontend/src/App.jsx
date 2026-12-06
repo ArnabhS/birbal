@@ -52,6 +52,7 @@ export default function App() {
   const [level, setLevel] = useState(0); // microphone level, for the meter
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [reply, setReply] = useState(null); // { whisper, screen }
+  const [openFp, setOpenFp] = useState(null); // the read-back waiting for the three taps
   const [receiptButton, setReceiptButton] = useState(false);
   const [latency, setLatency] = useState(null);
   const [screen, setScreen] = useState("live");
@@ -185,7 +186,14 @@ export default function App() {
       done();
       return;
     }
-    if (w.receipt?.tap && w.receipt.fingerprint) io.current.readbackFingerprint = w.receipt.fingerprint;
+    // One read-back at a time waits for taps: the newest. Signing or editing closes it.
+    if (w.receipt?.tap && w.receipt.fingerprint) {
+      io.current.readbackFingerprint = w.receipt.fingerprint;
+      setOpenFp(w.receipt.fingerprint);
+    } else if (["receipt_user_signed", "receipt_editing", "receipt_nothing_to_confirm"].includes(w.event)) {
+      io.current.readbackFingerprint = null;
+      setOpenFp(null);
+    }
     setReply({ whisper: w, screen: now.current.screen });
     setCards((c) => [...c, { key: `r${msg.id}-${c.length}`, whisper: w }]);
     // Earlier whispers stay in the conversation; only the latest gets the big card.
@@ -407,6 +415,8 @@ export default function App() {
 
   const newDeal = () => {
     send({ type: "reset" });
+    io.current.readbackFingerprint = null;
+    setOpenFp(null);
     setLines([]);
     setInterim(null);
     setDeal({});
@@ -534,7 +544,16 @@ export default function App() {
       if (turn.action === "triple_tap") {
         // The borrower taps three times: a pause so the button is seen, then the same
         // message the button sends, with the fingerprint of the read-back on screen.
-        await sleep(1200);
+        // Wait for the read-back to arrive (its fingerprint), up to 8 seconds.
+        for (let waited = 0; !io.current.readbackFingerprint && waited < 8000; waited += 100) {
+          await sleep(100);
+          if (io.current.demoRun !== run) return;
+        }
+        if (!io.current.readbackFingerprint) {
+          showNotice(t(now.current.ui, "demoNoReadback"), null, "demo");
+          break;
+        }
+        await sleep(900); // so the button is seen before the taps
         await holdWhilePaused(run);
         if (io.current.demoRun !== run) return;
         await confirmByTaps(io.current.readbackFingerprint);
@@ -568,6 +587,7 @@ export default function App() {
       lang={ui}
       latency={latency}
       onTap={confirmByTaps}
+      openFp={openFp}
       onPlay={() => sendControl({ type: "ask", intent: "play_receipt", deal_id: reply.whisper.receipt?.deal_id })}
     />
   );
@@ -682,6 +702,7 @@ export default function App() {
         <CardsSheet lang={ui} deal={deal} cards={cards} onClose={() => setAllOpen(false)}
           onNewDeal={() => { stopDemo(); newDeal(); }}
           onTap={confirmByTaps}
+          openFp={openFp}
           onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (

@@ -2640,3 +2640,17 @@ def test_spoken_amount_patterns_stay_fast_on_long_input(text):
         out.feed(c)
     out.finish()
     assert time.perf_counter() - started < 2.0, text[:20]
+
+
+def test_ai_changing_the_rate_closes_the_open_read_back(fresh_store, monkeypatch):
+    """The reviewer's probe: rate 2 -> 5 through the AI path while a read-back is open."""
+    session = session_with_deal()
+    session["deal"]["rate_value"] = 2
+    old = memory.handle("make_receipt", "", session, fresh_store)["receipt"]["fingerprint"]
+    model = ScriptedModel(script=[tool_call("record_terms", {"rate_value": 5, "period_said": "mahina"}),
+                                  AIMessage(content="")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    collect(session, "byaaj paanch rupaye sainkda mahina", fresh_store)
+    assert session["deal"]["rate_value"] == 5 and "flow" not in session["memory"]
+    card = memory.handle("tap_user", "", session, fresh_store, fingerprint=old)
+    assert card["event"] == "receipt_nothing_to_confirm" and fresh_store.latest_deal("owner-agent-1") is None

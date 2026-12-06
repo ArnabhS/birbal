@@ -43,6 +43,7 @@ export default function TripleTap({ label, ariaLabel, countWord = "taps", onConf
   };
 
   return (
+    <>
     <button
       type="button"
       aria-label={ariaLabel || label}
@@ -63,7 +64,9 @@ export default function TripleTap({ label, ariaLabel, countWord = "taps", onConf
           />
         ))}
       </span>
-      <span className="sr-only" aria-live="polite">{count > 0 ? `${count} / ${TAPS_NEEDED} ${countWord}` : ""}</span>
     </button>
+    {/* Outside the labelled button, so screen readers announce the progress. */}
+    <span className="sr-only" aria-live="polite">{count > 0 ? `${count} / ${TAPS_NEEDED} ${countWord}` : ""}</span>
+    </>
   );
 }

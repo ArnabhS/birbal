@@ -421,22 +421,42 @@ def _tap_needed(session: dict, store: Store) -> dict:
     return _line_card("receipt_tap_needed", "tap_needed", session["lang"], **extra)
 
 
+def close_stale_flow(session: dict) -> None:
+    """The deal's terms changed while a read-back was open (the AI heard a correction):
+    that read-back is no longer what the deal says, so it is closed."""
+    mem = session.get("memory") or {}
+    flow = mem.get("flow")
+    if flow and receipt_terms(session.get("deal") or {}) != flow.get("terms"):
+        mem.pop("flow", None)
+
+
 def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict | None:
     """The borrower's three taps. They must carry the fingerprint of the read-back showing
-    now; one from an older read-back (the terms changed since) gets the new read-back and
-    saves nothing. The lender signs later, on their own phone."""
+    now, and that read-back must still match the deal. A tap on an older read-back gets
+    the current one again (same salt); a deal that changed since gets a new read-back.
+    Nothing is saved in either case. The lender signs later, on their own phone."""
     mem, lang = session["memory"], session["lang"]
     flow = mem.get("flow")
-    if not flow:
-        return None
-    if not isinstance(fingerprint, str) or not hmac.compare_digest(
-            fingerprint.encode(), str(flow.get("fingerprint", "")).encode()):
-        again = _start_receipt(session, store, again=True)
-        display, spoken = whispers.memory_line("stale_version", lang)
+    if not flow:  # a late tap on a card whose read-back is already signed or closed
+        return _line_card("receipt_nothing_to_confirm", "nothing_to_confirm", lang)
+    display, spoken = whispers.memory_line("stale_version", lang)
+    current = terms_fingerprint(receipt_terms(session.get("deal") or {}), flow["readback"],
+                                flow["lang"], flow["salt"])
+    if not hmac.compare_digest(current.encode(), str(flow.get("fingerprint", "")).encode()):
+        again = _start_receipt(session, store, again=True)  # the deal changed: read it again
         if again is None or again.get("event") != "receipt_readback":
+            mem.pop("flow", None)
             return _card("receipt_stale", lang, display, spoken)
         return _card("receipt_stale", lang, display, f"{spoken} {again['speak']}",
                      receipt=again["receipt"], lines=again["lines"])
+    if not isinstance(fingerprint, str) or not hmac.compare_digest(
+            fingerprint.encode(), current.encode()):
+        # An older card: show the current read-back again; its salt and fingerprint stay.
+        templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
+        return _card("receipt_stale", lang, display,
+                     f"{spoken} {whispers.readback(flow['terms'], lang, spoken=True)}",
+                     receipt=_readback_receipt(session, store),
+                     lines=[templates["announce"], templates["ask_user"]])
     deal_id = mem.get("receipt_deal_id")
     if not deal_id or not store.deal(session["owner"], deal_id):
         deal_id = store.create_deal(session["owner"], flow["counterparty"], flow["lang"])

@@ -249,7 +249,7 @@ export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }
 
 // --- all the cards together, on one page ----------------------------------------------------------
 
-export function CardsSheet({ lang, deal, cards, onNewDeal, onTap, onPlay, onClose }) {
+export function CardsSheet({ lang, deal, cards, onNewDeal, onTap, onPlay, openFp, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -267,7 +267,7 @@ export function CardsSheet({ lang, deal, cards, onNewDeal, onTap, onPlay, onClos
         </div>
         {hasTerms(deal) && <DealSheet deal={deal} lang={lang} onNewDeal={onNewDeal} />}
         {cards.map((c) => (
-          <ReplyCard key={c.key} still whisper={c.whisper} lang={lang} latency={null} onTap={onTap} onPlay={() => onPlay(c.whisper)} />
+          <ReplyCard key={c.key} still whisper={c.whisper} lang={lang} latency={null} onTap={onTap} openFp={openFp} onPlay={() => onPlay(c.whisper)} />
         ))}
       </div>
     </div>
