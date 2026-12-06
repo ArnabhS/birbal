@@ -1238,16 +1238,19 @@ def _plain_dashes(text: str) -> str:
     return "".join("-" if c == "\u2212" or unicodedata.category(c) == "Pd" else c for c in text)
 
 
+_CURRENCY_ABBREVIATION_END = re.compile(r"(?:(?<![^\W\d_])(?:rs|re|inr|usd|rp)|₹)$", re.I)
+
+
 def _cut_before(snippet: str, start: int) -> bool:
     """The token at `start` is not the whole number: a minus sign right before it (the
-    value would lose it), or a "." or "," right before it that does not follow a letter
-    (".5%" is 0.5, ",500" is part of something; "Rs.5,000" is fine)."""
+    value would lose it), or a "." or "," right before it, unless that follows a currency
+    abbreviation as a whole word (Rs, Re, INR, USD, Rp, ₹: "Rs.5,000" is fine; ".5%",
+    "of.5%" and ",500" are cut)."""
     before = snippet[start - 1:start]
     if before == "-":
         return True
     if before in (".", ","):
-        prior = snippet[start - 2:start - 1] if start >= 2 else ""
-        return not (prior and _is_letter(prior))
+        return not _CURRENCY_ABBREVIATION_END.search(snippet[:max(start - 1, 0)])
     return False
 
 
