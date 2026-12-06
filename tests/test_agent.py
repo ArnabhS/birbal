@@ -1510,6 +1510,9 @@ def test_save_session_drops_quotes_and_round_trips(fresh_store):
     main.save_session(session)
     restored = main.new_session(owner)
     assert restored["deal"]["terms"] == [{k: v for k, v in _term().items() if k != "quote"}]
+    from backend.store import get_store
+    get_store().save_live(owner, {"deal": {"kind": "equity", "terms": [_term()]}, "memory": {}})  # saved earlier
+    assert "quote" not in main.new_session(owner)["deal"]["terms"][0]
 
 
 def test_prompt_names_results_with_labels_and_open_questions():
