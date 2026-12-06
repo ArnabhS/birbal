@@ -206,6 +206,40 @@ def literals(expression: str) -> set[float]:
     }
 
 
+def lift_literals(expression: str, taken: set[str]) -> tuple[str, dict[str, float], dict[str, str]]:
+    """Each number written in the formula that is not one of CONSTANTS becomes a named
+    input, so the caller checks it was heard like any other input: "20000 * 8 / 100"
+    becomes "lit_0 * lit_1 / 100" with {"lit_0": 20000, "lit_1": 8}. Returns the new
+    formula, the values by name, and each number as written (for `pretty`). Constants
+    stay in the formula, under `constant_parts_ok`'s folding rules. Names never clash
+    with `taken`."""
+    source = expression.replace("^", "**").strip()
+    tree = parse(expression)
+    names: dict[float, str] = {}
+    values: dict[str, float] = {}
+    written: dict[str, str] = {}
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | set(taken)
+
+    class Lift(ast.NodeTransformer):
+        def visit_Constant(self, node: ast.Constant) -> ast.AST:
+            value = node.value
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or float(value) in CONSTANTS:
+                return node
+            if float(value) not in names:
+                i = len(names)
+                while f"lit_{i}" in used:
+                    i += 1
+                name = f"lit_{i}"
+                used.add(name)
+                names[float(value)] = name
+                values[name] = float(value)
+                written[name] = ast.get_source_segment(source, node) or str(value)
+            return ast.copy_location(ast.Name(id=names[float(value)], ctx=ast.Load()), node)
+
+    lifted = ast.fix_missing_locations(Lift().visit(tree))
+    return (ast.unparse(lifted) if values else expression), values, written
+
+
 def _has_input(node: ast.AST) -> bool:
     """Does this part use an input name? A call's own function name does not count."""
     if isinstance(node, ast.Name):
