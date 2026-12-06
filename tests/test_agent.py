@@ -1977,3 +1977,35 @@ def test_an_over_long_number_chain_is_dropped_with_what_follows_it():
         display, sentences = _stream(pieces, allowed={1, 600})
         assert not re.search(r"[0-9]", display), (pieces, display)
         assert display.strip().endswith("hai."), display
+
+
+# --- show_record only when asked (session fix 5) ------------------------------------------
+
+
+@pytest.mark.parametrize("phrase,lang", [
+    ("Record দেখাতে বলিনি", "bn"),
+    ("রেকর্ড দেখাতে বলিনি তো", "bn"),
+    ("maine record nahi maanga", "hi-Latn"),
+    ("record mat dikhao abhi", "hi-Latn"),
+    ("मैंने रिकॉर्ड नहीं माँगा", "hi"),
+    ("I didn't ask for the record", "en"),
+    ("don't show my record", "en"),
+])
+def test_show_record_is_refused_when_the_phrase_says_not_to(fresh_store, phrase, lang):
+    session = _gen_session(lang=lang)
+    cards = {}
+    out = _tools(session, fresh_store, phrase, cards)["deal_book"].invoke({"action": "show_record"})
+    assert cards == {} and "note" in out and "shown" not in out
+
+
+@pytest.mark.parametrize("phrase,lang", [
+    ("mera record dikhao", "hi-Latn"),
+    ("আমার রেকর্ড দেখাও", "bn"),
+    ("show me my record", "en"),
+    ("nahi, pehle mera record dikhao", "hi-Latn"),  # the no is about something else
+])
+def test_show_record_still_works_when_asked(fresh_store, phrase, lang):
+    session = _gen_session(lang=lang)
+    cards = {}
+    out = _tools(session, fresh_store, phrase, cards)["deal_book"].invoke({"action": "show_record"})
+    assert out == {"shown": True} and "book:show_record" in cards
