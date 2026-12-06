@@ -869,11 +869,11 @@ def test_the_borrowers_ask_does_not_replace_the_deal(fresh_store):
     session = {"id": "s", "owner": "o-ask-1", "lang": "en", "memory": {},
                "deal": {"principal": 20000.0, "rate_value": 3.0, "rate_basis": "percent", "rate_period": "month"}}
     tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="I want it at 2%")}
-    out = tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "borrower"})
+    out = tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "user"})
     assert session["deal"]["rate_value"] == 3.0 and session["deal"]["rate_period"] == "month"
     assert out["saved"] == []
     # The same figure from the lender (an offer) is saved.
-    tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "lender",
+    tools["record_terms"].invoke({"rate_value": 2, "rate_basis": "percent", "said_by": "other",
                                   "rate_period": "month", "period_said": "2%"})
     assert session["deal"]["rate_value"] == 2.0
 
@@ -1105,3 +1105,66 @@ def test_an_input_equal_to_a_constant_still_has_to_be_heard(fresh_store):
             "inputs": {"a": 500000, "factor": 100}}
     assert "error" in _tools(session, fresh_store, "five lakh")["calculate"].invoke(call)
     assert _tools(session, fresh_store, "five lakh, 100 times")["calculate"].invoke(call) == {"shown": True}
+
+
+# --- generic deal terms (any kind of money deal), behind MONEY_KINDS ---
+
+
+def test_generic_terms_are_saved_when_heard(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = {"id": "s", "owner": "o", "lang": "en", "deal": {}, "memory": {}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="ten lakh for ten percent")}
+    out = tools["record_terms"].invoke({"kind": "equity investment", "other_side": "investor", "terms": [
+        {"name": "investment", "label": "Investment", "value": 1000000, "unit": "rupees", "said_by": "other", "quote": "ten lakh"},
+        {"name": "stake", "label": "Stake", "value": 10, "unit": "percent", "said_by": "other", "quote": "ten percent"},
+        {"name": "board_seat", "label": "Board seat", "value": 1, "unit": "count", "said_by": "other", "quote": "one seat"}]})
+    assert session["deal"]["kind"] == "equity investment" and session["deal"]["other_side"] == "investor"
+    assert [t["name"] for t in session["deal"]["terms"]] == ["investment", "stake"]
+    assert out["ignored"]
+
+
+def test_unclear_shows_a_question_without_digits(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = {"id": "s", "owner": "o", "lang": "en", "deal": {}, "memory": {}}
+    cards = {}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, cards, phrase="ten lakh for ten percent")}
+    tools["record_terms"].invoke({"kind": "equity", "unclear": [{"term": "basis", "question": "Ask: is 10 lakh pre-money or post-money?"}]})
+    assert cards["terms"]["type"] == "question" and not any(c.isdigit() for c in cards["terms"]["headline"])
+
+
+def test_users_ask_never_replaces_a_generic_term(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = {"id": "s", "owner": "o", "lang": "en", "memory": {}, "deal": {"kind": "equity", "terms": [
+        {"name": "stake", "label": "Stake", "value": 10, "unit": "percent", "said_by": "other", "quote": "ten percent"}]}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="I want it at eight percent")}
+    tools["record_terms"].invoke({"terms": [{"name": "stake", "label": "Stake", "value": 8, "unit": "percent", "said_by": "user", "quote": "eight percent"}]})
+    assert session["deal"]["terms"][0]["value"] == 10
+
+
+def test_other_kinds_wait_for_the_switch(fresh_store, monkeypatch):
+    monkeypatch.delenv("MONEY_KINDS", raising=False)
+    session = {"id": "s", "owner": "o", "lang": "en", "deal": {}, "memory": {}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="ten lakh for ten percent")}
+    out = tools["record_terms"].invoke({"kind": "equity", "terms": [
+        {"name": "investment", "label": "Investment", "value": 1000000, "unit": "rupees", "said_by": "other", "quote": "ten lakh"}]})
+    assert "note" in out and "terms" not in session["deal"]
+
+
+def test_generic_terms_in_a_language_without_lexicon_are_kept_unverified(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = {"id": "s", "owner": "o", "lang": "ta", "deal": {}, "memory": {}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="பத்து லட்சம்")}
+    out = tools["record_terms"].invoke({"kind": "investment", "terms": [
+        {"name": "investment", "label": "Investment", "value": 1000000, "unit": "rupees", "said_by": "other", "quote": "பத்து லட்சம்"}]})
+    saved = session["deal"]["terms"]
+    assert [t["name"] for t in saved] == ["investment"] and saved[0]["unverified"] is True
+    assert not out.get("ignored")
+
+
+def test_kind_and_other_side_lose_digits_and_are_cut(fresh_store, monkeypatch):
+    monkeypatch.setenv("MONEY_KINDS", "all")
+    session = {"id": "s", "owner": "o", "lang": "en", "deal": {}, "memory": {}}
+    tools = {t.name: t for t in agent.make_tools(session, fresh_store, {}, {}, phrase="hello")}
+    tools["record_terms"].invoke({"kind": "vehicle 12 EMI " + "x" * 60, "other_side": "dealer 9"})
+    assert session["deal"]["kind"] == ("vehicle  EMI " + "x" * 60)[:40].strip()
+    assert session["deal"]["other_side"] == "dealer"
