@@ -190,3 +190,15 @@ def pretty(expression: str, shown: dict[str, str]) -> str:
     """The formula as people read it, built from the same parse `evaluate` uses:
     inputs by their display text (never function names), × and ÷ for * and /."""
     return _show(_parse(expression), shown)
+
+
+def literals(expression: str) -> set[float]:
+    """The plain numbers written in the formula itself (not inputs), read from the
+    same parse `evaluate` uses, so a caller can refuse any that were never heard."""
+    if len(expression) > MAX_CHARS:
+        raise FormulaError("formula too long")
+    return {
+        float(node.value) for node in ast.walk(_parse(expression))
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    }

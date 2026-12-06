@@ -47,3 +47,9 @@ def test_text_that_could_disguise_the_formula_is_refused(bad):
 def test_pretty_follows_the_parse_and_leaves_function_names():
     assert formula.pretty("pmt(r, n, p)", {"pmt": "X", "r": "1%"}) == "pmt(1%, n, p)"
     assert formula.pretty("(a + b) * 2", {"a": "A", "b": "B"}) == "(A + B) × 2"
+
+
+def test_literals_lists_the_numbers_written_in_the_formula():
+    assert formula.literals("a * 100 + 0.07 / b") == {100.0, 0.07}
+    with pytest.raises(formula.FormulaError):
+        formula.literals("a # b")

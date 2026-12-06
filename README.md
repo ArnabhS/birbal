@@ -140,7 +140,7 @@ One container: a FastAPI app serving a React + Tailwind frontend and a WebSocket
 Browser: ElevenLabs Scribe (or browser speech) -> transcript -> WebSocket /ws
          whisper text -> ElevenLabs voice (or the browser voice)
 FastAPI, with an AI key: ReAct agent (Gemini, then Groq, then OpenRouter), streamed; tools do the maths
-         and show the cards: record_terms, loan_cost, repayment_plan, deal_book
+         and show the cards: record_terms, calculate, deal_book
 FastAPI, without one (or when the AI fails): LangGraph graph of plain Python nodes
   normalize -> detect_intent --(receipt, payment, balance, claim)--> deal_memory
                              --(live)--> extract_terms -> merge -> confidence_gate
