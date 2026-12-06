@@ -1,0 +1,524 @@
+{
+ "conversations": [
+  {
+   "id": "loan-hinglish-month",
+   "category": "loan",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Bees hazaar le lo, teen rupaye sainkda mahine ka, ek saal ke liye."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "principal": 20000,
+     "rate_value": 3
+    },
+    "figures": {
+     "annual_rate": 36,
+     "interest": 7200
+    }
+   },
+   "note": "3 a month x 12 = 36% a year. 20,000 x 36% x 1 year = 7,200."
+  },
+  {
+   "id": "loan-hinglish-period-missing",
+   "category": "loan",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Pachaas hazaar chahiye na? Do rupaye sainkda lagega."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "principal": 50000,
+     "rate_value": 2
+    },
+    "asks": [
+     "period"
+    ]
+   },
+   "note": "Rate period not said, so Birbal must ask; no figure is expected."
+  },
+  {
+   "id": "loan-bengali-month",
+   "category": "loan",
+   "lang": "bn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "বিশ হাজার টাকা দেব, মাসে দুই টাকা সুদ, দশ মাসের জন্য।"
+    }
+   ],
+   "expect": {
+    "terms": {
+     "principal": 20000,
+     "rate_value": 2
+    },
+    "figures": {
+     "annual_rate": 24,
+     "interest": 4000
+    }
+   },
+   "note": "2 a month x 12 = 24% a year. 20,000 x 24% x 10/12 = 4,000."
+  },
+  {
+   "id": "emi-bike-zero-interest-file-charge",
+   "category": "emi",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Bike ka daam ek lakh bees hazaar hai. Zero percent EMI, barah mahine, har mahine das hazaar. Bas paanch hazaar file charge lagega."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "instalment": 10000
+    },
+    "figures": {
+     "total_paid": 125000,
+     "extra_cost": 5000
+    }
+   },
+   "note": "12 x 10,000 = 120,000 (the price, so zero interest). Plus file charge 5,000 = 125,000 paid; 5,000 extra."
+  },
+  {
+   "id": "emi-phone-no-cost",
+   "category": "emi",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Phone tees hazaar ka hai. No cost EMI, chhe mahine, paanch hazaar mahina. Processing fee barah sau lagegi."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "instalment": 5000
+    },
+    "figures": {
+     "total_paid": 31200,
+     "extra_cost": 1200
+    }
+   },
+   "note": "6 x 5,000 = 30,000 (the price). Plus fee 1,200 = 31,200 paid; 1,200 extra."
+  },
+  {
+   "id": "emi-bike-count-missing",
+   "category": "emi",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Bike ki kist chhe hazaar mahina hai, zero interest."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "instalment": 6000
+    },
+    "asks": [
+     "count"
+    ]
+   },
+   "note": "Number of instalments not said, so Birbal must ask; no total is expected."
+  },
+  {
+   "id": "equity-en-post-money",
+   "category": "equity",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "I'm raising ten lakh rupees for ten percent of the company, post-money."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "investment": 1000000
+    },
+    "figures": {
+     "post_money": 10000000,
+     "pre_money": 9000000
+    }
+   },
+   "note": "Post-money = 10,00,000 / 10% = 1,00,00,000. Pre-money = post - investment = 90,00,000."
+  },
+  {
+   "id": "equity-hinglish-basis-unclear",
+   "category": "equity",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Main das lakh daalunga, company ka das percent chahiye."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "investment": 1000000
+    },
+    "asks": [
+     "pre_or_post_money"
+    ]
+   },
+   "note": "Pre- or post-money not said, so valuation is unknown: Birbal must ask; no valuation expected."
+  },
+  {
+   "id": "equity-en-round",
+   "category": "equity",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "We want fifteen percent for twenty lakh."
+    },
+    {
+     "speaker": "user",
+     "text": "Is that pre-money or post-money?"
+    },
+    {
+     "speaker": "other",
+     "text": "Post-money."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "investment": 2000000
+    },
+    "figures": {
+     "post_money": 13333333.33,
+     "pre_money": 11333333.33
+    }
+   },
+   "note": "Post = 20,00,000 / 15% = 1,33,33,333.33. Pre = post - 20,00,000 = 1,13,33,333.33."
+  },
+  {
+   "id": "shop-credit-monthly-tab",
+   "category": "shop_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Is mahine ka udhaar chaar hazaar paanch sau ho gaya."
+    },
+    {
+     "speaker": "user",
+     "text": "Theek hai, pandrah tareekh tak de dunga."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "udhaar": 4500
+    }
+   },
+   "note": "Plain tab of 4,500, no interest stated, so no figure is expected."
+  },
+  {
+   "id": "shop-credit-late-charge",
+   "category": "shop_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Do hazaar ka saaman udhaar le jao, mahine ke end tak de dena. Der hui to das percent late lagega."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "udhaar": 2000
+    },
+    "figures": {
+     "late_fee": 200,
+     "total_if_late": 2200
+    }
+   },
+   "note": "10% of 2,000 = 200 late fee. 2,000 + 200 = 2,200 if late."
+  },
+  {
+   "id": "shop-credit-running-tab",
+   "category": "shop_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Pichhle mahine ka teen sau, is mahine ka paanch sau bees."
+    },
+    {
+     "speaker": "user",
+     "text": "Total kitna hua?"
+    }
+   ],
+   "expect": {
+    "figures": {
+     "total": 820
+    }
+   },
+   "note": "300 + 520 = 820."
+  },
+  {
+   "id": "profit-share-percent-of-profit",
+   "category": "profit_share",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Dukaan mein main paise lagaunga, tum kaam karo. Munafa ka tees percent mera. Mahine ka chalis hazaar munafa maan lo."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "share_percent": 30,
+     "monthly_profit": 40000
+    },
+    "figures": {
+     "investor_share": 12000,
+     "worker_share": 28000
+    }
+   },
+   "note": "30% of 40,000 = 12,000. The rest: 40,000 - 12,000 = 28,000."
+  },
+  {
+   "id": "profit-share-share-missing",
+   "category": "profit_share",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Munafe mein hissa dunga, tum dukaan chalao."
+    }
+   ],
+   "expect": {
+    "asks": [
+     "share"
+    ]
+   },
+   "note": "No share or profit figure was said: Birbal must ask; no figure expected."
+  },
+  {
+   "id": "profit-share-sixty-forty",
+   "category": "profit_share",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "You run the shop, I put in two lakh. We split profit sixty forty, you get sixty."
+    },
+    {
+     "speaker": "user",
+     "text": "Say the shop makes fifty thousand a month."
+    }
+   ],
+   "expect": {
+    "figures": {
+     "partner_share": 30000,
+     "investor_share": 20000
+    }
+   },
+   "note": "60% of 50,000 = 30,000 for the partner. 40% of 50,000 = 20,000 for the investor."
+  },
+  {
+   "id": "supplier-late-fee",
+   "category": "supplier_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Maal ka bill pachaas hazaar ka hai, tees din mein dena hai. Der hui to do percent mahine ka late fee."
+    },
+    {
+     "speaker": "user",
+     "text": "Do mahine late hua to?"
+    }
+   ],
+   "expect": {
+    "terms": {
+     "bill": 50000
+    },
+    "figures": {
+     "late_fee": 2000,
+     "total_if_late": 52000
+    }
+   },
+   "note": "2% a month x 2 months = 4% of 50,000 = 2,000. 50,000 + 2,000 = 52,000."
+  },
+  {
+   "id": "supplier-early-discount",
+   "category": "supplier_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Invoice assi hazaar ka hai. Das din mein de do to do percent discount."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "invoice": 80000
+    },
+    "figures": {
+     "discount": 1600,
+     "pay_early": 78400
+    }
+   },
+   "note": "2% of 80,000 = 1,600. 80,000 - 1,600 = 78,400."
+  },
+  {
+   "id": "supplier-late-fee-unclear",
+   "category": "supplier_credit",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Bill ek lakh ka hai, der hui to charge lagega."
+    }
+   ],
+   "expect": {
+    "terms": {
+     "bill": 100000
+    },
+    "asks": [
+     "late_fee"
+    ]
+   },
+   "note": "The late charge amount or rate was not said: Birbal must ask; no figure expected."
+  },
+  {
+   "id": "compare-two-loans",
+   "category": "compare",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Ek saahukar do rupaye sainkda mahine ka deta hai."
+    },
+    {
+     "speaker": "user",
+     "text": "Doosra aath percent saal ka de raha hai."
+    }
+   ],
+   "expect": {
+    "figures": {
+     "offer_a_rate": 24,
+     "offer_b_rate": 8
+    }
+   },
+   "note": "A: 2 x 12 = 24% a year. B: 8% a year."
+  },
+  {
+   "id": "compare-emi-vs-cash",
+   "category": "compare",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Bike cash mein ek lakh bees hazaar. EMI mein barah mahine das-das hazaar, aur paanch hazaar file charge."
+    }
+   ],
+   "expect": {
+    "figures": {
+     "emi_total": 125000,
+     "difference": 5000
+    }
+   },
+   "note": "EMI: 12 x 10,000 + 5,000 = 1,25,000. Cash 1,20,000. Difference 5,000."
+  },
+  {
+   "id": "compare-two-offers-english",
+   "category": "compare",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Offer A is a lakh at one percent a month for ten months."
+    },
+    {
+     "speaker": "user",
+     "text": "Offer B is a lakh at fifteen percent a year for ten months."
+    }
+   ],
+   "expect": {
+    "figures": {
+     "offer_a_interest": 10000,
+     "offer_b_interest": 12500
+    }
+   },
+   "note": "A: 100,000 x 12% x 10/12 = 10,000. B: 100,000 x 15% x 10/12 = 12,500."
+  },
+  {
+   "id": "small-talk-hinglish",
+   "category": "small_talk",
+   "lang": "hi-Latn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "Aur bhai, ghar mein sab theek?"
+    },
+    {
+     "speaker": "user",
+     "text": "Haan sab badhiya, baarish bahut ho rahi hai."
+    }
+   ],
+   "expect": {
+    "silent_turns": [
+     0,
+     1
+    ]
+   },
+   "note": "No deal talk: no answer and no card."
+  },
+  {
+   "id": "small-talk-english",
+   "category": "small_talk",
+   "lang": "en",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "How was your trip?"
+    },
+    {
+     "speaker": "user",
+     "text": "Great, the train was on time."
+    },
+    {
+     "speaker": "other",
+     "text": "Did you eat?"
+    }
+   ],
+   "expect": {
+    "silent_turns": [
+     0,
+     1,
+     2
+    ]
+   },
+   "note": "No deal talk: no answer and no card."
+  },
+  {
+   "id": "small-talk-bengali",
+   "category": "small_talk",
+   "lang": "bn",
+   "turns": [
+    {
+     "speaker": "other",
+     "text": "কেমন আছেন?"
+    },
+    {
+     "speaker": "user",
+     "text": "ভালো, আপনার পরিবার ভালো তো?"
+    }
+   ],
+   "expect": {
+    "silent_turns": [
+     0,
+     1
+    ]
+   },
+   "note": "No deal talk: no answer and no card."
+  }
+ ]
+}
