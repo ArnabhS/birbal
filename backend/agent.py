@@ -618,9 +618,32 @@ class Term(BaseModel):
     name: str
     label: str
     value: float | str
-    unit: Literal["rupees", "percent", "months", "years", "days", "count", "times", "text"]
+    unit: Literal["rupees", "money", "percent", "months", "years", "days", "count", "times", "text"]
     said_by: Literal["user", "other", "both"]
     quote: str
+    currency: str | None = None  # for unit "money": an ISO 4217 code such as USD
+
+
+# Currency: only rupees go into the loan fields; any other currency is kept as a
+# generic term with unit "money" and its code, and gets no cost card.
+_CURRENCY_CODE = re.compile(r"[A-Z]{3}")
+LOAN_MONEY_FIELDS = {"principal": "Amount", "instalment": "Instalment", "deduction": "Cut upfront",
+                     "total_repayable": "Total to repay"}
+FOREIGN_LOAN_NOTE = "only rupee loans get the cost card; say the amount is not in rupees"
+# An input that converts foreign money to rupees ("exchange_rate", "usd_to_inr").
+_EXCHANGE_NAME = re.compile(r"exchange|fx|conver|inr")
+
+
+def currency_code(value: str | None) -> str | None:
+    """"usd" -> "USD"; missing -> "INR"; not a three-letter code -> None."""
+    code = (value or "INR").strip().upper()
+    return code if _CURRENCY_CODE.fullmatch(code) else None
+
+
+def foreign_terms(deal: dict) -> list[dict]:
+    """The deal's money terms in a currency other than rupees."""
+    return [t for t in deal.get("terms") or []
+            if isinstance(t, dict) and t.get("unit") == "money" and _is_number(t.get("value"))]
 
 
 class Unclear(BaseModel):
@@ -789,6 +812,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         other_side: str | None = None,
         terms: list[Term] | None = None,
         unclear: list[Unclear] | None = None,
+        currency: str | None = None,
     ) -> dict:
         """Save the deal's terms as they now stand: what the lender offers, or what the
         borrower asked for once the lender agrees ("20,000 chahiye" then "le lo"). Not a
@@ -809,8 +833,11 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         (a term whose basis or period is missing), each with the question for the user to
         ask the other side, written without numbers. deduction: rupees cut
         from the loan before it is handed over (advance, fee), 0 to clear a wrong one; never
-        the rate. Shows the cost, or the question to ask, on screen. When the deal is
-        complete, returns the cost as {placeholders}."""
+        the rate. currency: the ISO 4217 code of the amounts (USD, EUR, AED...); set it
+        whenever a currency other than rupees is said ("one million dollars" = USD); leave
+        it out for rupees. A term with unit money also takes its currency. Shows the cost,
+        or the question to ask, on screen. When the deal is complete, returns the cost as
+        {placeholders}."""
         generic_in = [t.model_dump() if isinstance(t, Term) else dict(t) for t in (terms or [])]
         unclear_in = [u.model_dump() if isinstance(u, Unclear) else dict(u) for u in (unclear or [])]
         terms = {k: v for k, v in {
@@ -834,8 +861,25 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             if "rate_value" in held:
                 terms.pop("rate_basis", None)
                 terms.pop("rate_period", None)
+        # Amounts in another currency never go into the loan fields: they become money
+        # terms with their code ("USD 1,000,000"), checked against the words like any term.
+        code = currency_code(currency)
+        foreign_in: list[dict] = []
+        currency_notes: list[str] = []
+        money_keys = [k for k in LOAN_MONEY_FIELDS if terms.get(k)]  # 0 clears a deduction
+        if code != "INR" and money_keys:
+            for key in money_keys:
+                value = terms.pop(key)
+                if code:
+                    foreign_in.append({"name": key, "label": LOAN_MONEY_FIELDS[key], "value": float(value),
+                                       "unit": "money", "currency": code, "said_by": said_by or "other",
+                                       "quote": ""})
+            if not code:
+                currency_notes.append("currency must be an ISO 4217 code such as USD: the amount was "
+                                      "not saved; call again with the code")
         terms, ignored = check_terms(terms, phrase, session["lang"], deal(), earlier) \
             if phrase is not None else (terms, [])
+        ignored = currency_notes + ignored
         if phrase is not None:
             ignored += check_period(terms, period_said, f"{earlier} {phrase}", deal(), phrase,
                                     session["lang"])
@@ -853,8 +897,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
             ignored.append(f"{len(generic_in) - len(named) + len(unclear_in) - len(asked)} term "
                            "name(s) dropped: a name is a short snake_case word with no digits")
         generic_in, unclear_in = named, asked
-        if is_what_if(phrase) and (generic_in or unclear_in):  # a question, not the deal
-            generic_in, unclear_in = [], []
+        if is_what_if(phrase) and (generic_in or unclear_in or foreign_in):  # a question, not the deal
+            generic_in, unclear_in, foreign_in = [], [], []
             if WHAT_IF_NOTE not in ignored:
                 ignored.append(WHAT_IF_NOTE)
         # "loan" (or any loan word) given outright: the deal is a loan again, even after
@@ -866,9 +910,26 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         if wants_generic and not all_kinds_on():
             generic_note = "only loans are saved for now; say nothing about the other terms"
             generic_in, unclear_in, kind_clean, side_clean = [], [], "", ""
+        # A loan's amount in another currency is still a loan term: saved in loans-only mode.
+        if foreign_in and (all_kinds_on() or is_loan_kind(kind_clean or deal().get("kind"))):
+            generic_in = generic_in + foreign_in
+        elif foreign_in and not generic_note:
+            generic_note = "only loans are saved for now; say nothing about the other terms"
         kept_in = []
         for t in generic_in:  # a label is words the AI wrote: no digits on screen
             t["label"] = _no_digits(t.get("label"), 40) or t["name"].replace("_", " ")
+            if t.get("unit") == "money":  # money keeps its currency; rupees are plain rupees
+                money_code = currency_code(t.get("currency"))
+                if not money_code:
+                    ignored.append(f"{t['name']}: currency must be an ISO 4217 code such as USD")
+                    continue
+                if money_code == "INR":
+                    t["unit"] = "rupees"
+                    t.pop("currency", None)
+                else:
+                    t["currency"] = money_code
+            else:
+                t.pop("currency", None)
             if isinstance(t.get("value"), str):  # digits in a text value must be in its quote
                 t["value"] = _text_value(t["value"], t.get("quote", ""))
                 if not t["value"]:
@@ -914,7 +975,9 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         session["deal"] = merged
         allowed.update(numbers_of(merged))
         generic_deal = not is_loan_kind(merged.get("kind"))
-        if changed and not generic_deal:  # a repeat shows nothing; loan questions only for loans
+        # A loan in another currency: no rupee cost card, no rupee questions.
+        foreign_loan = not generic_deal and bool(foreign_terms(merged))
+        if changed and not generic_deal and not foreign_loan:  # a repeat shows nothing; loan questions only for loans
             card = whisper_for_deal(merged, session["lang"]) or first_question(merged, session["lang"])
             if card:
                 cards["terms"] = card
@@ -924,14 +987,15 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                               "missing": unclear_clean[0]["term"], "headline": question,
                               "speak": question}
         # A deal that isn't a loan has no loan terms to wait for, even if loan fields came.
-        needed = [] if generic_deal else still_needed(merged)
+        needed = [] if generic_deal or foreign_loan else still_needed(merged)
         result = {"shown": "terms" in cards, "saved": changed + generic_changed,
                   "complete": not needed, "still_needed": needed}
-        if generic_note:
-            result["note"] = generic_note
+        notes_out = [n for n in (generic_note, FOREIGN_LOAN_NOTE if foreign_loan else None) if n]
+        if notes_out:
+            result["note"] = "; ".join(notes_out)
         if ignored:
             result["ignored"] = ignored
-        if not needed and not generic_deal:
+        if not needed and not generic_deal and not foreign_loan:
             result["figures"] = sorted(f"{{{k}}}" for k in publish(cost_figures(merged)))
         return result
 
@@ -999,6 +1063,19 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
                     said = [written[k] if k in written else k for k in sorted(unheard)]
                     return refuse("unheard", f"{', '.join(said)} {'was' if len(said) == 1 else 'were'} "
                                              "not heard; ask for it, or use only numbers that were said")
+            if unit == "rupees":
+                # Foreign money is not rupees until a heard exchange rate converts it.
+                foreign = foreign_terms(deal())
+                in_foreign = sorted(k for k, v in numbers.items()
+                                    if any(k == t["name"] or abs(v - t["value"]) <= 1e-9 * max(1, abs(v))
+                                           for t in foreign))
+                converted = any(_EXCHANGE_NAME.search(k) for k in numbers if k not in in_foreign)
+                if in_foreign and not converted:
+                    codes = sorted({t["currency"] for t in foreign})
+                    said = ", ".join(written.get(k, k) for k in in_foreign)
+                    return refuse("currency", f"{said} is in {'/'.join(codes)}, not rupees: convert it "
+                                              "first with a heard exchange rate passed as an input "
+                                              "named exchange_rate, or use unit number")
             value = formula.evaluate(expression, numbers)
         except formula.FormulaError as error:
             return refuse("formula", f"{error}: fix the formula and call calculate again")
@@ -1044,7 +1121,9 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         recent conversation) or be a saved term or an earlier result; a number nobody said
         is refused. The constants {constants_text} may be written freely, each on its own.
         The formula must use at least one heard number or earlier result. An earlier
-        result can be used by its name in the formula, with no inputs entry. Write a percent as said
+        result can be used by its name in the formula, with no inputs entry. Money in another
+        currency (a term with unit money) needs a heard exchange rate, passed as an input
+        named exchange_rate, before a result in rupees; otherwise use unit number. Write a percent as said
         ("10" with "/ 100" in the formula) or as a fraction (0.10). Operators: + - * / %
         ** (a power; ^ also works) and brackets. Functions: pmt(rate, count, principal),
         fv(rate, count, present), pv(rate, count, future), npv(rate, flow0, flow1, ...),

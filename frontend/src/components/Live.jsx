@@ -88,7 +88,7 @@ function TermRows({ deal, lang }) {
             {term.unverified && <UnverifiedChip lang={lang} />}
           </dt>
           <dd className="m-0 mt-0.5 flex items-center gap-1">
-            <span className="poster break-words text-[22px] leading-none tabular-nums">{termValue(term.value, term.unit)}</span>
+            <span className="poster break-words text-[22px] leading-none tabular-nums">{termValue(term.value, term.unit, term.currency)}</span>
             {unclear.has(term.name) && (
               <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm text-ink">?</span>
             )}
@@ -123,6 +123,12 @@ export function DealSheet({ deal, lang, onNewDeal }) {
         <dl className="m-0 grid grid-cols-3">
           {slots(deal, lang).map((slot) => <Slot key={slot.label} slot={slot} lang={lang} />)}
         </dl>
+      )}
+      {/* A loan's amount in another currency ("USD 1,000,000") is kept as a term. */}
+      {!generic && deal.terms?.length > 0 && (
+        <div className="mt-3 border-t border-dashed border-rule pt-2">
+          <TermRows deal={{ ...deal, unclear: [] }} lang={lang} />
+        </div>
       )}
     </section>
   );

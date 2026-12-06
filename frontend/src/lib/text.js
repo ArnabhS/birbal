@@ -26,11 +26,15 @@ export function isLoanKind(kind) {
   return words.length === 0 || words.some((w) => LOAN_WORDS.has(w));
 }
 
-/** A term's value shown by its unit, with Indian digit grouping. */
-export function termValue(value, unit) {
+/** A term's value shown by its unit, with Indian digit grouping. Money in another
+ *  currency shows its code and Western grouping: "USD 1,000,000". */
+export function termValue(value, unit, currency) {
   if (unit === "text" || typeof value !== "number") return String(value);
   // Whole rupees for money; other units keep their decimals.
   if (unit === "rupees") return "₹" + Math.round(value).toLocaleString("en-IN");
+  if (unit === "money") {
+    return `${currency || ""} ${value.toLocaleString("en-US", { maximumFractionDigits: 2 })}`.trim();
+  }
   const n = Number.isInteger(value) ? value.toLocaleString("en-IN") : String(Math.round(value * 100) / 100);
   return unit === "percent" ? `${n}%` : n;
 }
