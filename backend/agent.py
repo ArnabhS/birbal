@@ -15,6 +15,7 @@ sentence is sent for speaking straight away.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import logging
@@ -23,7 +24,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Literal
 
-from . import calculator, notes, obs, whispers
+from . import calculator, formula, notes, obs, whispers
 from .adapters import llm
 
 log = logging.getLogger("birbal.agent")
@@ -83,10 +84,23 @@ def available() -> bool:
 # --- placeholders ---------------------------------------------------------------------
 
 
-def placeholder_forms(key: str, value, lang: str) -> tuple[str, str]:
-    """(display, spoken) for one tool result value."""
+def placeholder_forms(key: str, value, lang: str, unit: str | None = None) -> tuple[str, str]:
+    """(display, spoken) for one tool result value. `unit` (from `calculate`) decides
+    the form when given; otherwise the key's name does."""
     if key in TEXT_KEYS or isinstance(value, str):
         return str(value), str(value)
+    if unit == "rupees":
+        return whispers.format_inr(value), whispers.spoken_amount(value, lang)
+    if unit == "percent":
+        pct = f"{whispers.fmt_pct(value)}%"
+        return pct, pct
+    if unit in ("months", "count", "years", "number"):
+        text = whispers.fmt_months(value)
+        return text, text
+    if unit == "times":
+        text = whispers.fmt_months(value)
+        word = {"hi-Latn": "guna", "hi": "गुना", "bn": "গুণ"}.get(lang)
+        return (f"{text} {word}", f"{text} {word}") if word else (f"{text} times", f"{text} times")
     if key in MONEY_KEYS:
         return whispers.format_inr(value), whispers.spoken_amount(value, lang)
     if key in RATE_KEYS:
@@ -329,6 +343,31 @@ def check_period(terms: dict, period_said: str | None, heard: str, deal: dict,
     return ["the period wasn't said: Birbal will ask"]
 
 
+def heard_inputs(inputs: dict[str, float], heard: str, lang: str, deal: dict,
+                 allow_constants: bool = True) -> list[str]:
+    """Names of inputs nobody said. An input counts as heard if its value (or the value
+    as a percent, x100: "ten percent" = 0.10) is a number in the words, is one of the
+    deal's numbers, an earlier result or a saved term, or (when `allow_constants`) one
+    of formula.CONSTANTS. Languages without our lexicon: trust the model."""
+    from .memory import amounts
+    from .parser import lexicon
+
+    if not lexicon.for_lang(lang):
+        return []
+    said = [float(a) for a in amounts(heard, lang)]
+    known = numbers_of(deal) | {float(v) for v in (deal.get("results") or {}).values()}
+    known |= {float(v) for v in (deal.get("terms") or {}).values()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if allow_constants:
+        known |= {float(c) for c in formula.CONSTANTS}
+
+    def near(value: float, pool) -> bool:
+        return any(abs(value - p) <= max(1e-6, abs(p) * 1e-9) for p in pool)
+
+    return [name for name, value in inputs.items()
+            if not (near(value, said) or near(value * 100, said) or near(value, known))]
+
+
 def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool, **args: None,
                phrase: str | None = None, allowed: set[float] | None = None, earlier: str = ""):
     """The agent's tools. `values` collects placeholder values; `cards` collects the
@@ -345,10 +384,10 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
 
     allowed = allowed if allowed is not None else set()
 
-    def publish(result: dict) -> dict:
+    def publish(result: dict, unit: str | None = None) -> dict:
         for key, value in result.items():
             if isinstance(value, (int, float)) or key in TEXT_KEYS:
-                values[key] = placeholder_forms(key, value, lang)
+                values[key] = placeholder_forms(key, value, lang, unit)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 allowed.add(float(value))
         return result
@@ -436,49 +475,55 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         return result
 
     @tool
-    def loan_cost(principal: float | None = None, rate_value: float | None = None,
-                  rate_period: Literal["month", "quarter", "half_year", "year"] | None = None,
-                  months: float | None = None) -> dict:
-        """Cost at a simple interest rate; missing values come from the deal. For what-if
-        questions, and "how much a month?". Results: {principal} {annual_rate} {months}
-        {interest} {total} {bank_interest} {monthly} (paid each month if the total is
-        repaid in equal parts) {monthly_interest} (interest alone each month)."""
-        log("loan_cost", principal=principal, rate_value=rate_value, rate_period=rate_period,
-            months=months)
-        d = deal()
-        principal = principal or calculator.principal_of(d)
-        rate_value = rate_value or d.get("rate_value")
-        rate_period = rate_period or d.get("rate_period")
-        months = months or d.get("duration_months") or 12
-        if not principal:
-            return {"unknown": "amount"}
-        if not rate_value or rate_period not in ("month", "quarter", "half_year", "year"):
-            return {"unknown": "per month or per year"}
-        annual = calculator.annual_rate(rate_value, rate_period)
-        interest = calculator.simple_interest(principal, annual, months)
-        return publish({
-            "principal": principal, "annual_rate": annual, "months": months,
-            "interest": interest, "total": principal + interest,
-            "bank_interest": calculator.bank_comparison(principal, months),
-            "monthly": calculator.round_rupees((principal + interest) / months),
-            "monthly_interest": calculator.round_rupees(interest / months),
-        })
-
-    @tool
-    def repayment_plan(principal_received: float, instalment: float,
-                       instalment_period: Literal["day", "week", "month"], count: int) -> dict:
-        """Real cost of a fixed instalment paid `count` times for money received now.
-        Results: {total} {extra} {effective_rate} {count}."""
-        log("repayment_plan", principal_received=principal_received, instalment=instalment,
-            instalment_period=instalment_period, count=count)
-        if principal_received <= 0 or instalment <= 0 or count <= 0:
-            return {"error": "amounts and count must be positive"}
-        cost = calculator.flat_instalment_cost(principal_received, instalment, count)
-        return publish({
-            "count": count, "total": cost["total_repaid"], "extra": cost["extra_paid"],
-            "effective_rate": calculator.effective_annual_rate(
-                principal_received, instalment, count, instalment_period),
-        })
+    def calculate(name: str, label: str, expression: str, inputs: dict[str, float],
+                  unit: Literal["rupees", "percent", "months", "years", "count", "times", "number"]) -> dict:
+        """The only way to get a new number: a formula over named inputs, worked out by
+        code. Every input must be a number that was heard (this phrase or the recent
+        conversation), a saved term or an earlier result; a number nobody said is
+        refused, and so is any number written inside the formula other than 0, 1, 2, 4,
+        12, 52, 100 or 365. Write a percent as said ("10" with "/ 100" in the formula) or
+        as a fraction (0.10). Operators: + - * / % ^ and brackets. Functions: pmt(rate,
+        count, principal), fv(rate, count, present), pv(rate, count, future), npv(rate,
+        flow0, flow1, ...), irr(flow0, flow1, ...), rate(count, instalment, received),
+        annualise(rate, periods_per_year), min, max, abs, round. `name` is a short
+        lowercase word with underscores: answer with {name}, and reuse earlier results by
+        that name as inputs. `label` says what it is, in the user's language. unit:
+        what the result is. Explain nothing yourself; the card shows the formula.
+        Returns {placeholder} to quote, or an error."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name or "") or name in formula.FUNCTIONS:
+            return {"error": "name must be a short lowercase word with underscores"}
+        try:
+            numbers = {k: float(v) for k, v in (inputs or {}).items()}
+        except (TypeError, ValueError):
+            return {"error": "inputs must be numbers"}
+        try:
+            loose = sorted(x for x in formula.literals(expression) if x not in formula.CONSTANTS)
+            if loose:
+                return {"error": "write numbers as inputs, not inside the formula: only "
+                                 "0, 1, 2, 4, 12, 52, 100, 365 may appear in it"}
+            value = formula.evaluate(expression, numbers)
+        except formula.FormulaError as error:
+            log("calculate", unit=unit, inputs=len(numbers), funcs="-", failed=True)
+            return {"error": str(error)}
+        funcs = sorted({n.func.id for n in ast.walk(ast.parse(expression.strip(), mode="eval"))
+                        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)})
+        log("calculate", unit=unit, inputs=len(numbers), funcs=",".join(funcs) or "-")
+        if phrase is not None:
+            unheard = heard_inputs(numbers, f"{earlier} {phrase}", session["lang"], deal())
+            if unheard:
+                return {"error": "these inputs were never said, saved or worked out: "
+                                 + ", ".join(unheard) + ". Ask the user instead of guessing."}
+        results = session.setdefault("deal", {}).setdefault("results", {})
+        shown = {k: whispers.indian_grouping(round(v)) if abs(v) >= 1000 else whispers.fmt_num(v)
+                 for k, v in numbers.items()}
+        formula_text = formula.pretty(expression, shown)
+        display, spoken = placeholder_forms(name, value, lang, unit)
+        results[name] = value
+        publish({name: value}, unit)
+        cards[f"calc:{name}"] = {"type": "calc", "lang": session["lang"], "label": label,
+                                 "figure": display, "formula": formula_text,
+                                 "spoken": f"{label}: {spoken}"}
+        return {"shown": True, "placeholder": f"{{{name}}}"}
 
     @tool
     def deal_book(
@@ -522,7 +567,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         log("remember", chars=len(note or ""), notes=len(saved))
         return {"saved": True, "notes": len(saved)}
 
-    return [record_terms, loan_cost, repayment_plan, deal_book, remember]
+    return [record_terms, calculate, deal_book, remember]
 
 
 def caution_if_refused(session: dict, phrase: str, cards: dict) -> None:
