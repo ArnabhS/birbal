@@ -1,4 +1,4 @@
-import math, pytest
+import pytest
 from backend import calculator, formula
 from backend.formula import FormulaError, evaluate
 
@@ -31,3 +31,8 @@ def test_limits_and_maths_errors():
 
 def test_pretty_shows_values_and_signs():
     assert formula.pretty("investment / stake", {"investment": "₹10,00,000", "stake": "10%"}) == "₹10,00,000 ÷ 10%"
+
+@pytest.mark.parametrize("bad", ["fv(-2, 0.5, 100)", "pv(-2, 0.5, 100)", "annualise(-2, 0.5)", "(-8) ** 0.5"])
+def test_complex_results_are_refused(bad):
+    with pytest.raises(FormulaError):
+        evaluate(bad, {})
