@@ -146,9 +146,9 @@ Every agreed deal gets a receipt that both people hear and the borrower confirms
 2. Birbal announces the record aloud first: "Main yeh deal record kar raha hoon." Then it reads the terms back: "Toh tay hua: 20,000, 2 rupaye sainkda mahina, 10 mahine."
 3. It asks the borrower to confirm ("Sahi hai toh teen baar tap kariye"): three taps within 1,500 ms of each other on one button (`TripleTap`) are the final yes. A spoken "haan" or "theek hai" saves nothing: Birbal repeats the tap instruction (`receipt_tap_needed`). The tap carries the read-back's fingerprint; if the terms changed since (by voice or through the AI), the tap is refused and the new read-back is shown (`receipt_stale`). The lender signs later on their own phone (Round 3 signing), never by a spoken yes.
 4. Any "nahi" or a changed number goes back to editing the terms, then reads them again.
-5. On the borrower's three taps, save a `receipt` (`save_user_signed`, status `borrower_only`): terms, the read-back text, the borrower's confirmation time (the lender's empty until they sign), timestamp, language, and a SHA-256 fingerprint made with a random salt that is new for each read-back. Any later edit creates a new receipt version; the old one is kept.
+5. On the borrower's three taps, save a `receipt` (`save_user_signed`, status `borrower_only`, `kind` "loan" for every loan kind): terms, the read-back text, the borrower's confirmation time (the lender's empty until they sign), timestamp, language, and a SHA-256 fingerprint made with a random salt that is new for each read-back. Any later edit creates a new receipt version; the old one is kept. Signed means locked (ruling S15): "deal pakki", the button, closing words on the AI path (`receipt_if_closing`) or `deal_book` with the terms the latest saved version already has start no read-back; a calm card names that version and its status ("Yeh deal pehle se pakki hai (version 1, dono ne sign kiya)", `receipt_already_saved`). Changed terms are a new version and are read back; when a version was signed by both, the read-back first says "Naya version banega; pichla version dono ne sign kiya tha". The receipt card and My deals show the latest version's status, plus "Pichla version: dono ne sign kiya" when an earlier one was signed by both (`earlier_signed_both`). A repeated "deal pakki" while a read-back is open shows that read-back again with its tap button, and after a reload the ready message carries it (`readback`, fingerprint only, not spoken). Versions belong to the deal saved in this session: press New deal before a deal with someone else.
 6. **The other side signs on their own phone (QR).** The saved card shows a QR holding `<base>/sign/<token>`: random, single use, 2 minutes, bound to this version and its fingerprint on the server (`sign_tokens`). "Naya QR" (`{"type": "sign_qr"}`, at most 6 a minute per browser and 20 per address, no shared cap, counted only when a receipt is waiting) makes a fresh one while the version is waiting. Only the newest link works: issuing one revokes the receipt's older unused tokens and deletes every expired token (ruling S10). `<base>` is `PUBLIC_URL` when set (https, or http on localhost or the local network, so a phone on the same Wi-Fi can open it; an unusable value is logged once, never its value), else the address the browser used (`X-Forwarded-Proto` only behind `TRUSTED_PROXY_HOPS`). On a laptop running `docker compose up`, a phone can't open `localhost`: set `PUBLIC_URL` to the computer's LAN address, or use the live link.
-7. **The lender's page** (`frontend/sign.html`, served at `/sign/<token>`; no login, no keys): the terms in a language picker of the four Tier 1 languages, "Suniye" (the phone's own `speechSynthesis`), first name, optional phone, then "Haan, sahi hai" or "Nahi". A name is needed for "Haan"; "Nahi" needs none (ruling S7). The page says the name and number are saved with the receipt on our server. `GET /api/sign/<token>` returns only `{version, fingerprint, kind, readback, lang, expires_in}`; `POST` uses the token up and records a signature (`side: other`, `method: qr_link`). Expired or used: 410; a newer version, a fingerprint mismatch or an answered receipt: 409, each with its own message; a bad name or phone: 400; the borrower's own browser (its owner cookie owns the receipt): 403, the token stays usable for the other person's phone. Rate limits: 10 POSTs and 30 GETs a minute per address, 600 in all; a token that can't be ours gets 410 before any limit counts.
+7. **The lender's page** (`frontend/sign.html`, served at `/sign/<token>`; no login, no keys): the terms in a language picker of the four Tier 1 languages, "Suniye" (the phone's own `speechSynthesis`), first name, optional phone, then "Haan, sahi hai" or "Nahi". A name is needed for "Haan"; "Nahi" needs none (ruling S7). The page says the name and number are saved with the receipt on our server. `GET /api/sign/<token>` returns only `{version, fingerprint, kind, readback, lang, expires_in}`; `POST` uses the token up and records a signature (`side: other`, `method: qr_link`). Expired or used: 410; a newer version, a fingerprint mismatch or an answered receipt: 409, each with its own message; a bad name or phone: 400; the borrower's own browser (its owner cookie owns the receipt): 403, the token stays usable for the other person's phone. Rate limits: 10 POSTs and 30 GETs a minute per address, no shared cap (ruling S8: no cap one visitor can use up); a token that can't be ours gets 410 before any limit counts.
 8. **Statuses.** `borrower_only` ("Sirf aapka sign") after the triple tap; `signed_both` ("Dono ne sign kiya") after the lender's yes on the same fingerprint; `lender_refused` after "Nahi". A refused version stays refused (ruling S6): the borrower changes the terms, which makes a new version to sign again, and the refused card says so. The borrower's open screens hear the answer over `/ws` (`signing.register` / `notify`), told only that the other side signed or refused, never their name or number; with the screen closed, My deals shows the status on the next visit. Older cards follow the latest status and drop their QR.
 9. **The agreement page** (`frontend/agreement.html`, served at `/agreement/<share token>`; the token is the receipt's own `share_token`, separate from sign tokens, and doesn't expire): one version, made to print on A4 (the browser's "Save as PDF" joins Hindi and Bengali letters; buttons are hidden in print). It shows the version, the status, the read-back, the real cost and the schedule from `calculator.deal_cost` exactly (first and last due dates, or the repay-by date), each signature (who, yes or no, method, time; the lender's first name, never their number), and the check link. When the lender's page read the terms in another language (saved as the signature's `lang`), it shows the read-back in both. Headings are in the deal's language with a small second line (the lender's language, else English). Its footer: "a record of what both people agreed", never "legal contract". `GET /api/agreement/<share token>` returns only `{version, status, kind, lang, readback, terms, figures, signatures: [{side, name, method, signed_at, answer}], check_url, created_at, other_lang, other_readback}`, or 404.
 10. **The check page** (`/check/<fingerprint>`, rendered on the server): anyone confirms a version by its salted fingerprint. It shows only the version, the status line ("Dono ne sign kiya" / "Sirf borrower ne" / "Lender ne mana kiya"; an older receipt: "Purani rasid: bolkar pakki ki gayi") and "Badla nahi gaya: <date>", in the deal's language with English underneath. No name, number, amount or term. A fingerprint that isn't `^[0-9a-f]{64}$` gets 404 before any lookup; only the salted `terms_fingerprint` is looked up (older receipts' unsalted fingerprints are not, so their check page is never reached). Every value is escaped; the page sends a strict Content-Security-Policy (no script, its one style allowed by hash).
@@ -164,6 +164,7 @@ Privacy: the receipt stores text, never audio. The lender's first name and optio
 - `log_payment`: "aaj 2,000 diye", "600 de diye". If the lender is present, ask "Lender se poochho: mila?" and mark the payment `confirmed_by_lender` on their "haan".
 - `get_balance`: "kitna baaki hai", "kato baki" (Bengali)
 - `check_claim`: "woh bol raha hai 15,000 baaki" or "woh 3 rupaye bol raha hai" → compare with the receipt and the balance, then whisper both figures and the receipt date
+- Balance and claims follow the latest version signed by both, if any, else the latest saved version (ruling S16). When a newer version not signed by both differs, the whisper names both: "Dono ke sign wale version 1 ke hisaab se ₹20,000 baaki hai. Version 2 par dono ke sign nahi hain."
 - `play_receipt`: "receipt sunao"
 - `show_record`: "mera record dikhao" → the repayment record view
 
@@ -172,9 +173,21 @@ Privacy: the receipt stores text, never audio. The lender's first name and optio
 ```
 deals(id, owner, counterparty, lang, created_at, status)   -- status: open | closed
 receipts(id, deal_id, version, terms_json, readback_text, lang,
-         lender_confirmed_at, user_confirmed_at, fingerprint, created_at)
+         lender_confirmed_at, user_confirmed_at, fingerprint, created_at,
+         terms_fingerprint,   -- salted SHA-256 over terms, read-back, language (unique when set)
+         status,              -- legacy | borrower_only | signed_both | lender_refused
+         kind,                -- "loan" (every loan kind is saved as "loan")
+         share_token,         -- the agreement page's link; separate from sign tokens
+         fp_salt)             -- random per read-back, never leaves the server
+signatures(id, receipt_id, side, method, name, phone, answer, signed_at,
+           lang)              -- side: user | other; method: triple_tap | qr_link; answer: yes | no;
+                              -- lang: the language the signer read the terms in
+sign_tokens(token, receipt_id, fingerprint, expires_at, used_at)   -- single use, 2 minutes
+live_sessions(owner, state_json, updated_at)   -- the deal being heard, 6 hours; never words
 payments(id, deal_id, amount, paid_on, confirmed_by_lender BOOLEAN, created_at)
 ```
+
+Older databases get the new `receipts` and `signatures` columns by `ALTER TABLE` on start. Deleting an owner (Reset demo data) cascades to their receipts, signatures and sign tokens.
 
 `owner` is a random id the server issues to each browser in an HttpOnly, SameSite=Strict cookie, so visitors to the shared live link only see their own deals. Each new owner gets their own copy of the seed deals; "Reset demo data" restores only theirs.
 
@@ -205,8 +218,9 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   │   └── lexicon/         # hi.py, hinglish.py, en.py, bn.py
 │   ├── calculator.py        # all maths, pure functions
 │   ├── whispers.py          # templates per language
-│   ├── store.py             # SQLite: deals, receipts, payments
+│   ├── store.py             # SQLite: deals, receipts, signatures, sign tokens, payments
 │   ├── memory.py            # deal memory: intents, receipt flow, balance, claims, record
+│   ├── signing.py           # the other side signs: public base URL, QR, names, phones, live push
 │   ├── adapters/
 │   │   ├── stt_elevenlabs.py # ElevenLabs Scribe realtime: single-use token issuer
 │   │   ├── tts_elevenlabs.py # ElevenLabs whisper voice, streamed
@@ -219,12 +233,17 @@ A "My record" view summarising, across all deals: number of receipts, payments m
 │   ├── vite.config.js       # dev server on :5173 proxies /api and /ws to :3000
 │   ├── tailwind.config.js   # design tokens: colours, type scale, motion
 │   ├── index.html
+│   ├── sign.html            # the lender's signing page (/sign/<token>)
+│   ├── agreement.html       # the agreement page (/agreement/<share token>)
 │   ├── public/fonts/        # self-hosted Baloo 2, Baloo Da 2, Hind, Hind Siliguri (OFL)
 │   └── src/
 │       ├── App.jsx          # state, screens, WebSocket, listening, sample playback
+│       ├── sign.jsx         # the lender's signing page
+│       ├── agreement.jsx    # the agreement page, made to print
 │       ├── index.css        # Tailwind layers, @font-face, a few base rules
 │       ├── components/      # Chrome (header, status, ear, tabs), Cards (whisper,
-│       │                    # receipt, balance, mismatch), Deals, DemoPanel
+│       │                    # receipt, balance, mismatch), Deals, DemoPanel,
+│       │                    # TripleTap.jsx (the borrower's three taps)
 │       └── lib/             # i18n; speech (Web Speech, speechSynthesis); mic (shared
 │                            # recorder + phrase detection); scribe_stt; wispr; voice
 │                            # (ElevenLabs playback); text helpers
@@ -236,7 +255,9 @@ A "My record" view summarising, across all deals: number of receipts, payments m
     ├── test_numbers.py
     ├── test_terms.py        # 50+ phrases per Tier 1 language
     ├── test_calculator.py
-    └── test_graph.py
+    ├── test_graph.py
+    ├── test_signing_store.py # versions, statuses, signatures, sign tokens
+    └── test_signing_api.py  # the lender's page and API, the agreement and check pages
 ```
 
 Keep it to these files unless there is a clear reason. The frontend is React + Tailwind built with Vite inside the Dockerfile, so `docker compose up` still builds everything with one command. For UI work, run `docker compose up` for the backend and `npm run dev` in `frontend/` (hot reload on :5173). Don't add frontend dependencies without a clear reason.
@@ -338,7 +359,7 @@ Live coach (main screen)              My deals                     Try a demo (p
 - **Whisper:** the whisper card appears with one short reveal.
 - **Ask when unsure:** the card turns `--haldi` with the question in large type: "Poochho: mahine ka ya saal ka?" No number is shown.
 - **Mismatch:** two figures side by side: theirs in `--sindoor`, yours in `--bank`.
-- **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Aap: pakka kiya") that stamps in after the borrower's three taps (the tap button shows only on the newest read-back), the date and a short fingerprint. Buttons: "Send to lender" and "Play receipt".
+- **Receipt:** styled like a stamped passbook entry: terms in large type, one confirmation mark ("Aap: pakka kiya") that stamps in after the borrower's three taps (the tap button shows only on the newest read-back), the date and a short fingerprint. Buttons: "Send to lender", "Send to someone you trust", "Open agreement" and "Play receipt"; while waiting for the lender, the QR and "Naya QR".
 - **My record:** a passbook page of confirmed payments with a running total; lender-confirmed entries carry a stamp, user-logged ones don't.
 - **Key not set:** a small, calm chip ("Browser speech: add a Wispr Flow key for better Hindi, Hinglish and Bengali accuracy"). Never an error screen. With the key: "Listening with Wispr Flow". The AI chip says "AI: OpenRouter (Groq backup)" or "AI key not set: rules only".
 - **AI answer:** a quiet card labelled "AI se jawab (Groq)" whose text fills in as it streams, with a cursor until it ends.
@@ -471,7 +492,7 @@ The contractor-advance and Bengali-moneylender scripts were dropped (29 Nov 2026
 
 - Python 3.12, type hints, small pure functions. No global state except the compiled graph and DB connection.
 - Imports of optional providers (Wispr, LLM SDKs) happen inside the adapter, guarded, so a missing key or package never breaks startup.
-- Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, pytest, httpx (for the FastAPI test client). Frontend: react, react-dom, and as build tools vite, @vitejs/plugin-react, tailwindcss, postcss, autoprefixer. Installing them must not require any key.
+- Keep dependencies few: fastapi, uvicorn, websockets, langgraph, langchain-core, langchain-groq, langchain-openai (for OpenRouter), pydantic, segno (the sign QR, pure Python), pytest, httpx (for the FastAPI test client). Frontend: react, react-dom, and as build tools vite, @vitejs/plugin-react, tailwindcss, postcss, autoprefixer. Installing them must not require any key.
 - No secrets, no audio, and no personal data in logs. Counterparty is a first name only. Lifecycle events go through `backend/obs.py` (`obs.event`): ids, decisions, sizes, status codes, timings. Words only when `LOG_TRANSCRIPTS=1` (local debugging; never on the live link). Browser tracing: `frontend/src/lib/debug.js`, on with `?debug`.
 - Write the README for judges: one command, what to click, what they should hear.
 

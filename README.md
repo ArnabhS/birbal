@@ -13,7 +13,7 @@ Nobody tells the borrower the real cost while the deal is being spoken. Birbal d
 - **Whispers the real yearly cost** and the line to say back ("Bolo 2 rupaye sainkda").
 - **Asks when unsure** ("mahine ka ya saal ka?"). It never guesses a rate.
 - **The maths is fixed code, not AI.** Every number comes from `backend/calculator.py`.
-- **A spoken receipt** both people hear, with a SHA-256 fingerprint, and a check of a claim like "3 rupaye bola tha" against what was agreed.
+- **A spoken receipt** both people hear: the borrower confirms with three taps, and the lender signs on their own phone by scanning a QR code. It carries a SHA-256 fingerprint, and Birbal checks a claim like "3 rupaye bola tha" against what was agreed.
 
 **Private whisper.** The whisper is meant for one earbud, so only the borrower hears it. Today it starts with a tap on the page. *Next:* start it with an earbud double-tap (needs a native app, not built yet).
 
@@ -118,7 +118,7 @@ Also in the demo panel: a farmer's loan from a village moneylender (Hinglish: 36
 - **Maths is fixed code.** Every number comes from `backend/calculator.py`, never from an AI model.
 - **It asks when unsure.** A missing or ambiguous term (per month or per year?) or an implausible one becomes a question for you to ask the lender, never a guess.
 - **Facts, not advice.** It states the real cost and comparisons and suggests what to ask for. It never says "accept" or "reject".
-- **The receipt is a record both people heard, read back and confirmed by the borrower's yes**, with a SHA-256 fingerprint and a WhatsApp share link. It is not a legal contract.
+- **The receipt is a record of what both people agreed**: read back aloud, confirmed by the borrower's three taps and signed by the lender on their own phone, with a SHA-256 fingerprint and WhatsApp share links.
 
 ## Next: hands-free, in your ear
 
