@@ -152,3 +152,20 @@ def test_a_reload_mid_read_back_brings_the_tap_button_back():
         assert ws.receive_json()["whisper"]["event"] == "receipt_user_signed"
     with client.websocket_connect("/ws") as ws:
         assert "readback" not in hello(ws)
+
+
+def test_a_websocket_wait_fails_fast_instead_of_hanging(monkeypatch):
+    """A receive that never gets a message fails with a clear message (conftest's limit),
+    so one lost push can't hang the whole suite."""
+    import time
+
+    import conftest
+    import pytest
+
+    monkeypatch.setattr(conftest, "WS_RECEIVE_SECONDS", 0.3)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        hello(ws)
+        started = time.monotonic()
+        with pytest.raises(AssertionError, match="no WebSocket message within 0.3 s"):
+            ws.receive_json()  # nothing is coming
+        assert time.monotonic() - started < 3
