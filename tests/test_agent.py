@@ -2462,9 +2462,10 @@ def test_typographic_punctuation_maps_to_its_plain_form(text, allowed, expected)
 
 @pytest.mark.parametrize("text,allowed,display", [
     # NB1: a "." before digits is part of the number: ".5" is 0.5, checked like any number.
-    ("byaaj …5% hai.", {5}, "byaaj ..% hai."),
-    ("byaaj ...5% hai.", {5}, "byaaj ..% hai."),
-    ("kul 1…600 rupaye.", {1, 600}, "kul 1.. rupaye."),
+    # Round 4: a dropped number takes the points before it with it.
+    ("byaaj …5% hai.", {5}, "byaaj % hai."),
+    ("byaaj ...5% hai.", {5}, "byaaj % hai."),
+    ("kul 1…600 rupaye.", {1, 600}, "kul 1 rupaye."),
     ("Haan. .600 rupaye.", {600, 1}, "Haan.  rupaye."),
     (".5% byaaj.", {5}, "% byaaj."),
     ("kul {months}…5 mahine.", {5, 12}, "kul 12 mahine."),
@@ -2493,3 +2494,142 @@ def test_punctuation_inside_a_spoken_amount_keeps_it_one_amount(text, allowed, d
     for pieces in _splits(text):
         d, _ = _stream(pieces, LIST_VALUES, allowed)
         assert d == display, (pieces, d)
+
+
+# --- fix round 4 --------------------------------------------------------------------------
+
+_HAZAAR_HI = "\u0939\u091c\u093c\u093e\u0930"  # हज़ार with a separate nukta
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # Ruling 40a: a leading point is part of a spoken amount: ".5 lakh" is 50,000, checked
+    # as 50,000, never as an allowed 0.5.
+    ("kul .5 lakh hai.", {0.5}, "kul  hai."),
+    ("kul .5 lakh hai.", {5}, "kul  hai."),           # no bare "lakh" is left behind
+    ("kul .5 lakh hai.", {50000}, "kul .5 lakh hai."),
+    ("kul .5 hazaar hai.", {0.5}, "kul  hai."),
+    ("kul .5 hazaar hai.", {500}, "kul .5 hazaar hai."),
+    ("kul ...5 lakh hai.", {0.5}, "kul  hai."),
+    ("kul ...5 lakh hai.", {50000}, "kul ...5 lakh hai."),
+    ("कुल .5 लाख है।", {0.5}, "कुल  है।"),
+    ("कुल .5 लाख है।", {50000}, "कुल .5 लाख है।"),
+    (f"कुल .5 {_HAZAAR_HI} है।", {0.5}, "कुल  है।"),
+    (f"कुल .5 {_HAZAAR_HI} है।", {500}, f"कुल .5 {_HAZAAR_HI} है।"),
+    ("মোট .5 লাখ টাকা।", {0.5}, "মোট  টাকা।"),
+    ("মোট .5 লাখ টাকা।", {50000}, "মোট .5 লাখ টাকা।"),
+    ("মোট .5 হাজার টাকা।", {0.5}, "মোট  টাকা।"),
+    ("মোট .5 হাজার টাকা।", {500}, "মোট .5 হাজার টাকা।"),
+    # A later part with a leading point is part of the same amount.
+    ("kul 1 lakh .5 hazaar hai.", {0.5}, "kul  hai."),
+    ("kul 1 lakh .5 hazaar hai.", {100500}, "kul 1 lakh .5 hazaar hai."),
+])
+def test_a_point_before_a_spoken_amount_is_part_of_it(text, allowed, display):
+    for pieces in _splits(text):
+        d, _ = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    ("kul .5 lakh hai.", {0.5}, "kul  hai."),
+    ("kul 5 lakh hai.", {5}, "kul  hai."),
+    ("মোট .5 হাজারের হিসাব।", {0.5}, "মোট  হিসাব।"),
+])
+def test_a_scale_word_after_a_number_checked_without_it_is_dropped(text, allowed, display, monkeypatch):
+    """Backstop: if the spoken-amount reading ever misses a scale word, the number before
+    it was checked as the wrong value, so the number and the scale word both go."""
+    monkeypatch.setattr(agent, "spoken_amount_readings", lambda text, pos: [])
+    for pieces in _splits(text):
+        assert _stream(pieces, LIST_VALUES, allowed)[0] == display, pieces
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # A scale word after an amount that can't take it ("5 hazaar lakh") was not part of the
+    # check; it never ends up next to a kept number once what is between them is dropped.
+    ("x 5....5hazaar lakh hai.", {5}, "x 5 hai."),
+    ("x 5 .5লাখ হাজার hai.", {5}, "x 5  hai."),
+    ("x 5 hazaar lakh hai.", {5000}, "x  hai."),
+    ("x 5 hazaar lakh crore hai.", {5000}, "x  hai."),
+    ("x 5 hazaar lakhpati hai.", {5000}, "x 5 hazaar lakhpati hai."),
+])
+def test_a_scale_word_after_a_checked_amount_goes_with_it(text, allowed, display):
+    for pieces in _splits(text):
+        assert _stream(pieces, LIST_VALUES, allowed)[0] == display, pieces
+
+
+def test_a_ratio_before_a_scale_word_leaves_no_bare_scale_word():
+    for pieces in _splits("kul 1:5 lakh hai."):
+        assert _stream(pieces, LIST_VALUES, {1, 5})[0] == "kul  hai.", pieces
+
+
+_ALL_PARTS = {1000, 600, 1600}
+_ALL_LAKH_PARTS = {100000, 20000, 120000}
+
+
+@pytest.mark.parametrize("text,allowed,display", [
+    # Ruling 40b: parts joined by ' - — ; : / are kept only if the joined value and each
+    # part on its own are all allowed; otherwise the whole phrase goes.
+    ("kul 1 hazaar - 600 rupaye", {1600}, "kul  rupaye"),
+    ("kul 1 hazaar - 600 rupaye", {1600, 1000}, "kul  rupaye"),
+    ("kul 1 hazaar - 600 rupaye", _ALL_PARTS, "kul 1 hazaar - 600 rupaye"),
+    ("kul 1 hazaar/600 rupaye", {1600}, "kul  rupaye"),
+    ("kul 1 hazaar/600 rupaye", _ALL_PARTS, "kul 1 hazaar/600 rupaye"),
+    ("kul 1 hazaar'600 rupaye", {1600}, "kul  rupaye"),
+    ("kul 1 hazaar'600 rupaye", _ALL_PARTS, "kul 1 hazaar'600 rupaye"),
+    ("kul 1 hazaar — 600 rupaye", {1600}, "kul  rupaye"),
+    ("kul 1 hazaar — 600 rupaye", _ALL_PARTS, "kul 1 hazaar — 600 rupaye"),
+    ("kul 1 hazaar: 600 rupaye", {1600}, "kul  rupaye"),
+    ("kul 1 lakh; 20 hazaar rupaye", {120000}, "kul  rupaye"),
+    ("kul 1 lakh; 20 hazaar rupaye", _ALL_LAKH_PARTS, "kul 1 lakh; 20 hazaar rupaye"),
+    # A part is what whitespace and commas join: "2 lakh - 20 hazaar 600" is 2,00,000 and 20,600.
+    ("kul 2 lakh - 20 hazaar 600 hai", {220600, 200000, 20600}, "kul 2 lakh - 20 hazaar 600 hai"),
+    ("kul 2 lakh - 20 hazaar 600 hai", {220600, 200000, 20000, 600}, "kul  hai"),
+    # Whitespace and a comma: the joined value alone decides, as before.
+    ("kul 1 lakh, 20 hazaar rupaye", {120000}, "kul 1 lakh, 20 hazaar rupaye"),
+    ("kul 1 hazaar 600 rupaye", {1600}, "kul 1 hazaar 600 rupaye"),
+])
+def test_marks_other_than_a_comma_join_parts_only_if_each_part_is_allowed(text, allowed, display):
+    for pieces in _splits(text):
+        d, _ = _stream(pieces, LIST_VALUES, allowed)
+        assert d == display, (pieces, d)
+
+
+@pytest.mark.parametrize("text,allowed,display,spoken", [
+    ("x ...5% hai.", {5}, "x % hai.", ["x % hai."]),
+    ("x …5 lakh hai.", {5}, "x  hai.", ["x  hai."]),
+    ("Haan. ..600 rupaye.", {1}, "Haan.  rupaye.", ["Haan.", "rupaye."]),
+])
+def test_a_dropped_number_takes_its_leading_points_with_it(text, allowed, display, spoken):
+    for pieces in _splits(text):
+        assert _stream(pieces, LIST_VALUES, allowed) == (display, spoken), pieces
+
+
+@pytest.mark.parametrize("text", [
+    ".5 lakh, " * 2300,
+    "1 hazaar - " * 1900,
+    "1 lakh; 20 hazaar / " * 1000,
+    " ." * 10000 + "5 lakh",
+    "." * 19990 + "5 lakh",
+    "1 lakh" + " " * 20000 + "- x",
+    "1 lakh -" + " " * 20000 + "x",
+    "1 lakh " + " ." * 10000,
+    "1 hazaar'" * 2300,
+], ids=lambda text: repr(text[:12]))
+def test_spoken_amount_patterns_stay_fast_on_long_input(text):
+    """The changed spoken-amount patterns never backtrack badly: 20,000 characters, whole,
+    in two halves and one character per token, finish fast."""
+    import time
+
+    for pieces in ([text], [text[:len(text) // 2], text[len(text) // 2:]]):
+        for allowed in ({0.5, 1000.0, 600.0}, {50000.0, 1600.0}):
+            started = time.perf_counter()
+            out = agent.AnswerStream({}, allowed)
+            for piece in pieces:
+                out.feed(piece)
+            out.finish()
+            assert time.perf_counter() - started < 0.5, (pieces[0][:20], allowed)
+    started = time.perf_counter()
+    out = agent.AnswerStream({}, {0.5})
+    for c in text:
+        out.feed(c)
+    out.finish()
+    assert time.perf_counter() - started < 2.0, text[:20]

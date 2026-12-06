@@ -224,16 +224,26 @@ _INDIC_SCALES = sorted((w for w in SCALE_WORDS if not w.isascii()), key=len, rev
 _SCALE = (r"(?:(?:" + "|".join(map(re.escape, _LATIN_SCALES)) + r")(?![a-z])|"
           + "|".join(map(re.escape, _INDIC_SCALES)) + ")")
 _NUM = r"\d+(?:[., ]\d+)*"
-_AMOUNT_PART = re.compile(rf"\s*({_NUM})(?:\s*({_SCALE}))?", re.I)
-_NEXT_PART = re.compile(rf"\s*(?:[,'\-—;:/]\s*)?({_NUM})(?:\s*({_SCALE}))?", re.I)
+# Marks a listener doesn't hear between the parts of a spoken amount: "1 lakh, 20 hazaar"
+# and "1 hazaar'600" are one amount each (a sentence's "." does end it). Across a comma
+# (or spaces) the joined value alone is checked; across the others ("1 hazaar - 600" may
+# be read as a range or a sum) the joined value and each part on its own must be allowed.
+_SOFT_JOINERS = ","
+_STRICT_JOINERS = "'-—;:/"
+_AMOUNT_JOINERS = frozenset(_SOFT_JOINERS + _STRICT_JOINERS)
+_JOINERS = re.escape(_SOFT_JOINERS + _STRICT_JOINERS)  # for a character class
+# A number may start with a point, as in the answer check (".5 lakh" is 50,000); a later
+# part only after a space or a mark ("1 lakh .5 hazaar"), never straight after the scale
+# word ("1 hazaar.600" is a sentence end before 600).
+_AMOUNT_PART = re.compile(rf"\s*(\.?{_NUM})(?:\s*({_SCALE}))?", re.I)
+_NEXT_PART = re.compile(
+    rf"\s*(?:([{_JOINERS}])\s*)?((?:(?<=[\s{_JOINERS}])\.)?{_NUM})(?:\s*({_SCALE}))?", re.I)
 # A number held at the end of a token (a scale word or its next part may follow) is at
 # most this long. A longer chain of numbers is no real amount: it is dropped, never let go
 # unchecked, and so is a scale word or number arriving straight after it.
 MAX_NUMBER_TAIL = 64
 _CHAIN_MARKS = frozenset(".,:/")  # marks inside a number: "20,000", "2.5"
-# Marks a listener doesn't hear between the parts of a spoken amount: "1 lakh, 20 hazaar"
-# and "1 hazaar'600" are one amount each (a sentence's "." does end it).
-_AMOUNT_JOINERS = frozenset(",'-—;:/")
+_SPACES = re.compile(r"\s*")
 _SCALES_LONGEST = sorted(SCALE_WORDS, key=len, reverse=True)
 _SCALES_LOWER = sorted({w.lower() for w in SCALE_WORDS})
 _INDIC_SCALES_LOWER = [w for w in _SCALES_LOWER if not w.isascii()]
@@ -305,7 +315,10 @@ def _amount_tail(text: str) -> int | None:
         else:
             break
     if first is not None and first > 0 and text[first - 1] == "." and _is_digit(text[first]):
-        first -= 1  # "...5": ".5" is the number, and the next token may go on with it
+        # "...5": ".5" is the number, and the next token may go on with it; the points
+        # before it are held too, as they go with it if it is dropped.
+        while first > 0 and text[first - 1] == ".":
+            first -= 1
     elif first is None and not word and text.endswith("."):
         first = len(text.rstrip("."))  # "..." may lead ".5": wait for the next token
     return first
@@ -379,11 +392,13 @@ def _scale_value(word: str) -> float:
     return SCALE_WORDS.get(word.lower(), 0.0)
 
 
-def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
+def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float, tuple[float, ...]]]:
     """Readings of a spoken-style amount starting at `pos` ("1 हज़ार 600"), longest
-    first, as (end, value). Empty unless the first number has a scale word. Each further
-    part needs a smaller scale ("1 lakh 20 hazaar"); a last bare number must be below the
-    scale before it ("1 hazaar 600"; "20 hazaar 3 rupaye sainkda" also reads as 20,000)."""
+    first, as (end, value, parts). Empty unless the first number has a scale word. Each
+    further part needs a smaller scale ("1 lakh 20 hazaar"); a last bare number must be
+    below the scale before it ("1 hazaar 600"; "20 hazaar 3 rupaye sainkda" also reads as
+    20,000). `parts` are the values between marks other than a comma ("1 lakh 20 hazaar -
+    600" is 1,20,000 and 600); a single part when there is no such mark."""
     m = _AMOUNT_PART.match(text, pos)
     if not m or not m.group(2):
         return []
@@ -392,22 +407,27 @@ def spoken_amount_readings(text: str, pos: int) -> list[tuple[int, float]]:
         return []
     last = _scale_value(m.group(2))
     value, end = first * last, m.end()
-    readings = [(end, value)]
+    done: tuple[float, ...] = ()  # parts before the last mark other than a comma
+    part = value  # the part in progress
+    readings = [(end, value, (part,))]
     while True:
         m = _NEXT_PART.match(text, end)  # after a scale word: "1 lakh, 20 hazaar" goes on
-        n = _to_number(m.group(1)) if m else None
+        n = _to_number(m.group(2)) if m else None
         if n is None:
             break
-        if m.group(2):
-            scale = _scale_value(m.group(2))
-            if scale >= last or n * scale >= last:
-                break
-            value, last, end = value + n * scale, scale, m.end()
-            readings.append((end, value))
-            continue
-        if n < last:
-            readings.append((m.end(), value + n))
-        break
+        strict = m.group(1) is not None and m.group(1) in _STRICT_JOINERS
+        scale = _scale_value(m.group(3)) if m.group(3) else 1.0
+        if m.group(3) and (scale >= last or n * scale >= last):
+            break
+        if not m.group(3) and n >= last:
+            break
+        if strict:
+            done, part = done + (part,), 0.0
+        value, part, end = value + n * scale, part + n * scale, m.end()
+        readings.append((end, value, done + (part,)))
+        if not m.group(3):
+            break
+        last = scale
     return readings[::-1]
 
 
@@ -670,26 +690,41 @@ class AnswerStream:
             if readings:
                 # Fail closed: the whole amount (the longest reading) must be near a number
                 # our code produced, or all of it goes; "1 हज़ार 600" is never let through
-                # as an allowed 1,000 and an allowed 600. When it is near one, the reading
+                # as an allowed 1,000 and an allowed 600. Across a mark other than a comma
+                # each part must be allowed too ("1 hazaar - 600"). When it is, the reading
                 # nearest wins, the longest on a tie ("20 hazaar 3" is near 20,000, but
                 # "20 hazaar" is exact; the 3 is then checked on its own).
-                fits = [(self._distance(v), i, end) for i, (end, v) in enumerate(readings)
-                        if self._is_allowed(v)] if self._is_allowed(readings[0][1]) else []
-                if fits:
-                    end = min(fits)[2]
-                    out.append(text[m.start():end])
-                    pos = end
-                else:
-                    self.digits_dropped += 1
-                    pos = readings[0][0]
-                continue
-            if self._is_allowed(_to_number(m.group(0)), strict=m.group(0).startswith(".")):
-                out.append(m.group(0))
+                fits = [(self._distance(v), i, end) for i, (end, v, parts) in enumerate(readings)
+                        if self._reading_allowed(v, parts)] if self._reading_allowed(
+                            readings[0][1], readings[0][2]) else []
+                keep, end = (True, min(fits)[2]) if fits else (False, readings[0][0])
             else:
-                self.digits_dropped += 1
-            pos = m.end()
+                keep = self._is_allowed(_to_number(m.group(0)), strict=m.group(0).startswith("."))
+                end = m.end()
+            # Backstop: a scale word straight after what was checked ("1:5 lakh", "5 hazaar
+            # lakh") was not part of the check, so the number was checked as the wrong
+            # value: the number and the scale words all go.
+            stray = end
+            while n := _scale_at(text, after := _SPACES.match(text, stray).end()):
+                stray = after + n
+            if stray > end:
+                keep, end = False, stray
+            if keep:
+                out.append(text[m.start():end])
+            else:
+                self._drop(out, m)
+            pos = end
         out.append(text[pos:])
         return "".join(out)
+
+    def _reading_allowed(self, value: float, parts: tuple[float, ...]) -> bool:
+        return self._is_allowed(value) and (len(parts) < 2 or all(map(self._is_allowed, parts)))
+
+    def _drop(self, out: list[str], m: re.Match) -> None:
+        """A number (`m`) is dropped; a run of points it starts with goes with it ("...5")."""
+        self.digits_dropped += 1
+        if m.group(0).startswith("."):
+            out[-1] = out[-1].rstrip(".")
 
     def _split(self, text: str) -> tuple[str, list[str]]:
         sentences = []
