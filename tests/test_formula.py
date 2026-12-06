@@ -1,0 +1,33 @@
+import math, pytest
+from backend import calculator, formula
+from backend.formula import FormulaError, evaluate
+
+def test_arithmetic_with_named_inputs():
+    assert evaluate("investment / stake", {"investment": 1_000_000, "stake": 0.10}) == pytest.approx(10_000_000)
+    assert evaluate("(a + b) * 2", {"a": 1, "b": 2}) == 6
+
+def test_financial_functions_match_hand_values():
+    assert evaluate("pmt(0.01, 12, 100000)", {}) == pytest.approx(8884.88, abs=0.01)
+    assert evaluate("fv(0.1, 2, 100)", {}) == pytest.approx(121)
+    assert evaluate("pv(0.1, 2, 121)", {}) == pytest.approx(100)
+    assert evaluate("npv(0.1, -100, 110)", {}) == pytest.approx(0, abs=1e-9)
+    assert evaluate("irr(-100, 110)", {}) == pytest.approx(0.10, abs=1e-6)
+    assert evaluate("annualise(0.02, 12)", {}) == pytest.approx(1.02 ** 12 - 1)
+    assert evaluate("rate(40, 500, 15000)", {}) == pytest.approx(calculator.periodic_rate(15000, 500, 40))
+    assert evaluate("round(max(1.26, 0.5), 1) + abs(-1) + min(3, 4)", {}) == pytest.approx(5.3)
+
+@pytest.mark.parametrize("bad", ["__import__('os')", "x.real", "(lambda: 1)()", "open('f')",
+                                 "9 ** 9 ** 9", "[1, 2]", "a if a else b", "unknown_name + 1"])
+def test_unsafe_or_unknown_is_refused(bad):
+    with pytest.raises(FormulaError):
+        evaluate(bad, {"a": 1, "b": 2, "x": 1})
+
+def test_limits_and_maths_errors():
+    with pytest.raises(FormulaError): evaluate("1" + "+1" * 200, {})
+    with pytest.raises(FormulaError): evaluate("a", {f"v{i}": 1 for i in range(13)} | {"a": 1})
+    with pytest.raises(FormulaError): evaluate("1 / 0", {})
+    with pytest.raises(FormulaError): evaluate("irr(100, 110)", {})  # no change of sign
+    with pytest.raises(FormulaError): evaluate("pmt(0.01, 0, 100)", {})
+
+def test_pretty_shows_values_and_signs():
+    assert formula.pretty("investment / stake", {"investment": "₹10,00,000", "stake": "10%"}) == "₹10,00,000 ÷ 10%"
