@@ -52,11 +52,37 @@ COUNT_KEYS = {"months", "count"}
 TEXT_KEYS = {"receipt_date"}
 
 _MODEL_DIGITS = re.compile(r"[0-9०-९০-৯]+(?:[.,:/][0-9०-९০-৯]+)*")
-# A money placeholder already says "rupaye"; drop a currency word the model adds after it.
-_CURRENCY_AFTER = re.compile(r"^\s*(?:rupees?|rupaye|rupay|rs\.?|inr|₹|रुपये|रुपए|টাকা)(?=\W|$)", re.I)
 _SENTENCE_END = re.compile(r"[!?।]|\.(?![0-9])")  # not the point in "2.5"
 _TRAILING_NUMBER = re.compile(r"[0-9०-९০-৯][0-9०-९০-৯.,:/]*$")
-_HAS_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _is_word_char(c: str) -> bool:
+    """A letter, a combining mark (the vowel signs ে, ा, the virama in conjuncts), a
+    digit or "_". Python's \\w leaves combining marks out, which splits Indian words."""
+    return c == "_" or unicodedata.category(c)[0] in "LMN"
+
+
+def _has_letter(text: str) -> bool:
+    """Has a letter or a vowel sign: text worth showing or speaking ("..." alone is not)."""
+    return any(unicodedata.category(c)[0] in "LM" for c in text)
+
+
+# A money placeholder already says "rupaye"; drop a currency word the model adds after it.
+_CURRENCY_STRIP = ("rupees", "rupee", "rupaye", "rupay", "rs.", "rs", "inr", "₹", "रुपये",
+                   "रुपए", "টাকা")
+
+
+def _strip_currency(text: str) -> str:
+    """`text` without a leading currency word (and the spaces before it). A word that only
+    starts like one ("টাকার", "of rupees") is kept whole: the next character decides,
+    so the caller holds text that ends right after a currency word until more arrives."""
+    rest = text.lstrip()
+    for word in sorted(_CURRENCY_STRIP, key=len, reverse=True):
+        if rest[:len(word)].lower() == word:
+            after = rest[len(word):]
+            if not after or not _is_word_char(after[0]) or not _is_word_char(word[-1]):
+                return after
+    return text
 _DIGIT_MAP = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
 
 
@@ -124,9 +150,6 @@ def _term_numbers(deal: dict) -> set[float]:
             if isinstance(t, dict) and not t.get("unverified")
             and isinstance(t.get("value"), (int, float))
             and not isinstance(t.get("value"), bool)}
-
-
-_CURRENCY_WORDS = ("rupees", "rupee", "rupaye", "rupay", "rs.", "inr", "₹", "रुपये", "रुपए", "টাকা")
 
 
 def available() -> bool:
@@ -216,7 +239,7 @@ class AnswerStream:
         return display, sentences
 
     def finish(self) -> tuple[str, list[str]]:
-        tail = _CURRENCY_AFTER.sub("", self.money_tail)
+        tail = _strip_currency(self.money_tail)
         leftover = tail + self.pending.replace("{", "").replace("}", "")
         self.pending = self.money_tail = ""
         self.after_money = False
@@ -224,17 +247,18 @@ class AnswerStream:
         self.display += display
         rest = self.spoken_sentence.strip()
         self.spoken_sentence = ""
-        return display, sentences + ([rest] if _HAS_LETTER.search(rest) else [])
+        return display, sentences + ([rest] if _has_letter(rest) else [])
 
     def _model_text(self, text: str, final: bool = False) -> tuple[str, list[str]]:
         if self.after_money:
             # Hold the text after a money placeholder until it's clear whether it is a
             # currency word, even when it arrives split across tokens (" rup", "ees").
+            # A complete currency word is held too: "টাকা" may go on as "টাকার".
             self.money_tail += text
             word = self.money_tail.lstrip().lower()
-            if not word or any(c.startswith(word) and c != word for c in _CURRENCY_WORDS):
+            if not final and (not word or any(c.startswith(word) for c in _CURRENCY_STRIP)):
                 return "", []
-            text = _CURRENCY_AFTER.sub("", self.money_tail)
+            text = _strip_currency(self.money_tail)
             self.money_tail = ""
             self.after_money = False
         if self.after_percent and text:
@@ -258,7 +282,7 @@ class AnswerStream:
         start = 0
         for m in _SENTENCE_END.finditer(text):
             self.spoken_sentence += text[start:m.end()]
-            if _HAS_LETTER.search(self.spoken_sentence):  # not "..." on its own
+            if _has_letter(self.spoken_sentence):  # not "..." on its own
                 sentences.append(self.spoken_sentence.strip())
             self.spoken_sentence = ""
             start = m.end()
@@ -1133,7 +1157,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                         continue
                     delta, sentences = out.feed(piece)
                     held += delta
-                    if held and _HAS_LETTER.search(out.display):
+                    if held and _has_letter(out.display):
                         yield {"type": "ask_delta", "text": held}
                         held = ""
                     for sentence in sentences:
@@ -1168,7 +1192,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         receipt_if_closing(session, store, text, cards)
         caution_if_refused(session, text, cards)
         delta, sentences = out.finish()
-        answer = out.display.strip() if _HAS_LETTER.search(out.display) else ""
+        answer = out.display.strip() if _has_letter(out.display) else ""
         held += delta
         if held and answer:
             yield {"type": "ask_delta", "text": held}

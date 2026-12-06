@@ -1645,3 +1645,85 @@ def test_percent_sign_after_a_percent_placeholder_is_not_doubled():
         out = agent.AnswerStream(dict(values), {5.0, 60.0})
         text = "".join(out.feed(p)[0] for p in pieces) + out.finish()[0]
         assert text == "saal ka 60% hai.", text
+
+
+# --- Indian scripts survive any token split (session fix 1) -----------------------------
+
+INDIC_ANSWERS = [
+    # Vowel signs (ে া ি ী ু), conjuncts (স্প ষ্ট শ্চ), the danda and a comma.
+    ("bn", "তা স্পষ্ট নয়। নিশ্চিত করে নিন, তারপর দেখে বলুন।"),
+    ("hi", "यह साफ़ नहीं है। पक्का कर लीजिए, फिर देखकर बताइए।"),
+]
+
+
+def _stream(pieces, values=None, allowed=None):
+    out = agent.AnswerStream(dict(values or {}), set(allowed or ()))
+    display, sentences = "", []
+    for piece in pieces:
+        d, s = out.feed(piece)
+        display += d
+        sentences += s
+    d, s = out.finish()
+    return display + d, sentences + s
+
+
+def _splits(text):
+    """Every two-piece split (between a consonant and its vowel sign, inside conjuncts),
+    and the text one character per token."""
+    yield from ([text[:i], text[i:]] for i in range(1, len(text)))
+    yield list(text)
+
+
+@pytest.mark.parametrize("lang,text", INDIC_ANSWERS)
+def test_indic_text_survives_every_token_split(lang, text):
+    for pieces in _splits(text):
+        display, sentences = _stream(pieces)
+        assert display == text, pieces
+        assert " ".join(sentences) == text, pieces
+
+
+@pytest.mark.parametrize("text,whole_display", [
+    # A word that only starts like a currency word ("টাকার", "of rupees") must stay whole
+    # even when the token ends right after "টাকা".
+    ("{interest} টাকার হিসাব দেখে নিন।", "₹3,600 টাকার হিসাব দেখে নিন।"),
+    ("{interest} रुपयेवाला हिसाब देखिए।", "₹3,600 रुपयेवाला हिसाब देखिए।"),
+    # The currency word itself is still dropped after a money placeholder.
+    ("{interest} টাকা, তা স্পষ্ট।", "₹3,600, তা স্পষ্ট।"),
+])
+def test_text_after_a_money_placeholder_survives_every_split(text, whole_display):
+    values = {"interest": ("₹3,600", "3 হাজার 600 টাকা")}
+    assert _stream([text], values)[0] == whole_display
+    for pieces in _splits(text):
+        assert _stream(pieces, values) == _stream([text], values), pieces
+
+
+def test_a_currency_word_followed_by_a_vowel_sign_is_part_of_a_longer_word():
+    """A vowel sign is part of the word before it: "rupaye" + a combining mark is not the
+    currency word on its own (Python's \\W counts combining marks as non-word)."""
+    values = {"interest": ("₹3,600", "3 hazaar 600 rupaye")}
+    assert _stream(["{interest} rupayé hai."], values)[0] == "₹3,600 rupayé hai."
+
+
+def test_vowel_signs_count_as_letters():
+    assert agent._has_letter("ে") and agent._has_letter("ा")
+    assert not agent._has_letter("...")
+
+
+class CharModel(ScriptedModel):
+    """Streams its reply one character per token."""
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        msg = self._next()
+        for c in msg.content:
+            yield ChatGenerationChunk(message=AIMessageChunk(content=c))
+
+
+@pytest.mark.parametrize("lang,text", INDIC_ANSWERS)
+def test_streamed_indic_answer_is_shown_and_spoken_whole(lang, text, monkeypatch, fresh_store):
+    model = CharModel(script=[AIMessage(content=text)])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    session = {"id": "s", "owner": "o", "lang": lang, "deal": {}, "memory": {}}
+    events = collect(session, "কী বলছে?" if lang == "bn" else "क्या कह रहे हैं?", fresh_store)
+    assert "".join(e["text"] for e in events if e["type"] == "ask_delta") == text
+    assert events[-1]["text"] == text
+    assert " ".join(e["speak"] for e in events if e["type"] == "ask_sentence") == text
