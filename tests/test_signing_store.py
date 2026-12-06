@@ -181,3 +181,22 @@ def test_a_receipt_cannot_be_saved_without_the_read_backs_salt(fresh_store):
     deal = fresh_store.create_deal("o", "", "en")
     with pytest.raises(TypeError):
         fresh_store.save_user_signed(deal, TERMS, "x", "en")
+
+
+def test_signatures_from_before_the_language_column_gain_it(tmp_path):
+    path = str(tmp_path / "t3.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(OLD_SCHEMA + """
+        ALTER TABLE receipts ADD COLUMN status TEXT NOT NULL DEFAULT 'legacy';
+        CREATE TABLE signatures (id INTEGER PRIMARY KEY, receipt_id INTEGER NOT NULL, side TEXT NOT NULL,
+            method TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+            answer TEXT NOT NULL DEFAULT 'yes', signed_at TEXT NOT NULL);
+        INSERT INTO signatures (receipt_id, side, method, signed_at) VALUES (1, 'user', 'triple_tap', 'x');""")
+    conn.commit()
+    conn.close()
+    s = store_mod.Store(path)
+    assert s.signatures(1)[0]["lang"] == ""
+    deal = s.create_deal("o1", "", "hi-Latn")
+    r = s.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
+    signed = s.sign_other(r["id"], r["terms_fingerprint"], "yes", "R", "", "bn")
+    assert signed["signatures"][-1]["lang"] == "bn"

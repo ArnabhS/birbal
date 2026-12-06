@@ -95,7 +95,8 @@ def test_receipt_announce_read_back_borrower_confirms_and_save(fresh_store):
     assert w["event"] == "receipt_user_signed"
     r = w["receipt"]
     assert r["version"] == 1 and len(r["fingerprint"]) == 64
-    assert r["whatsapp_url"].startswith("https://wa.me/?text=")
+    assert r["whatsapp_other_url"].startswith("https://wa.me/?text=")
+    assert r["whatsapp_trusted_url"].startswith("https://wa.me/?text=")
     assert "Udhaar lene wale ne teen baar tap karke pakka kiya." in r["share_text"]
     assert r["user_confirmed_at"] and r["lender_confirmed_at"] == ""
     assert not {"fp_salt", "share_token", "signatures"} & set(r)

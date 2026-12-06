@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS signatures (
     name TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     answer TEXT NOT NULL DEFAULT 'yes',
-    signed_at TEXT NOT NULL
+    signed_at TEXT NOT NULL,
+    lang TEXT NOT NULL DEFAULT ''                 -- the language the signer read the terms in
 );
 CREATE TABLE IF NOT EXISTS sign_tokens (
     token TEXT PRIMARY KEY,
@@ -132,6 +133,7 @@ _RECEIPT_MIGRATIONS = (
     ("share_token", "TEXT NOT NULL DEFAULT ''"),
     ("fp_salt", "TEXT NOT NULL DEFAULT ''"),
 )
+_SIGNATURE_MIGRATIONS = (("lang", "TEXT NOT NULL DEFAULT ''"),)
 
 
 class Store:
@@ -143,11 +145,13 @@ class Store:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.lock = threading.Lock()
         with self.lock:
-            have = {r["name"] for r in self.conn.execute("PRAGMA table_info(receipts)")}
-            if have:  # an existing database: add what it lacks before the schema runs
-                for name, decl in _RECEIPT_MIGRATIONS:
-                    if name not in have:
-                        self.conn.execute(f"ALTER TABLE receipts ADD COLUMN {name} {decl}")
+            for table, migrations in (("receipts", _RECEIPT_MIGRATIONS),
+                                      ("signatures", _SIGNATURE_MIGRATIONS)):
+                have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+                if have:  # an existing database: add what it lacks before the schema runs
+                    for name, decl in migrations:
+                        if name not in have:
+                            self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
             self.conn.executescript(SCHEMA)
 
     # --- deals ----------------------------------------------------------------
@@ -300,9 +304,10 @@ class Store:
                 "receipt": self._receipt_by_id(found["receipt_id"])}
 
     def sign_other(self, receipt_id: int, fingerprint: str, answer: Literal["yes", "no"],
-                   name: str, phone: str) -> dict:
+                   name: str, phone: str, lang: str = "") -> dict:
         """The other side's answer. Only for the exact version shown, only while it is the
-        deal's latest version, and only once."""
+        deal's latest version, and only once. `lang`: the language their page read the
+        terms in, so the agreement can show both."""
         if answer not in ("yes", "no"):
             raise ValueError("answer must be yes or no")
         with self.lock, self.conn:
@@ -320,9 +325,9 @@ class Store:
             if not row["terms_fingerprint"] or row["terms_fingerprint"] != fingerprint:
                 raise ValueError("fingerprint does not match this version")
             self.conn.execute(
-                """INSERT INTO signatures (receipt_id, side, method, name, phone, answer, signed_at)
-                   VALUES (?, 'other', 'qr_link', ?, ?, ?, ?)""",
-                (receipt_id, name[:40], phone[:20], answer, now_iso()),
+                """INSERT INTO signatures (receipt_id, side, method, name, phone, answer, signed_at, lang)
+                   VALUES (?, 'other', 'qr_link', ?, ?, ?, ?, ?)""",
+                (receipt_id, name[:40], phone[:20], answer, now_iso(), lang[:10]),
             )
             self.conn.execute(
                 "UPDATE receipts SET status = ? WHERE id = ?",

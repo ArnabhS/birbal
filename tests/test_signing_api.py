@@ -1,9 +1,12 @@
 """The other side signs on their own phone: the QR token, the signing API, the lender's
-page and the live update on the borrower's screen."""
+page and the live update on the borrower's screen. Then the agreement page, the public
+check page and the WhatsApp links."""
 
 import asyncio
 import json
 import logging
+import re
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -30,6 +33,10 @@ def fresh_limits(monkeypatch):
         limit=main.SIGN_QR_PER_MINUTE, window=60, global_limit=None))
     monkeypatch.setattr(main, "_sign_qr_address_limiter", stt_wispr.RateLimiter(
         limit=main.SIGN_QR_PER_ADDRESS, window=60, global_limit=None))
+    monkeypatch.setattr(main, "_agreement_limiter", stt_wispr.RateLimiter(
+        limit=main.PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None))
+    monkeypatch.setattr(main, "_check_limiter", stt_wispr.RateLimiter(
+        limit=main.PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None))
     monkeypatch.delenv("PUBLIC_URL", raising=False)
 
 
@@ -328,8 +335,10 @@ def test_owner_is_told_without_the_name_or_phone(fresh_store):
     assert msg["whisper"]["event"] == "receipt_signed_both"
     assert msg["whisper"]["receipt"]["status"] == "signed_both"
     text = json.dumps(msg, ensure_ascii=False)
-    for private in ("Ramesh", "9876543210", r["share_token"], r["fp_salt"], tok):
+    for private in ("Ramesh", "9876543210", r["fp_salt"], tok):
         assert private not in text
+    # The share token reaches the owner only inside their own agreement link.
+    assert text.count(r["share_token"]) == text.count(f"/agreement/{r['share_token']}") > 0
     assert other.empty()
 
 
@@ -667,3 +676,329 @@ def test_rate_limiter_without_a_shared_cap():
     rl = stt_wispr.RateLimiter(limit=2, window=60, global_limit=None)
     assert all(rl.allow(f"k{n}") for n in range(1000))
     assert rl.allow("k1") and not rl.allow("k1")
+
+
+# --- Task 4: the agreement page, the check page and the WhatsApp links ---------------------------------
+
+
+def share_of(store, r):
+    return store.latest_receipt(r["deal_id"])["share_token"]
+
+
+def test_agreement_matches_the_calculator_and_hides_the_phone(fresh_store):
+    r = signed_receipt(fresh_store)
+    fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", "+919876543210")
+    share = fresh_store.latest_receipt(r["deal_id"])["share_token"]
+    data = TestClient(app).get(f"/api/agreement/{share}").json()
+    from backend import calculator
+    assert data["figures"]["interest"] == calculator.deal_cost(TERMS)["interest"]
+    assert "9876543210" not in json.dumps(data) and data["status"] == "signed_both"
+
+
+def test_check_page_shows_nothing_private(fresh_store):
+    r = signed_receipt(fresh_store)
+    fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", "")
+    page = TestClient(app).get(f"/check/{r['terms_fingerprint']}").text
+    assert "Ramesh" not in page and "20,000" not in page and "20000" not in page and "1" in page
+
+
+@pytest.mark.parametrize("bad", ["abc", "<script>", "0" * 500])
+def test_check_page_refuses_bad_fingerprints(bad):
+    assert TestClient(app).get(f"/check/{bad}").status_code == 404
+
+
+AGREEMENT_FIELDS = {"version", "status", "kind", "lang", "readback", "terms", "figures", "signatures",
+                    "check_url", "created_at", "other_lang", "other_readback"}
+
+
+def test_agreement_has_only_the_allowed_fields(fresh_store):
+    r = signed_receipt(fresh_store)
+    fresh_store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", PHONE)
+    share = share_of(fresh_store, r)
+    res = TestClient(app).get(f"/api/agreement/{share}")
+    data = res.json()
+    assert set(data) == AGREEMENT_FIELDS
+    assert data["version"] == 1 and data["kind"] == "loan" and data["lang"] == "hi-Latn"
+    assert data["readback"] == "Toh tay hua..." and data["terms"] == TERMS
+    assert [set(s) for s in data["signatures"]] == [{"side", "name", "method", "signed_at", "answer"}] * 2
+    assert [(s["side"], s["method"], s["answer"], s["name"]) for s in data["signatures"]] == [
+        ("user", "triple_tap", "yes", ""), ("other", "qr_link", "yes", "Ramesh")]
+    assert data["check_url"] == f"http://testserver/check/{r['terms_fingerprint']}"
+    for secret in (r["fp_salt"], share, "9876543210"):
+        assert secret not in res.text
+    assert res.headers["cache-control"] == "no-store"
+    assert res.headers["referrer-policy"] == "no-referrer" and "noindex" in res.headers["x-robots-tag"]
+
+
+def test_agreement_figures_are_the_calculators_for_instalments(fresh_store):
+    from backend import calculator
+    terms = {"principal": 15000, "instalment": 500, "instalment_period": "week", "instalment_count": 40}
+    r = signed_receipt(fresh_store, terms=terms)
+    figures = TestClient(app).get(f"/api/agreement/{share_of(fresh_store, r)}").json()["figures"]
+    cost = calculator.deal_cost(terms)
+    assert figures["effective_annual_rate"] == cost["effective_annual_rate"]
+    assert figures["total"] == cost["total"] == 20000 and figures["count"] == 40
+    # The schedule, from code: the first and the last payment dates after the receipt's day.
+    assert figures["first_due"] < figures["last_due"]
+
+
+def test_agreement_uses_the_public_url_for_the_check_link(fresh_store, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://birbal.example")
+    r = signed_receipt(fresh_store)
+    data = TestClient(app).get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["check_url"] == f"https://birbal.example/check/{r['terms_fingerprint']}"
+
+
+@pytest.mark.parametrize("token", ["A" * 22, "nope", "x" * 200, "%3Cscript%3E"])
+def test_agreement_for_unknown_or_odd_links_is_not_found(fresh_store, token):
+    res = TestClient(app).get(f"/api/agreement/{token}")
+    assert res.status_code == 404 and res.json() == {"error": "not found"}
+
+
+def test_agreement_shows_both_languages_when_the_lender_read_another(fresh_store):
+    deal = fresh_store.create_deal("owner-x", "", "hi-Latn")
+    from backend import whispers
+    r = fresh_store.save_user_signed(deal, TERMS, whispers.readback(TERMS, "hi-Latn"), "hi-Latn",
+                                     salt=store_mod.new_fp_salt())
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.get(f"/api/sign/{tok}?lang=bn").json()["lang"] == "bn"
+    assert c.post(f"/api/sign/{tok}", json={**body(r), "lang": "bn"}).status_code == 200
+    data = c.get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["other_lang"] == "bn" and data["other_readback"] == whispers.readback(TERMS, "bn")
+    assert data["readback"] == whispers.readback(TERMS, "hi-Latn")
+
+
+@pytest.mark.parametrize("lang", ["hi-Latn", "", "xx", None, 7])
+def test_agreement_has_one_language_when_the_lender_read_the_same(fresh_store, lang):
+    r = signed_receipt(fresh_store)
+    tok = fresh_store.issue_sign_token(r["id"], r["terms_fingerprint"])
+    c = TestClient(app)
+    assert c.post(f"/api/sign/{tok}", json={**body(r), "lang": lang}).status_code == 200
+    data = c.get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["other_lang"] is None and data["other_readback"] is None
+
+
+def test_agreement_before_the_lender_answers_and_after_a_refusal(fresh_store):
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    data = c.get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["status"] == "borrower_only" and [s["side"] for s in data["signatures"]] == ["user"]
+    fresh_store.sign_other(r["id"], r["terms_fingerprint"], "no", "", "")
+    data = c.get(f"/api/agreement/{share_of(fresh_store, r)}").json()
+    assert data["status"] == "lender_refused" and data["signatures"][1]["answer"] == "no"
+
+
+def test_agreement_page_is_served_privately(fresh_store):
+    if not (main.FRONTEND_DIR / "agreement.html").is_file():
+        pytest.skip("frontend not built")
+    r = signed_receipt(fresh_store)
+    res = TestClient(app).get(f"/agreement/{share_of(fresh_store, r)}")
+    assert res.status_code == 200 and "text/html" in res.headers["content-type"]
+    assert res.headers["cache-control"] == "no-store" and res.headers["referrer-policy"] == "no-referrer"
+    assert "noindex" in res.headers["x-robots-tag"] and "frame-ancestors 'none'" in res.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("answer,line", [(None, "Sirf borrower ne"), ("yes", "Dono ne sign kiya"),
+                                         ("no", "Lender ne mana kiya")])
+def test_check_page_status_lines(fresh_store, answer, line):
+    r = signed_receipt(fresh_store)
+    if answer:
+        fresh_store.sign_other(r["id"], r["terms_fingerprint"], answer, "Ramesh" if answer == "yes" else "", PHONE)
+    res = TestClient(app).get(f"/check/{r['terms_fingerprint']}")
+    assert res.status_code == 200 and "text/html" in res.headers["content-type"]
+    assert line in res.text and "Badla nahi gaya:" in res.text
+    others = {"Sirf borrower ne", "Dono ne sign kiya", "Lender ne mana kiya"} - {line}
+    assert not any(o in res.text for o in others)
+    for private in ("Ramesh", "9876543210", "Toh tay hua", r["fp_salt"], r["share_token"]):
+        assert private not in res.text
+
+
+def test_check_page_headers_are_strict(fresh_store):
+    r = signed_receipt(fresh_store)
+    res = TestClient(app).get(f"/check/{r['terms_fingerprint']}")
+    csp = res.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "script-src" not in csp and "unsafe-inline" not in csp
+    assert "frame-ancestors 'none'" in csp and "form-action 'none'" in csp and "base-uri 'none'" in csp
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["cache-control"] == "no-store" and res.headers["referrer-policy"] == "no-referrer"
+    assert "<script" not in res.text.lower()
+    # The one inline style is allowed by its hash, so the policy needs no 'unsafe-inline'.
+    style = re.search(r"<style>(.*?)</style>", res.text, re.S).group(1)
+    import base64, hashlib
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"'sha256-{digest}'" in csp
+
+
+def test_check_page_is_in_the_receipts_language_with_english(fresh_store):
+    deal = fresh_store.create_deal("owner-x", "", "bn")
+    r = fresh_store.save_user_signed(deal, TERMS, "তাহলে ঠিক হলো...", "bn", salt=store_mod.new_fp_salt())
+    text = TestClient(app).get(f"/check/{r['terms_fingerprint']}").text
+    assert 'lang="bn"' in text and "বদলানো হয়নি" in text and "Unchanged since" in text
+    assert "Borrower only" in text
+
+
+@pytest.mark.parametrize("fp", ["0" * 64, "A" * 64, "g" * 64, "0" * 63, "0" * 65, " " + "0" * 63])
+def test_check_page_unknown_or_malformed_is_not_found_and_echoes_nothing(fp):
+    res = TestClient(app).get("/check/" + urllib.parse.quote(fp))
+    assert res.status_code == 404 and "text/html" in res.headers["content-type"]
+    assert fp.strip() not in res.text and "Traceback" not in res.text
+    assert "default-src 'none'" in res.headers["content-security-policy"]
+
+
+def test_check_page_finds_a_receipt_only_by_its_own_fingerprint(fresh_store):
+    r = signed_receipt(fresh_store)
+    # The old-style fingerprint (with confirmation times) is not looked up: it is unsalted.
+    assert TestClient(app).get(f"/check/{r['fingerprint']}").status_code == 404
+    assert TestClient(app).get(f"/check/{r['terms_fingerprint'].upper()}").status_code == 404
+
+
+def test_check_status_line_covers_older_receipts():
+    for lang in ("hi-Latn", "hi", "en", "bn"):
+        assert main.check_page_lines("legacy", lang)["status"]
+    assert main.check_page_lines("legacy", "hi-Latn")["status"] == "Purani rasid: bolkar pakki ki gayi"
+    assert main.check_page_lines("legacy", "en")["status"] == "Older receipt, confirmed aloud"
+    assert main.check_page_lines("strange", "en") is None
+
+
+def test_public_pages_are_rate_limited_per_address(fresh_store, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    r = signed_receipt(fresh_store)
+    share, fp = share_of(fresh_store, r), r["terms_fingerprint"]
+    c = TestClient(app)
+    busy = {"x-forwarded-for": "203.0.113.5"}
+    for _ in range(main.PUBLIC_PAGE_PER_MINUTE):
+        assert c.get(f"/api/agreement/{share}", headers=busy).status_code == 200
+        assert c.get(f"/check/{fp}", headers=busy).status_code == 200
+    assert c.get(f"/api/agreement/{share}", headers=busy).status_code == 429
+    limited = c.get(f"/check/{fp}", headers=busy)
+    assert limited.status_code == 429 and "default-src 'none'" in limited.headers["content-security-policy"]
+    other = {"x-forwarded-for": "192.0.2.80"}
+    assert c.get(f"/api/agreement/{share}", headers=other).status_code == 200
+    assert c.get(f"/check/{fp}", headers=other).status_code == 200
+
+
+def test_malformed_links_spend_no_limit(fresh_store):
+    r = signed_receipt(fresh_store)
+    c = TestClient(app)
+    for _ in range(main.PUBLIC_PAGE_PER_MINUTE + 5):
+        assert c.get("/check/nope").status_code == 404
+        assert c.get("/api/agreement/no").status_code == 404
+    assert c.get(f"/check/{r['terms_fingerprint']}").status_code == 200
+    assert c.get(f"/api/agreement/{share_of(fresh_store, r)}").status_code == 200
+
+
+def test_public_pages_log_no_share_token_or_fingerprint(fresh_store, events):
+    r = signed_receipt(fresh_store)
+    share, fp = share_of(fresh_store, r), r["terms_fingerprint"]
+    c = TestClient(app)
+    c.get(f"/api/agreement/{share}")
+    c.get(f"/check/{fp}")
+    c.get(f"/check/{'0' * 64}")
+    assert any(line.startswith("agreement.view") for line in events)
+    assert any(line.startswith("check.view") for line in events)
+    assert not any(share in line or fp in line or "0" * 64 in line for line in events)
+
+
+@pytest.mark.parametrize("path", ["/agreement/SeCrEt", "/api/agreement/SeCrEt", "/check/SeCrEt?x=1"])
+def test_access_log_never_shows_a_share_token_or_fingerprint(path):
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1,
+                            '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "GET", path, "1.1", 200), None)
+    signing.RedactSignTokens().filter(rec)
+    assert "SeCrEt" not in rec.getMessage() and path.split("SeCrEt")[0] in rec.getMessage()
+
+
+# --- the receipt card's links ------------------------------------------------------------------------------
+
+
+def wa_text(url):
+    assert url.startswith("https://wa.me/?text=")
+    return urllib.parse.unquote(url.split("=", 1)[1])
+
+
+def test_tapped_card_carries_the_agreement_check_and_whatsapp_links():
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    rv = card["receipt"]
+    share = store_mod.get_store().latest_receipt(rv["deal_id"])["share_token"]
+    assert rv["agreement_url"] == f"http://testserver/agreement/{share}"
+    assert rv["check_url"] == f"http://testserver/check/{rv['fingerprint']}"
+    other, trusted = wa_text(rv["whatsapp_other_url"]), wa_text(rv["whatsapp_trusted_url"])
+    for text in (other, trusted):
+        assert rv["agreement_url"] in text and rv["check_url"] in text
+        assert "Udhaar lene wale ne teen baar tap karke pakka kiya." in text
+        assert "Dono ne sign kiya" not in text and "Lender ne bhi" not in text
+        assert "contract" not in text.lower()
+    assert other != trusted and "Sambhal kar rakhiye" in trusted
+    assert client.get(rv["agreement_url"].replace("http://testserver", "")).status_code in (200, 503)
+
+
+def test_whatsapp_text_follows_the_status():
+    from backend import memory
+    store = store_mod.get_store()
+    r = signed_receipt(store)
+    store.sign_other(r["id"], r["terms_fingerprint"], "yes", "Ramesh", PHONE)
+    both = memory.receipt_view(store.latest_receipt(r["deal_id"]), base="https://b.example")
+    text = wa_text(both["whatsapp_other_url"])
+    assert "Lender ne bhi QR link se haan kaha." in text and "Ramesh" not in text and "9876543210" not in text
+    r2 = signed_receipt(store, owner="owner-y")
+    store.sign_other(r2["id"], r2["terms_fingerprint"], "no", "", "")
+    refused = wa_text(memory.receipt_view(store.latest_receipt(r2["deal_id"]), base="https://b.example")["whatsapp_other_url"])
+    assert "Lender ne mana kiya." in refused and "Lender ne bhi" not in refused
+
+
+@pytest.mark.parametrize("lang,phrase", [("hi", "पूरी रसीद"), ("en", "Full receipt"), ("bn", "পুরো রসিদ")])
+def test_whatsapp_text_is_in_the_deals_language(lang, phrase):
+    from backend import memory
+    store = store_mod.get_store()
+    deal = store.create_deal("owner-x", "", lang)
+    r = store.save_user_signed(deal, TERMS, "…", lang, salt=store_mod.new_fp_salt())
+    rv = memory.receipt_view(r, base="https://b.example")
+    assert phrase in wa_text(rv["whatsapp_other_url"]) and phrase in wa_text(rv["whatsapp_trusted_url"])
+
+
+def test_links_without_a_public_address_stay_on_this_site():
+    from backend import memory
+    store = store_mod.get_store()
+    r = signed_receipt(store)
+    rv = memory.receipt_view(r)
+    assert rv["agreement_url"] == f"/agreement/{r['share_token']}"
+    assert rv["check_url"] == f"/check/{r['terms_fingerprint']}"
+    text = wa_text(rv["whatsapp_other_url"])
+    assert "/agreement/" not in text and "/check/" not in text  # a link WhatsApp can't open is left out
+
+
+def test_older_receipts_have_no_agreement_or_check_link():
+    from backend import memory
+    store = store_mod.get_store()
+    deal = store.create_deal("owner-x", "", "hi-Latn")
+    old = store.add_receipt(deal, TERMS, "Toh tay hua...", "hi-Latn", "2026-11-01T10:00:00+00:00",
+                            "2026-11-01T10:00:00+00:00")
+    rv = memory.receipt_view(old, base="https://b.example")
+    assert rv["agreement_url"] is None and rv["check_url"] is None
+    text = wa_text(rv["whatsapp_other_url"])
+    assert "Purani rasid: bolkar haan kaha gaya." in text and "teen baar tap" not in text
+
+
+def test_my_deals_carries_absolute_links():
+    client = TestClient(app)
+    client.get("/")
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+    deals = client.get("/api/deals").json()["deals"]
+    mine = next(d for d in deals if d["id"] == card["receipt"]["deal_id"])
+    assert mine["receipt"]["agreement_url"].startswith("http://testserver/agreement/")
+    assert "share_token" not in json.dumps(deals)
+
+
+def test_the_owners_screen_hears_the_signature_with_links(events):
+    client = TestClient(app)
+    with client.websocket_connect("/ws") as ws:
+        card = tap_a_receipt(ws)
+        tok = card["sign_url"].rsplit("/", 1)[1]
+        TestClient(app).post(f"/api/sign/{tok}", json={
+            "fingerprint": card["receipt"]["fingerprint"], "answer": "yes", "name": "Ramesh", "phone": PHONE})
+        pushed = ws.receive_json()["whisper"]["receipt"]
+    assert pushed["agreement_url"] == card["receipt"]["agreement_url"]
+    assert "Lender ne bhi" in wa_text(pushed["whatsapp_other_url"])

@@ -7,10 +7,14 @@ app starts and the main screen works with no keys and no .env file.
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
+import hashlib
 import hmac
+import html
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -25,16 +29,17 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, memory, notes, obs, signing, whispers
+from . import agent, calculator, memory, notes, obs, signing, whispers
 from .adapters import llm
 from .adapters import search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
 from .parser.text import detect_language
 from .samples import load_scripts, load_seed_deals
-from .store import get_store
+from .store import RECEIPT_TERM_KEYS, get_store
 
 log = logging.getLogger("birbal")
-# A sign token is a secret in a URL path: uvicorn's access log shows "/sign/<token>" instead.
+# Sign and share tokens and fingerprints are secrets in URL paths: uvicorn's access log
+# shows "/sign/<token>", "/agreement/<token>" and "/check/<token>" instead.
 signing.install_log_filter()
 
 # The React app, built by the Dockerfile's Node stage (or `npm run build` in frontend/).
@@ -159,7 +164,8 @@ def deals(request: Request) -> JSONResponse:
         return JSONResponse({"deals": [], "record": memory.record_summary([])})
     ensure_demo_deals(owner)
     store, today = get_store(), memory.today_ist()
-    views = [memory.deal_view(store, d, today) for d in store.deals(owner)]
+    base = signing.public_base(request.headers, str(request.base_url))  # absolute receipt links
+    views = [memory.deal_view(store, d, today, base) for d in store.deals(owner)]
     return JSONResponse({"deals": views, "record": memory.record_summary(views)})
 
 
@@ -457,11 +463,15 @@ def sign_form(data) -> tuple[dict | None, str | None]:
     phone = data.get("phone", "")
     if not signing.valid_phone(phone):
         return None, "bad phone"
-    return {"fingerprint": fingerprint, "answer": answer, "name": name, "phone": phone}, None
+    # The language the page read the terms in (optional; anything else is ignored), so the
+    # agreement can show both languages.
+    lang = data.get("lang")
+    lang = lang if isinstance(lang, str) and lang in SIGN_LANGS else ""
+    return {"fingerprint": fingerprint, "answer": answer, "name": name, "phone": phone, "lang": lang}, None
 
 
 def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone: str,
-                    caller: str | None = None) -> tuple[int, dict, dict | None]:
+                    caller: str | None = None, lang: str = "") -> tuple[int, dict, dict | None]:
     """Use the token up and save the other side's answer: (status code, body, saved receipt).
     `caller` is the poster's owner cookie: the borrower's own browser can't answer for the
     other side (the token stays usable for the other person's phone)."""
@@ -479,7 +489,7 @@ def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone:
     if store.use_sign_token(token) is None:  # another tap got there first
         return 410, GONE, None
     try:
-        signed = store.sign_other(found["receipt"]["id"], fingerprint, answer, name, phone)
+        signed = store.sign_other(found["receipt"]["id"], fingerprint, answer, name, phone, lang)
     except ValueError:  # answered or replaced in the moment since the check
         return 409, {"error": sign_problem(store, store.peek_sign_token(token) or found) or "already answered"}, None
     return 200, {"status": signed["status"]}, signed
@@ -534,10 +544,214 @@ async def sign_answer(request: Request, token: str) -> JSONResponse:
     if signed is not None:
         owner = await asyncio.to_thread(get_store().owner_of_receipt, signed["id"])
         if owner:
-            card = with_speech_ticket(memory.other_side_card(signed))
+            base = signing.public_base(request.headers, str(request.base_url))
+            card = with_speech_ticket(memory.other_side_card(signed, base))
             screens = signing.notify(owner, {"type": "result", "confidence": "memory", "whisper": card})
             obs.event("sign.notified", receipt=signed["id"], screens=screens)
     return JSONResponse(payload, status_code=status, headers=NO_STORE)
+
+
+# --- the agreement page and the public check page -------------------------------------------------
+#
+# The agreement (/agreement/<share token>) is for the two sides: the borrower's card links to it
+# and WhatsApp carries it to the other side. The check page (/check/<fingerprint>) is for anyone:
+# it confirms a version by its fingerprint and shows nothing private. Both are built from named
+# fields only: a stored receipt carries its salt, share token and the other side's number.
+
+AGREEMENT_PAGE = FRONTEND_DIR / "agreement.html"
+NOT_FOUND = {"error": "not found"}
+FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+# Per address, with no shared cap: share tokens and fingerprints can't be guessed, so a shared
+# cap would only let one visitor lock everyone else out.
+PUBLIC_PAGE_PER_MINUTE = 30
+_agreement_limiter = stt_wispr.RateLimiter(limit=PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None)
+_check_limiter = stt_wispr.RateLimiter(limit=PUBLIC_PAGE_PER_MINUTE, window=60, global_limit=None)
+# The agreement page loads its own script, styles and fonts and fetches its own API only.
+AGREEMENT_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                 "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+                 "form-action 'none'; frame-ancestors 'none'")
+SIGNATURE_FIELDS = ("side", "name", "method", "signed_at", "answer")
+
+
+def _finite(value):
+    """A figure safe for JSON: no infinities or NaN (shown as not worked out)."""
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+def agreement_figures(receipt: dict) -> dict:
+    """The real cost, from the calculator exactly (loans), and the payment schedule: the first
+    and last due dates, counted from the day the version was made. Other kinds of deal would
+    show their saved results; receipts are for loans only for now, so they get none."""
+    if (receipt.get("kind") or "loan") != "loan":
+        return {}
+    terms = receipt["terms"]
+    cost = calculator.deal_cost(terms) or {}
+    figures = {k: _finite(v) for k, v in cost.items()}
+    start = datetime.fromisoformat(receipt["created_at"]).astimezone(memory.IST).date()
+    if cost.get("kind") == "instalment":
+        dues = calculator.due_dates(start, cost["instalment_period"], int(cost["count"]))
+        if dues:
+            figures.update(first_due=dues[0].isoformat(), last_due=dues[-1].isoformat())
+    elif cost.get("kind") == "interest" and not cost.get("months_assumed"):
+        months = cost.get("months")
+        if isinstance(months, (int, float)) and float(months).is_integer() and 0 < months <= 600:
+            figures["repay_by"] = calculator.add_months(start, int(months)).isoformat()
+    return figures
+
+
+def agreement_view(receipt: dict, base: str) -> dict:
+    """What the agreement page shows: exactly these fields. The other side's name is here
+    (both sides hold this link), their number never is."""
+    kind = receipt.get("kind") or "loan"
+    lang = receipt["lang"]
+    signatures = [{k: s.get(k, "") for k in SIGNATURE_FIELDS} for s in receipt.get("signatures", [])]
+    other_lang = next((s.get("lang") for s in receipt.get("signatures", [])
+                       if s.get("side") == "other" and s.get("lang")), "")
+    both = kind == "loan" and other_lang in SIGN_LANGS and other_lang != lang
+    tfp = receipt.get("terms_fingerprint") or ""
+    return {
+        "version": receipt["version"],
+        "status": receipt.get("status") or "legacy",
+        "kind": kind,
+        "lang": lang,
+        "readback": receipt["readback_text"],
+        "terms": {k: receipt["terms"][k] for k in RECEIPT_TERM_KEYS if k in receipt["terms"]},
+        "figures": agreement_figures(receipt),
+        "signatures": signatures,
+        "check_url": f"{base}/check/{tfp}" if tfp else None,
+        "created_at": receipt["created_at"],
+        # Both languages when the other side's page read the terms in another one.
+        "other_lang": other_lang if both else None,
+        "other_readback": whispers.readback(receipt["terms"], other_lang) if both else None,
+    }
+
+
+@app.get("/agreement/{share_token}")
+def agreement_page(share_token: str):
+    """The agreement page. It reads the share token from its own address and asks the API."""
+    if not AGREEMENT_PAGE.is_file():
+        return HTMLResponse("<!doctype html><title>Birbal</title><p>The frontend is not built.</p>",
+                            status_code=503, headers=PRIVATE_PAGE)
+    return FileResponse(AGREEMENT_PAGE, media_type="text/html",
+                        headers={**PRIVATE_PAGE, "Content-Security-Policy": AGREEMENT_CSP,
+                                 "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/agreement/{share_token}")
+async def agreement_details(request: Request, share_token: str) -> JSONResponse:
+    """The agreed version, for the agreement page: anyone holding the share link."""
+    if not signing.valid_token(share_token):  # can't be ours: answered before any limit is spent
+        return JSONResponse(NOT_FOUND, status_code=404, headers=PRIVATE_PAGE)
+    if not _agreement_limiter.allow(_client_key(request)):
+        obs.event("agreement.view", status=429)
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers=PRIVATE_PAGE)
+    receipt = await asyncio.to_thread(get_store().receipt_by_share_token, share_token)
+    if receipt is None:
+        obs.event("agreement.view", status=404)
+        return JSONResponse(NOT_FOUND, status_code=404, headers=PRIVATE_PAGE)
+    obs.event("agreement.view", status=200, version=receipt["version"], state=receipt.get("status"))
+    view = agreement_view(receipt, signing.public_base(request.headers, str(request.base_url)))
+    return JSONResponse(view, headers=PRIVATE_PAGE)
+
+
+# The check page's look: the poster's navy on cream, its condensed face for the status.
+CHECK_STYLE = (
+    "@font-face{font-family:Anton;src:url(/fonts/Anton.woff2) format('woff2');unicode-range:U+0000-024F}"
+    "@font-face{font-family:Hind;src:url(/fonts/Hind-Regular.woff2) format('woff2')}"
+    "@font-face{font-family:'Hind Siliguri';src:url(/fonts/HindSiliguri-Regular.woff2) format('woff2');"
+    "unicode-range:U+0980-09FF,U+200C-200D,U+25CC}"
+    "html{background:#F3EEE3;color:#22285A;font:18px/1.5 Hind,'Hind Siliguri',system-ui,sans-serif}"
+    "body{margin:0}main{max-width:480px;margin:0 auto;padding:24px 16px 48px}"
+    ".mark{font:34px/1 Anton,Impact,sans-serif;text-transform:uppercase;margin:0}"
+    ".stop{display:inline-block;width:.2em;height:.2em;background:#B9423A;margin-left:.06em}"
+    ".label{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;"
+    "color:#565C7E;margin:20px 0 4px}"
+    ".card{background:#FCFAF5;border:1px solid #D9D1BE;border-radius:10px;box-shadow:4px 5px 0 0 rgba(34,40,90,.14);"
+    "padding:16px;margin-top:12px}"
+    ".status{font:32px/1.1 Anton,'Baloo 2',Hind,'Hind Siliguri',Impact,sans-serif;text-transform:uppercase;margin:4px 0}"
+    ".both{color:#2E7A4E}.refused{color:#B9423A}.one,.old{color:#22285A}"
+    "p{margin:0}.en{color:#565C7E;font-size:16px;margin-top:2px}.note{margin-top:16px;color:#565C7E;font-size:16px}"
+)
+CHECK_STYLE_HASH = base64.b64encode(hashlib.sha256(CHECK_STYLE.encode()).digest()).decode()
+CHECK_CSP = (f"default-src 'none'; style-src 'sha256-{CHECK_STYLE_HASH}'; font-src 'self'; "
+             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CHECK_HEADERS = {**PRIVATE_PAGE, "Content-Security-Policy": CHECK_CSP, "X-Content-Type-Options": "nosniff"}
+CHECK_TONE = {"signed_both": "both", "lender_refused": "refused", "borrower_only": "one", "legacy": "old"}
+
+
+def check_page_lines(status: str, lang: str) -> dict | None:
+    """The check page's words for a status, in one language; None for a status it doesn't know."""
+    lines = whispers.CHECK_PAGE[whispers.template_lang(lang)]
+    return {**lines, "status": lines[status]} if status in CHECK_TONE else None
+
+
+def _check_html(lang: str, body: str) -> str:
+    lang = whispers.template_lang(lang)
+    title = whispers.CHECK_PAGE[lang]["title"]
+    return (f'<!doctype html><html lang="{html.escape(lang)}"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">'
+            f"<title>Birbal: {html.escape(title)}</title><style>{CHECK_STYLE}</style></head>"
+            '<body><main><p class="mark">Birbal<span class="stop"></span></p>'
+            f"{body}</main></body></html>")
+
+
+def _check_message(key: str, status_code: int) -> HTMLResponse:
+    """A not-found or busy page, in Hinglish and English. It never repeats the address."""
+    lines = [whispers.CHECK_PAGE["hi-Latn"][key], whispers.CHECK_PAGE["en"][key]]
+    body = (f'<p class="label">{html.escape(whispers.CHECK_PAGE["hi-Latn"]["title"])}</p>'
+            f'<div class="card"><p>{html.escape(lines[0])}</p><p class="en" lang="en">{html.escape(lines[1])}</p></div>')
+    return HTMLResponse(_check_html("hi-Latn", body), status_code=status_code, headers=CHECK_HEADERS)
+
+
+def check_page_html(receipt: dict) -> str | None:
+    """Version, status and date: nothing else of the receipt. In its language, with English
+    underneath. Every value is escaped."""
+    status = receipt.get("status") or "legacy"
+    lang = whispers.template_lang(receipt["lang"])
+    shown = check_page_lines(status, lang)
+    if shown is None:
+        return None
+    made = datetime.fromisoformat(receipt["created_at"]).astimezone(memory.IST).date()
+    version = str(int(receipt["version"]))
+
+    def lines(code: str) -> list[str]:
+        words = check_page_lines(status, code)
+        return [words["version"].format(version=version), words["status"],
+                words["unchanged"].format(date=whispers.format_date(made, code)), words["note"]]
+
+    own = lines(lang)
+    english = lines("en") if lang != "en" else None
+
+    def sub(i: int) -> str:  # the English line, unless it reads the same ("Version 1")
+        if not english or english[i] == own[i]:
+            return ""
+        return f'<p class="en" lang="en">{html.escape(english[i])}</p>'
+
+    body = (f'<p class="label">{html.escape(shown["title"])}</p>'
+            f'<div class="card"><p class="label">{html.escape(own[0])}</p>{sub(0)}'
+            f'<p class="status {CHECK_TONE[status]}">{html.escape(own[1])}</p>{sub(1)}'
+            f"<p>{html.escape(own[2])}</p>{sub(2)}</div>"
+            f'<p class="note">{html.escape(own[3])}</p>{sub(3)}')
+    return _check_html(lang, body)
+
+
+@app.get("/check/{fingerprint}")
+async def check_page(request: Request, fingerprint: str) -> HTMLResponse:
+    """Anyone can confirm a version by its fingerprint: its number, who has signed, and the
+    date since which it is unchanged. No name, number, amount or other term."""
+    if not FINGERPRINT.fullmatch(fingerprint):  # 404 before any lookup or limit
+        return _check_message("not_found", 404)
+    if not _check_limiter.allow(_client_key(request)):
+        obs.event("check.view", status=429)
+        return _check_message("busy", 429)
+    receipt = await asyncio.to_thread(get_store().receipt_by_fingerprint, fingerprint)
+    page = check_page_html(receipt) if receipt else None
+    if page is None:
+        obs.event("check.view", status=404)
+        return _check_message("not_found", 404)
+    obs.event("check.view", status=200, version=receipt["version"], state=receipt.get("status"))
+    return HTMLResponse(page, headers=CHECK_HEADERS)
 
 
 def without_quotes(deal: dict) -> dict:
