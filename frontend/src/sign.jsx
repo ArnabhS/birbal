@@ -42,7 +42,7 @@ function LanguagePicker({ lang, onPick }) {
       {PAGE_LANGS.map((code) => (
         <button key={code} type="button" lang={code}
           aria-pressed={code === lang} onClick={() => onPick(code)}
-          className={cx("min-h-tap rounded-full border-[1.5px] border-ink px-1 text-sm font-semibold",
+          className={cx("min-h-tap rounded-full border border-ink/20 px-1 text-sm font-semibold transition",
             code === lang ? "bg-ink text-paper" : "bg-card text-ink")}>
           {languageInfo(code).label}
         </button>
@@ -53,7 +53,7 @@ function LanguagePicker({ lang, onPick }) {
 
 function Notice({ title, body }) {
   return (
-    <section role="status" className="mt-6 rounded border-2 border-ink bg-haldi px-4 pb-4 pt-3 shadow-pin">
+    <section role="status" className="mt-6 rounded-2xl border border-haldi/70 bg-haldi/20 p-5 shadow-float">
       <p className="poster m-0 text-[30px] leading-[1.05]">{title}</p>
       {body && <p className="m-0 mt-2 text-lg">{body}</p>}
     </section>
@@ -240,7 +240,7 @@ function SignPage() {
               <input ref={nameRef} type="text" autoComplete="given-name" maxLength={NAME_MAX} value={name}
                 onChange={(e) => setName(e.target.value)} aria-invalid={fieldError === "name"}
                 aria-describedby={fieldError === "name" ? "name-error stored-hint" : "stored-hint"}
-                className="min-h-tap rounded border-2 border-ink bg-card px-3 text-lg text-ink" />
+                className="min-h-tap rounded-xl border border-rule bg-white px-3 text-lg focus:border-ink text-ink" />
               {fieldError === "name" && <span id="name-error" role="alert" className="text-sindoor">{t(lang, "signBadName")}</span>}
             </label>
             <label className="grid gap-1.5">
@@ -248,7 +248,7 @@ function SignPage() {
               <input ref={phoneRef} type="tel" inputMode="tel" autoComplete="tel" maxLength={20} value={phone}
                 onChange={(e) => setPhone(e.target.value)} aria-invalid={fieldError === "phone"}
                 aria-describedby={fieldError === "phone" ? "phone-error stored-hint" : "stored-hint"}
-                className="min-h-tap rounded border-2 border-ink bg-card px-3 text-lg tabular-nums text-ink" />
+                className="min-h-tap rounded-xl border border-rule bg-white px-3 text-lg focus:border-ink tabular-nums text-ink" />
               {fieldError === "phone" && <span id="phone-error" role="alert" className="text-sindoor">{t(lang, "signBadPhone")}</span>}
             </label>
             {/* Both the name and the number are kept: say so under both. */}

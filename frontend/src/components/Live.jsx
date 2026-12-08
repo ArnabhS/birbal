@@ -53,15 +53,15 @@ function slots(deal, lang) {
 function Slot({ slot, lang }) {
   const heard = slot.value !== undefined;
   return (
-    <div className="min-w-0 border-l border-dashed border-rule px-3 py-1 first:border-l-0 first:pl-0">
+    <div className="min-w-0 border-l border-rule px-3 py-1 first:border-l-0 first:pl-0">
       <dt className="label">{slot.label}</dt>
       <dd className="m-0 mt-1">
         {heard ? (
           <>
-            <span className="poster block text-[26px] leading-none tabular-nums">{slot.value}</span>
-            {slot.extra && <span className="block font-serif text-lg italic leading-tight">{slot.extra}</span>}
+            <span className="poster block text-[24px] leading-none tabular-nums text-ink">{slot.value}</span>
+            {slot.extra && <span className="mt-1 block font-serif text-[17px] italic leading-tight text-ink-soft">{slot.extra}</span>}
             {slot.missing && (
-              <span className="ml-1 inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm">?</span>
+              <span className="ml-1 mt-1 inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm">?</span>
             )}
           </>
         ) : (
@@ -82,7 +82,7 @@ function TermRows({ deal, lang }) {
   return (
     <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2">
       {deal.terms.map((term) => (
-        <div key={term.name} className="min-w-0 border-b border-dashed border-rule pb-1.5">
+        <div key={term.name} className="min-w-0 border-b border-rule/70 pb-2">
           <dt className="label">
             {term.label}
             {term.unverified && <UnverifiedChip lang={lang} />}
@@ -96,7 +96,7 @@ function TermRows({ deal, lang }) {
         </div>
       ))}
       {missing.map((name) => (
-        <div key={name} className="min-w-0 border-b border-dashed border-rule pb-1.5">
+        <div key={name} className="min-w-0 border-b border-rule/70 pb-2">
           <dt className="label">{name.replace(/_/g, " ")}</dt>
           <dd className="m-0 mt-0.5">
             <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-haldi font-poster text-sm text-ink">?</span>
@@ -111,10 +111,10 @@ export function DealSheet({ deal, lang, onNewDeal }) {
   const generic = !isLoanKind(deal.kind);
   return (
     <section aria-labelledby="sheet-title" className="pinned mt-5 px-4 pb-4 pt-3">
-      <div className="mb-2 flex items-center justify-between border-b border-rule pb-2">
-        <h2 id="sheet-title" className="label m-0 text-ink">{t(lang, "sheetTitle")}</h2>
+      <div className="mb-3 flex items-center justify-between border-b border-rule pb-2.5">
+        <h2 id="sheet-title" className="label m-0 flex items-center gap-2 text-ink"><span aria-hidden="true" className="h-2 w-2 rounded-full bg-bank" />{t(lang, "sheetTitle")}</h2>
         <button type="button" onClick={onNewDeal}
-          className="min-h-[36px] rounded-full border border-ink px-3 font-mono text-xs font-semibold uppercase tracking-[0.1em] hover:bg-ink hover:text-paper">
+          className="min-h-[36px] rounded-full border border-ink/20 bg-card px-3.5 font-body text-[13px] font-semibold text-ink transition hover:border-ink/40 hover:bg-white">
           {t(lang, "newDealShort")}
         </button>
       </div>
@@ -126,7 +126,7 @@ export function DealSheet({ deal, lang, onNewDeal }) {
       )}
       {/* A loan's amount in another currency ("USD 1,000,000") is kept as a term. */}
       {!generic && deal.terms?.length > 0 && (
-        <div className="mt-3 border-t border-dashed border-rule pt-2">
+        <div className="mt-3 border-t border-rule pt-3">
           <TermRows deal={{ ...deal, unclear: [] }} lang={lang} />
         </div>
       )}
@@ -144,31 +144,32 @@ export function hasTerms(deal) {
 export function Welcome({ lang, listening, working, speaking, level, engineLine, onToggle, onDetails, onDemo }) {
   const status = working ? t(lang, "thinking") : listening ? t(lang, "hearing") : t(lang, "idleHint");
   return (
-    <section aria-labelledby="how-title" className="flex flex-col items-center pt-8 text-center sm:pt-12">
+    <section aria-labelledby="how-title" className="flex flex-col items-center pt-6 text-center sm:pt-10">
       <VoiceOrb lang={lang} listening={listening} working={working} speaking={speaking} level={level} onToggle={onToggle} />
-      <p aria-live="polite" className="m-0 mt-8 font-serif text-[26px] italic leading-tight">{status}</p>
+      <p aria-live="polite" className="m-0 mt-7 font-serif text-[25px] italic leading-tight text-ink">{status}</p>
 
-      <div className="surface mt-8 w-full px-4 py-4 text-left motion-safe:animate-rise [animation-delay:120ms]">
+      <button type="button" className="btn-primary mt-5 !min-h-[56px] w-full text-[16px] motion-safe:animate-rise [animation-delay:120ms]" onClick={onToggle}>
+        <Icon name="mic" className="h-5 w-5" />{t(lang, listening ? "stop" : "start")}
+      </button>
+      <button type="button" className="btn-quiet mt-2.5 w-full motion-safe:animate-rise [animation-delay:170ms]" onClick={onDemo}>
+        <Icon name="play" className="h-[18px] w-[18px]" />{t(lang, "demoFirst")}
+      </button>
+
+      <div className="surface mt-6 w-full px-5 py-5 text-left motion-safe:animate-rise [animation-delay:220ms]">
         <h2 id="how-title" className="label m-0 text-ink">{t(lang, "howTitle")}</h2>
-        <ol className="m-0 mt-3 grid list-none gap-2.5 p-0">
+        <ol className="m-0 mt-4 grid list-none gap-3.5 p-0">
           {["step1", "step2", "step3"].map((key, i) => (
-            <li key={key} className="grid grid-cols-[1.75rem_1fr] items-start gap-2.5 text-[15px] leading-snug">
-              <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-lg bg-haldi/25 font-mono text-xs font-semibold text-ink">{i + 1}</span>
-              <span className="pt-0.5">{t(lang, key)}</span>
+            <li key={key} className="grid grid-cols-[1.75rem_1fr] items-start gap-3 text-[15px] leading-snug">
+              <span aria-hidden="true" className="grid h-7 w-7 place-items-center rounded-full bg-ink font-body text-[13px] font-semibold text-paper">{i + 1}</span>
+              <span className="pt-0.5 text-ink">{t(lang, key)}</span>
             </li>
           ))}
         </ol>
-        <div className="mt-4 rounded-xl bg-paper px-3.5 py-3">
+        <div className="mt-5 rounded-xl border border-rule bg-paper px-4 py-3.5">
           <p className="label m-0">{t(lang, "tryLine")}</p>
-          <q className="mt-1 block font-serif text-[22px] italic leading-tight">{t(lang, "tryExample")}</q>
+          <q className="mt-1.5 block font-serif text-[22px] italic leading-tight text-ink">{t(lang, "tryExample")}</q>
         </div>
       </div>
-      <button type="button" className="btn-primary mt-4 w-full motion-safe:animate-rise [animation-delay:160ms]" onClick={onToggle}>
-        <Icon name="mic" className="h-[18px] w-[18px]" />{t(lang, listening ? "stop" : "start")}
-      </button>
-      <button type="button" className="btn-quiet mt-3 w-full motion-safe:animate-rise [animation-delay:220ms]" onClick={onDemo}>
-        <Icon name="play" className="h-[18px] w-[18px]" />{t(lang, "demoFirst")}
-      </button>
     </section>
   );
 }
@@ -179,53 +180,60 @@ const BAR_SHAPE = [100, 46, 72, 46, 100]; // % of the full height
 const BAR_TIMING = [1.05, 0.8, 0.95, 0.72, 1.12]; // seconds: each bar keeps its own rhythm
 
 function LogoBars({ state, flip = false, small = false }) {
-  const colour = state === "speaking" ? "bg-haldi" : state === "listening" ? "bg-sindoor" : "bg-ink";
+  const colour = state === "speaking" ? "bg-haldi" : state === "listening" ? "bg-sindoor" : "bg-ink/70";
   return (
-    <span aria-hidden="true" className={cx("bars flex items-center", small ? "h-14" : "h-24", state !== "idle" && "is-active")} style={{ gap: "clamp(3px, 1.1vw, 6px)" }}>
+    <span aria-hidden="true" className={cx("bars flex items-center", small ? "h-9" : "h-20", state !== "idle" && "is-active")} style={{ gap: "clamp(3px, 1.1vw, 6px)" }}>
       {BAR_SHAPE.map((h, i) => {
         const k = flip ? BAR_SHAPE.length - 1 - i : i;
         return (
           <span key={i} className={cx("bars-bar rounded-full transition-colors duration-300", colour)}
-            style={{ width: small ? "clamp(5px, 1.5vw, 8px)" : "clamp(6px, 2.2vw, 11px)", height: `${BAR_SHAPE[k]}%`, animationDuration: `${BAR_TIMING[k] * (state === "idle" ? 2.3 : 0.75)}s`, animationDelay: `${-i * 0.23}s` }} />
+            style={{ width: small ? "clamp(4px, 1.1vw, 6px)" : "clamp(5px, 1.8vw, 9px)", height: `${BAR_SHAPE[k]}%`, animationDuration: `${BAR_TIMING[k] * (state === "idle" ? 2.3 : 0.75)}s`, animationDelay: `${-i * 0.23}s` }} />
         );
       })}
     </span>
   );
 }
 
-/** Birbal in the conversation view: smaller, same bars, reacting to who is talking. */
+/** Birbal in the conversation view: a compact voice bar, reacting to who is talking. */
 export function BirbalStage({ lang, listening, working, speaking, onToggle }) {
   const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   const key = listening ? "stop" : "start";
+  let status = t(lang, "idleHint");
+  if (speaking) status = t(lang, "speakingNow");
+  else if (working) status = t(lang, "thinking");
+  else if (listening) status = t(lang, "hearing");
   return (
-    <div className="relative flex items-center justify-center py-2" style={{ gap: "clamp(10px, 3vw, 22px)" }}>
-      <LogoBars state={state} small />
-      <div className="relative">
-        {(state === "speaking" || state === "listening") && [0, 0.7].map((d) => (
-          <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
-            className={cx("absolute inset-0 rounded-full border-2 motion-safe:animate-ripple", state === "speaking" ? "border-haldi" : "border-sindoor/50")} />
-        ))}
-        <button type="button" onClick={onToggle} aria-pressed={listening} aria-label={t(lang, key)}
-          className="relative block h-[92px] w-[92px] overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-float transition duration-300 hover:scale-[1.04] active:scale-95">
+    <div className="mt-3 flex items-center gap-3 rounded-2xl border border-rule bg-card p-2.5 pr-3 shadow-float">
+      <div className="relative flex-none">
+        {(state === "speaking" || state === "listening") && (
+          <span aria-hidden="true" className={cx("absolute inset-0 rounded-full border-2 motion-safe:animate-ripple", state === "speaking" ? "border-haldi" : "border-sindoor/50")} />
+        )}
+        <span className="relative block h-14 w-14 overflow-hidden rounded-full border-2 border-card bg-gradient-to-b from-haldi/40 to-card shadow-soft ring-1 ring-ink/10">
           <BirbalAvatar state={state} wave={false} />
-        </button>
-        <span aria-hidden="true" className="pointer-events-none absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full border-2 border-paper bg-sindoor text-paper shadow-soft">
-          <Icon name={listening ? "stop" : "mic"} className="h-4 w-4" />
         </span>
       </div>
-      <LogoBars state={state} flip small />
+      <div className="min-w-0 flex-1">
+        <p aria-live="polite" className="m-0 truncate font-serif text-[19px] italic leading-tight text-ink">{status}</p>
+        <LogoBars state={state} small />
+      </div>
+      <button type="button" onClick={onToggle} aria-pressed={listening} aria-label={t(lang, key)}
+        className={cx("inline-flex min-h-[44px] flex-none items-center gap-2 rounded-full px-4 font-body text-[14px] font-semibold transition active:scale-95",
+          listening ? "bg-sindoor text-paper hover:bg-ledger" : "bg-ink text-paper hover:bg-[#30387A]")}>
+        <Icon name={listening ? "stop" : "mic"} className="h-4 w-4" />
+        <span className="hidden min-[400px]:inline">{t(lang, key)}</span>
+      </button>
     </div>
   );
 }
 
-/** The big voice button: Birbal himself, with the logo bars moving on both sides. */
+/** The voice button: Birbal himself, with the logo bars moving on both sides. */
 export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }) {
   const key = listening ? "stop" : "start";
   const sub = en(lang, key);
   const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   return (
     <div className="relative flex w-full items-center justify-center" style={{ gap: "clamp(10px, 3vw, 28px)" }}>
-      <span aria-hidden="true" className="absolute h-56 w-56 rounded-full bg-haldi/25 blur-2xl motion-safe:animate-glow" />
+      <span aria-hidden="true" className="absolute h-52 w-52 rounded-full bg-haldi/25 blur-2xl motion-safe:animate-glow" />
       <div className="relative"><LogoBars state={state} /></div>
       <div className="relative">
         {state !== "idle" && state !== "working" && [0, 0.7].map((d) => (
@@ -234,13 +242,9 @@ export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }
         ))}
         <button type="button" onClick={onToggle} aria-pressed={listening}
           aria-label={sub ? `${t(lang, key)} / ${sub}` : t(lang, key)}
-          className="relative block h-40 w-40 overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95 sm:h-44 sm:w-44">
+          className="relative block h-36 w-36 overflow-hidden rounded-full border-[5px] border-card bg-gradient-to-b from-haldi/40 to-card shadow-lift ring-1 ring-ink/10 transition duration-300 ease-out hover:scale-[1.03] active:scale-95 sm:h-40 sm:w-40">
           <BirbalAvatar state={state} />
         </button>
-        <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-sindoor px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-paper shadow-soft">
-          {!listening && <Icon name="up" className="h-3.5 w-3.5 motion-safe:animate-bounce" />}
-          {listening ? t(lang, "stop") : t(lang, "orbStart")}
-        </span>
       </div>
       <div className="relative"><LogoBars state={state} flip /></div>
     </div>
@@ -260,7 +264,7 @@ export function CardsSheet({ lang, deal, cards, onNewDeal, onTap, onPlay, openFp
       className="fixed inset-0 z-30 overflow-y-auto bg-paper motion-safe:animate-heard-in">
       <div className="mx-auto w-full max-w-[640px] px-4 pb-10">
         <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between gap-3 border-b border-rule/70 bg-paper/90 px-4 py-3 backdrop-blur-md">
-          <h2 id="all-cards-title" className="poster m-0 text-[30px]">{t(lang, "allCards")}</h2>
+          <h2 id="all-cards-title" className="poster m-0 text-[28px]">{t(lang, "allCards")}</h2>
           <button type="button" className="btn-quiet" onClick={onClose}>
             <Icon name="close" className="h-4 w-4" />{t(lang, "close")}
           </button>
@@ -304,13 +308,13 @@ export function Conversation({ entries, lang }) {
 
   return (
     <section aria-labelledby="talk-title" className="mt-1 flex min-h-[140px] flex-1 flex-col">
-      <h2 id="talk-title" className="label m-0 pb-1.5 text-ink">{t(lang, "conversation")}</h2>
+      <h2 id="talk-title" className="label m-0 pb-2 text-ink">{t(lang, "conversation")}</h2>
       <div className="relative min-h-0 flex-1">
         <div ref={box} onScroll={onScroll} aria-live="polite" tabIndex={0}
-          className="ruled h-full overflow-y-auto overscroll-contain border-t border-rule pr-1 [background-attachment:local]">
+          className="h-full space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-rule bg-card/70 p-3.5 text-[16px] leading-relaxed">
           {entries.map((entry) => (entry.kind === "birbal" ? (
-            <p key={entry.id} className="m-0 border-l-[3px] border-sindoor pl-2.5 font-serif text-lg italic text-ink">
-              <span className="label mr-1.5 not-italic text-sindoor">Birbal</span>{entry.text}
+            <p key={entry.id} className="m-0 rounded-xl bg-haldi/15 px-3 py-2 font-serif text-[18px] italic leading-snug text-ink">
+              <span className="label mr-2 not-italic text-ledger">Birbal</span>{entry.text}
             </p>
           ) : (
             <TranscriptLine key={entry.id} line={entry} />
@@ -318,7 +322,7 @@ export function Conversation({ entries, lang }) {
         </div>
         {away && (
           <button type="button" onClick={toLatest} aria-label={t(lang, "latest")}
-            className="absolute bottom-2 right-2 inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-ink px-3.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-paper shadow-pin motion-safe:animate-rise">
+            className="absolute bottom-3 right-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-ink px-4 font-body text-[13px] font-semibold text-paper shadow-lift motion-safe:animate-rise">
             <Icon name="down" className="h-4 w-4" />{t(lang, "latest")}
           </button>
         )}
@@ -417,7 +421,7 @@ export function engineSummary(config, failedEngines, voiceFailed) {
 
 export function DetailsSheet({ lang, summary, latency, onClose, children }) {
   const row = (label, value) => (
-    <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-rule py-2.5 last:border-b-0">
+    <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-rule/70 py-3 last:border-b-0">
       <dt className="label self-center">{label}</dt>
       <dd className="m-0 font-semibold">{value}</dd>
     </div>
@@ -426,9 +430,9 @@ export function DetailsSheet({ lang, summary, latency, onClose, children }) {
     <div role="dialog" aria-modal="true" aria-labelledby="details-title"
       className="fixed inset-0 z-20 flex items-end justify-center bg-ink/40 backdrop-blur-[3px] motion-safe:animate-heard-in lg:items-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="max-h-[90dvh] w-full max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise lg:rounded-3xl">
+      <div className="max-h-[90dvh] w-full max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-6 shadow-lift motion-safe:animate-rise lg:rounded-3xl">
         <div className="flex items-center justify-between">
-          <h2 id="details-title" className="poster m-0 text-2xl">{t(lang, "detailsTitle")}</h2>
+          <h2 id="details-title" className="poster m-0 text-[26px]">{t(lang, "detailsTitle")}</h2>
           <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>
         </div>
         <dl className="m-0 mt-3">

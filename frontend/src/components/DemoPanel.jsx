@@ -27,13 +27,13 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
                  lg:inset-x-auto lg:bottom-auto lg:top-6 lg:mx-0 lg:my-6 lg:max-h-[calc(100dvh-48px)] lg:w-[340px] lg:flex-none lg:self-start lg:rounded-3xl lg:sticky"
     >
       <div className="flex items-center justify-between">
-        <h2 id="demo-title" className="poster m-0 text-[24px] lg:text-[30px]">{t(lang, "tryDemo")}</h2>
+        <h2 id="demo-title" className="poster m-0 text-[24px] lg:text-[28px]">{t(lang, "tryDemo")}</h2>
         <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>
       </div>
 
       <h3 className="label m-0 mt-4 text-ink">{t(lang, "playDeal")}</h3>
-      <p className="m-0 mt-1 font-serif text-[15px] italic leading-snug text-ink-soft lg:text-base">{t(lang, "playDealHint")}</p>
-      <ul className="my-2 grid list-none gap-1.5 p-0">
+      <p className="m-0 mt-1 font-serif text-[16px] italic leading-snug text-ink-soft">{t(lang, "playDealHint")}</p>
+      <ul className="my-3 grid list-none gap-2 p-0">
         {samples.map((sample) => {
           const locked = !!sample.needs_ai && !aiReady;
           return (
@@ -42,17 +42,17 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
               type="button"
               disabled={locked}
               onClick={() => onPlay(sample)}
-              className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:hover:bg-paper disabled:hover:text-ink lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
+              className="group flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-rule bg-card px-3 py-2 text-left font-body text-[15px] font-semibold leading-snug text-ink shadow-soft transition duration-200 hover:border-ink/30 hover:bg-white hover:shadow-float disabled:cursor-not-allowed disabled:hover:border-rule disabled:hover:bg-card disabled:hover:shadow-soft lg:text-base"
             >
               {/* Locked: only the play icon and the title dim; the reason stays at full contrast. */}
-              <span aria-hidden="true" className={"grid h-7 w-7 flex-none place-items-center rounded-full bg-sindoor lg:h-8 lg:w-8" + (locked ? " opacity-60" : "")}>
+              <span aria-hidden="true" className={"grid h-8 w-8 flex-none place-items-center rounded-full bg-ink" + (locked ? " opacity-60" : "")}>
                 <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
               </span>
               <span className="flex-1">
                 <span className={locked ? "opacity-60" : undefined}>{sample.title}</span>
                 {locked && <span className="mt-0.5 block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, kindsOff ? "kindsOff" : "needsAiKind")}</span>}
               </span>
-              <span className="flex-none font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-ink-soft lg:text-[11px] lg:tracking-[0.1em] group-hover:text-paper/75">{label(sample.lang)}</span>
+              <span className="flex-none rounded-full bg-paper px-2.5 py-1 font-body text-[11px] font-semibold text-ink-soft">{label(sample.lang)}</span>
             </button>
           </li>
           );
@@ -72,7 +72,7 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
       )}
 
       <form
-        className="mt-3.5 grid gap-1.5"
+        className="mt-4 grid gap-2 border-t border-rule pt-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (text.trim()) onType(text.trim());
@@ -89,7 +89,7 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
             maxLength={500}
             autoComplete="off"
             placeholder={t("en", "typePlaceholder")}
-            className="min-h-tap w-0 min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-base text-ink lg:w-auto"
+            className="min-h-tap w-0 min-w-0 flex-1 rounded-xl border border-rule bg-white px-4 font-body text-base text-ink placeholder:text-ink-soft/70 focus:border-ink lg:w-auto"
           />
           <button type="submit" className="btn-primary flex-none">{t(lang, "send")}</button>
         </div>

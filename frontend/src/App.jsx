@@ -714,12 +714,14 @@ export default function App() {
   return (
     <>
       {/* The app is the page: no frame, straight on the grid. From 900 px the demo sits at its right. */}
-      <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:gap-10 lg:px-8">
-      <div className="flex h-dvh w-full max-w-[640px] flex-1 flex-col">
+      <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:items-center lg:gap-12 lg:px-8">
+      <div className="relative flex h-dvh w-full max-w-[640px] flex-1 flex-col bg-paper lg:h-[min(860px,calc(100dvh-32px))] lg:w-[412px] lg:flex-none lg:overflow-hidden lg:rounded-[46px] lg:border-[10px] lg:border-[#12163A] lg:shadow-[0_30px_80px_-20px_rgba(18,22,58,0.55)]">
+        {/* The phone's camera island, drawn only when the app sits in a frame on a laptop. */}
+        <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-2 z-20 hidden h-[22px] w-[84px] -translate-x-1/2 rounded-full bg-[#12163A] lg:block" />
         <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-4 lg:px-2">
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-6">
           {screen === "live" ? (
             <section aria-label={t(ui, "tabDeal")} className={started ? "flex min-h-0 flex-1 flex-col" : ""}>
               <EarbudChip lang={ui} earbud={earbud} onEnable={() => earbudRef.current.arm()} />
@@ -741,16 +743,16 @@ export default function App() {
                       {replyCard("live")}
                       {receiptButton && (
                         <button type="button"
-                          className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
+                          className="mt-5 flex w-full items-center gap-3 rounded-2xl bg-ink px-5 py-4 text-left text-paper shadow-lift transition hover:bg-[#30387A] active:scale-[0.99]"
                           onClick={() => sendControl({ type: "receipt" })}>
                           <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
-                          <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
+                          <span aria-hidden="true" className="ml-auto grid h-8 w-8 flex-none place-items-center rounded-full bg-haldi text-ink"><Icon name="plus" className="h-4 w-4" /></span>
                         </button>
                       )}
                     </div>
                     {cards.length > 0 && (
                       <button type="button" onClick={() => setAllOpen(true)}
-                        className="group absolute -bottom-1 right-2 z-10 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-ink pl-3.5 pr-2 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-paper shadow-pin transition duration-200 hover:-translate-y-0.5 hover:shadow-lift active:scale-95 motion-safe:animate-rise">
+                        className="group absolute -bottom-1 right-2 z-10 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-ink pl-4 pr-2 font-body text-[13px] font-semibold text-paper shadow-lift transition duration-200 hover:-translate-y-0.5 active:scale-95 motion-safe:animate-rise">
                         <Icon name="grid" className="h-4 w-4 transition-transform duration-200 group-hover:rotate-90" />
                         {t(ui, "viewAll")}
                         <span key={cards.length} className="grid h-7 min-w-[28px] place-items-center rounded-full bg-haldi px-1.5 text-ink motion-safe:animate-figure-in">{cards.length}</span>
@@ -774,7 +776,7 @@ export default function App() {
           )}
         </main>
 
-        <div className="sticky bottom-0 z-[5] border-t border-rule/70 bg-paper/85 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:bottom-4 lg:mb-4 lg:rounded-3xl lg:border lg:border-rule lg:bg-paper/90 lg:shadow-float">
+        <div className="relative z-[5] flex-none border-t border-rule/70 bg-card/95 pb-[max(0px,env(safe-area-inset-bottom))] backdrop-blur-md">
           {/* The listen dock is switched off: Birbal at the top is the start / stop button now.
           {screen === "live" && started && (
             <ListenDock
@@ -790,7 +792,7 @@ export default function App() {
           )}
           */}
           {playing && <DemoBar lang={ui} paused={paused} onPause={togglePause} onStop={stopDemo} />}
-          <div className="px-2 pt-2"><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
+          <div><Tabs lang={ui} screen={screen} demoOpen={demoOpen} onScreen={goScreen}
             onNewDeal={() => { stopDemo(); newDeal(); goScreen("live"); }}
             onDemo={() => setDemoOpen(!demoOpen)} /></div>
         </div>

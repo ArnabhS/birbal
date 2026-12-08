@@ -49,7 +49,7 @@ export default {
       maxWidth: { column: "480px" },
       borderRadius: { DEFAULT: "10px" },
       boxShadow: {
-        pin: "4px 5px 0 0 rgba(34, 40, 90, 0.14)",   // a card pinned flat to the page
+        pin: "0 1px 2px rgba(34, 40, 90, 0.06), 0 8px 20px -10px rgba(34, 40, 90, 0.22)",   // a card resting on the page
         float: "0 1px 2px rgba(34, 40, 90, 0.06), 0 8px 24px -12px rgba(34, 40, 90, 0.22)",
         soft: "0 1px 2px rgba(34, 40, 90, 0.06)",
         lift: "0 18px 40px -18px rgba(34, 40, 90, 0.35)",
@@ -62,13 +62,13 @@ export default {
           to: { opacity: "1", transform: "none" },
         },
         "card-in": {
-          from: { opacity: "0", transform: "translateY(18px) rotate(-3deg)" },
-          to: { opacity: "1", transform: "rotate(-1.2deg)" },
+          from: { opacity: "0", transform: "translateY(14px)" },
+          to: { opacity: "1", transform: "none" },
         },
         "bar-grow": { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
         "stamp-in": {
-          from: { opacity: "0", transform: "scale(1.7) rotate(-12deg)" },
-          to: { opacity: "1", transform: "scale(1) rotate(-4deg)" },
+          from: { opacity: "0", transform: "scale(1.25)" },
+          to: { opacity: "1", transform: "none" },
         },
         "speak-glow": {
           "0%,100%": { boxShadow: "0 0 0 3px rgba(230,176,75,.55), 0 0 18px 3px rgba(230,176,75,.30)" },
