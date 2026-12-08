@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .adapters import phone_twilio, tts_elevenlabs
+from .adapters import phone_twilio, stt_elevenlabs, tts_elevenlabs
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ def _int_env(name: str, default: int) -> int:
 
 
 def settings() -> Settings:
-    return Settings(daily_calls=_int_env("PHONE_DAILY_CALLS", 10),
+    return Settings(daily_calls=_int_env("PHONE_DAILY_CALLS", 5),
                     daily_minutes=_int_env("PHONE_DAILY_MINUTES", 30),
                     max_minutes=_int_env("PHONE_MAX_MINUTES", 10))
 
@@ -45,7 +45,7 @@ def status(public_base: str) -> dict:
         reason = "turned off"
     elif not phone_twilio.configured():
         reason = "key not set"
-    elif not tts_elevenlabs.configured():
+    elif not (tts_elevenlabs.configured() and stt_elevenlabs.configured()):
         reason = "voice key not set"
     elif not allowed_numbers():
         reason = "no allowed numbers"

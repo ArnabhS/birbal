@@ -27,6 +27,7 @@ def set_everything(monkeypatch, switch="on"):
     set_twilio(monkeypatch)
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-fake")
     monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_v4_turbo")
+    monkeypatch.setenv("ELEVENLABS_STT_MODEL", "scribe_v3_live")
     monkeypatch.setenv("PHONE_ALLOWED_NUMBERS", ALLOWED)
 
 
@@ -47,6 +48,8 @@ def test_status_reasons_in_order(monkeypatch):
     assert phone.status(https) == {"enabled": False, "reason": "voice key not set"}
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-fake")
     monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_v4_turbo")
+    assert phone.status(https) == {"enabled": False, "reason": "voice key not set"}  # STT model missing
+    monkeypatch.setenv("ELEVENLABS_STT_MODEL", "scribe_v3_live")
     assert phone.status(https) == {"enabled": False, "reason": "no allowed numbers"}
     monkeypatch.setenv("PHONE_ALLOWED_NUMBERS", ALLOWED)
     assert phone.status("http://localhost:3000") == {"enabled": False, "reason": "needs public https address"}
@@ -61,7 +64,7 @@ def test_switch_off_wins_over_everything(monkeypatch):
 
 def test_settings_defaults_and_bad_values(monkeypatch):
     s = phone.settings()
-    assert (s.daily_calls, s.daily_minutes, s.max_minutes, s.quiet_hangup_s, s.ticket_s) == (10, 30, 10, 180, 120)
+    assert (s.daily_calls, s.daily_minutes, s.max_minutes, s.quiet_hangup_s, s.ticket_s) == (5, 30, 10, 180, 120)
     monkeypatch.setenv("PHONE_DAILY_CALLS", "3")
     monkeypatch.setenv("PHONE_DAILY_MINUTES", "abc")
     monkeypatch.setenv("PHONE_MAX_MINUTES", "")
