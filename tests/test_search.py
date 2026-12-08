@@ -88,7 +88,7 @@ def test_with_a_key_the_tool_is_offered_and_config_says_on(fresh_store, with_sea
 def test_the_prompt_line_keeps_the_empty_deal_prompt_short(with_search):
     prompt = agent.system_prompt(session())
     assert "Search the web only for general facts you can't know" in prompt
-    assert len(prompt) < 1100
+    assert len(prompt) < 1500  # 1,100 before the suggestion line (8 Dec 2026)
 
 
 # --- the query that leaves ----------------------------------------------------------------
@@ -763,7 +763,7 @@ def test_the_query_loses_names_emails_links_and_phones(query, deal, expected):
 
 def test_the_prompt_and_tool_say_never_people_or_places(fresh_store, with_search):
     prompt = agent.system_prompt(session())
-    assert "never a person's or place's name" in prompt and len(prompt) < 1100
+    assert "never a person's or place's name" in prompt and len(prompt) < 1500
     doc = tools_for(session(), fresh_store, HEARD)["web_search"].description
     assert "person" in doc and "place" in doc and "user's details" in doc
 
@@ -885,3 +885,58 @@ def test_a_point_before_a_web_number_is_fine_only_after_a_currency(fresh_store, 
                                      "expression": "fee * 2", "inputs": {"fee": value},
                                      "sources": {"fee": quote}})
     assert (out == {"shown": True}) is ok, out
+
+
+# --- telling the person before a search, and a suggestion when asked ----------------------
+
+
+def test_birbal_says_it_is_searching_before_the_search_runs(fresh_store, with_search, monkeypatch):
+    order = []
+
+    def search(q):
+        order.append("searched")
+        return [RESULT]
+
+    monkeypatch.setattr(search_tavily, "search", search)
+    model = ScriptedModel(script=[
+        tool_call("web_search", {"query": "personal loan interest rate today"}),
+        AIMessage(content="Bank se poochh lijiye. Aakhri faisla aapka hai."),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+
+    async def run():
+        out = []
+        async for e in agent.stream_answer(session(lang="hi-Latn"), "yeh loan lena chahiye?", fresh_store):
+            out.append(e)
+            if e["type"] == "ask_sentence" and not order:
+                order.append("told")
+        return out
+
+    events = asyncio.run(run())
+    assert order == ["told", "searched"]
+    spoken = [e["speak"] for e in events if e["type"] == "ask_sentence"]
+    assert spoken[0] == "Zara rukiye, main search karke abhi batata hoon."  # no fixed time
+    assert "Aakhri faisla aapka hai." in spoken
+    # The notice is not part of the answer, and doesn't silence it.
+    assert events[-1]["text"] == "Bank se poochh lijiye. Aakhri faisla aapka hai."
+
+
+def test_the_search_notice_is_said_once_per_phrase(fresh_store, with_search, monkeypatch):
+    monkeypatch.setattr(search_tavily, "search", lambda q: [RESULT])
+    model = ScriptedModel(script=[
+        tool_call("web_search", {"query": "gold loan rate today"}),
+        tool_call("web_search", {"query": "bank gold loan rate"}, call_id="call_2"),
+        AIMessage(content=""),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    events = collect(session(lang="en"), "should I take it?", fresh_store)
+    spoken = [e["speak"] for e in events if e["type"] == "ask_sentence"]
+    assert spoken == ["One moment, let me search and tell you what I find."]
+
+
+def test_when_asked_the_prompt_allows_a_suggestion_that_leaves_the_decision_to_them(with_search):
+    prompt = agent.system_prompt(session())
+    assert "Never advise taking or refusing the deal unless they ask" in prompt
+    assert "web_search" in prompt and "decision is theirs" in prompt
+    assert "government scheme" in prompt and "only as an option" in prompt
+    assert not re.search(r"\d", prompt.split("Deal so far")[0])  # the example has no numbers

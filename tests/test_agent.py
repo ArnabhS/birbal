@@ -231,7 +231,7 @@ def test_yes_with_nothing_waiting_shows_nothing(fresh_store, monkeypatch):
 def test_prompt_is_short_and_says_what_is_awaited():
     session = session_with_deal()
     prompt = agent.system_prompt(session)
-    assert len(prompt) < 1100 and "Waiting" not in prompt
+    assert len(prompt) < 1300 and "Waiting" not in prompt  # 1,100 before the suggestion line
     assert "money conversation" in prompt and "loan deal" not in prompt
     session["memory"]["flow"] = {"terms": {}, "fingerprint": "0" * 64}
     assert "Waiting for: the user to tap three times to confirm the receipt read back." \
@@ -1544,7 +1544,7 @@ def test_prompt_names_results_with_labels_and_open_questions():
     assert '"results": {"post_money": "Post-money valuation", "kept": "kept"}' in prompt
     assert '"unclear": ["basis"]' in prompt
     assert "11000000" not in prompt and "72" not in prompt and "pre or post" not in prompt
-    assert len(agent.system_prompt(_gen_session())) < 1100
+    assert len(agent.system_prompt(_gen_session())) < 1250
 
 
 def test_unverified_results_stay_unverified_and_out_of_the_heard_pool(fresh_store):
