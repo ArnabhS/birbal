@@ -102,7 +102,7 @@ def feature_config(public_base: str = "") -> dict:
         # The agent's web_search tool (Tavily), offered only with TAVILY_API_KEY.
         "search": {"enabled": search_tavily.configured()},
         # The "Call my phone" button: enabled, or the reason it is not.
-        "phone": phone.status(public_base),
+        "phone": phone.status(),
     }
 
 
@@ -382,19 +382,27 @@ _call_address_limiter = stt_wispr.RateLimiter(limit=3, window=600, global_limit=
 _call_owner_limiter = stt_wispr.RateLimiter(limit=3, window=600, global_limit=None, evict_when_full=True)
 
 
+_call_watches: set[asyncio.Task] = set()
+
+
 async def watch_unconnected(ticket: str) -> None:
     """If the phone never connects its audio, free the browser and tell its screen."""
     await asyncio.sleep(phone.settings().ticket_s)
-    owner = phone.calls.cancel(ticket)
+    sid = phone.calls.sid_of(ticket)
+    owner = phone.calls.cancel(ticket, charge=phone.settings().ticket_s)
     if owner:
+        if sid:  # hang up so a phone that rings late is not billed and does not connect
+            try:
+                await asyncio.to_thread(phone_twilio.end_call, sid)
+            except phone_twilio.Unavailable:
+                pass
         obs.event("phone.call", placed=False, reason="not connected")
         signing.notify(owner, {"type": "call_ended", "reason": "not_connected", "via": "phone"})
 
 
 @app.post("/api/call")
 async def place_call(request: Request) -> JSONResponse:
-    base = signing.public_base(request.headers, str(request.base_url))
-    state = phone.status(base)
+    state = phone.status()
     if not state["enabled"]:
         return JSONResponse({"error": state["reason"]}, status_code=503)
     owner = owner_for(request.cookies.get(OWNER_COOKIE, ""))
@@ -406,13 +414,16 @@ async def place_call(request: Request) -> JSONResponse:
     try:
         body = await request.json()
         number = phone_twilio.normalise_number(str(body.get("phone", "")))
-        lang = str(body.get("lang") or "hi-Latn")[:12]
+        lang = str(body.get("lang") or "")
+        if lang != "auto" and not _LANG_CODE.match(lang):
+            lang = "hi-Latn"
     except (ValueError, AttributeError, TypeError):
         number, lang = None, "hi-Latn"
     if number is None or number not in phone.allowed_numbers():
         obs.event("phone.call", placed=False, reason="number not allowed")
         return JSONResponse({"error": "number not allowed"}, status_code=400)
     try:
+        base = signing.public_base(request.headers, str(request.base_url))  # for the screen's links
         ticket = phone.calls.issue(owner, lang, base)
     except phone.CallRefused as refused:
         obs.event("phone.call", placed=False, reason=refused.reason)
@@ -421,14 +432,16 @@ async def place_call(request: Request) -> JSONResponse:
     try:
         sid = await asyncio.to_thread(
             phone_twilio.create_call, number,
-            phone_twilio.twiml(phone.stream_url(base), ticket), phone.settings().max_minutes * 60)
+            phone_twilio.twiml(phone.stream_url(signing.public_https_base()), ticket), phone.settings().max_minutes * 60)
     except phone_twilio.Unavailable:
         phone.calls.cancel(ticket)
         obs.event("phone.call", placed=False, reason="call failed")
         return JSONResponse({"error": "call failed"}, status_code=502)
     phone.calls.attach_sid(ticket, sid)
     obs.event("phone.call", placed=True, reason="")
-    asyncio.create_task(watch_unconnected(ticket))
+    task = asyncio.create_task(watch_unconnected(ticket))
+    _call_watches.add(task)  # the loop keeps only a weak reference
+    task.add_done_callback(_call_watches.discard)
     return JSONResponse({"status": "calling"})
 
 

@@ -40,26 +40,28 @@ def test_normalise_number_shapes():
 
 
 def test_status_reasons_in_order(monkeypatch):
-    https = "https://x.example"
-    assert phone.status(https) == {"enabled": False, "reason": "turned off"}
+    assert phone.status() == {"enabled": False, "reason": "turned off"}
     monkeypatch.setenv("PHONE_CALLS", "on")
-    assert phone.status(https) == {"enabled": False, "reason": "key not set"}
+    assert phone.status() == {"enabled": False, "reason": "key not set"}
     set_twilio(monkeypatch)
-    assert phone.status(https) == {"enabled": False, "reason": "voice key not set"}
+    assert phone.status() == {"enabled": False, "reason": "voice key not set"}
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-fake")
     monkeypatch.setenv("ELEVENLABS_MODEL", "eleven_v4_turbo")
-    assert phone.status(https) == {"enabled": False, "reason": "voice key not set"}  # STT model missing
+    assert phone.status() == {"enabled": False, "reason": "voice key not set"}  # STT model missing
     monkeypatch.setenv("ELEVENLABS_STT_MODEL", "scribe_v3_live")
-    assert phone.status(https) == {"enabled": False, "reason": "no allowed numbers"}
+    assert phone.status() == {"enabled": False, "reason": "no allowed numbers"}
     monkeypatch.setenv("PHONE_ALLOWED_NUMBERS", ALLOWED)
-    assert phone.status("http://localhost:3000") == {"enabled": False, "reason": "needs public https address"}
-    assert phone.status("") == {"enabled": False, "reason": "needs public https address"}
-    assert phone.status(https) == {"enabled": True, "reason": None}
+    assert phone.status() == {"enabled": False, "reason": "needs public https address"}
+    monkeypatch.setenv("PUBLIC_URL", "http://localhost:3000")
+    assert phone.status() == {"enabled": False, "reason": "needs public https address"}
+    monkeypatch.setenv("PUBLIC_URL", "https://x.example")
+    assert phone.status() == {"enabled": True, "reason": None}
 
 
 def test_switch_off_wins_over_everything(monkeypatch):
     set_everything(monkeypatch, switch="off")
-    assert phone.status("https://x.example") == {"enabled": False, "reason": "turned off"}
+    monkeypatch.setenv("PUBLIC_URL", "https://x.example")
+    assert phone.status() == {"enabled": False, "reason": "turned off"}
 
 
 def test_settings_defaults_and_bad_values(monkeypatch):
@@ -253,8 +255,8 @@ def test_rate_limit_three_per_ten_minutes(on_client, fake_twilio):
     codes = []
     for _ in range(4):
         codes.append(on_client.post("/api/call", json={"phone": ALLOWED}))
-        phone.calls.ended(owner_of(on_client), 1)  # free the lock so only the limiter says no
-        phone.calls.tickets.clear()
+        for t in list(phone.calls.tickets):  # free the lock so only the limiter says no
+            phone.calls.cancel(t)
     assert [r.status_code for r in codes] == [200, 200, 200, 429]
     assert codes[3].json() == {"error": "try again later"}
 
@@ -298,8 +300,115 @@ def test_unconnected_call_tells_the_screen(on_client, fake_twilio, monkeypatch):
     assert not phone.calls.live(owner_of(on_client))
 
 
-def test_number_never_logged(on_client, fake_twilio, caplog):
+def test_number_never_logged(on_client, fake_twilio, caplog, monkeypatch):
+    from backend import obs
+    events = []
+    monkeypatch.setattr(obs._logger, "info", lambda msg: events.append(msg))
     with caplog.at_level(logging.DEBUG):
         on_client.post("/api/call", json={"phone": "98765 43210"})
         on_client.post("/api/call", json={"phone": "9999943210"})
-    assert "9876543210" not in caplog.text and "43210" not in caplog.text
+    logged = "\n".join(events) + caplog.text
+    assert any("phone.call" in e and "placed=True" in e for e in events)
+    assert any("phone.call" in e and "placed=False" in e for e in events)
+    assert "9876543210" not in logged and "43210" not in logged
+
+
+def test_attach_sid_after_redeem_keeps_the_sid():
+    reg = phone.CallRegistry()
+    t = reg.issue("o1", "en", "https://h")
+    assert reg.redeem(t) is not None  # the stream got there first
+    reg.attach_sid(t, "CA9")
+    assert reg.connected["o1"].call_sid == "CA9"
+
+
+def test_stale_connected_call_frees_the_owner_but_keeps_its_reservation():
+    now = [0.0]
+    reg = phone.CallRegistry(clock=lambda: now[0])
+    reg.redeem(reg.issue("o1", "en", "https://h"))
+    now[0] += 10 * 60 + 59
+    assert reg.live("o1")
+    now[0] += 2
+    assert not reg.live("o1")
+    assert reg.seconds_today == 600  # not refunded
+    reg.issue("o1", "en", "https://h")
+
+
+def test_one_live_call_on_the_whole_server():
+    reg = phone.CallRegistry()
+    reg.issue("o1", "en", "https://h")
+    with pytest.raises(phone.CallRefused) as err:
+        reg.issue("o2", "en", "https://h")
+    assert err.value.reason == "call already on"
+
+
+def test_forged_second_owner_gets_409(on_client, fake_twilio):
+    assert on_client.post("/api/call", json={"phone": ALLOWED}).status_code == 200
+    other = TestClient(app)
+    other.cookies.set("birbal_owner", "forged-owner-id-0123456789abcdef")
+    r = other.post("/api/call", json={"phone": ALLOWED})
+    assert r.status_code == 409 and r.json() == {"error": "call already on"}
+
+
+def test_forged_host_never_chooses_the_stream_url(monkeypatch, fake_twilio):
+    import backend.main as main
+    set_everything(monkeypatch)
+    monkeypatch.setattr(phone, "calls", phone.CallRegistry())
+    client = TestClient(app)
+    client.get("/")
+    r = client.post("/api/call", json={"phone": ALLOWED}, headers={"Host": "evil.example"})
+    assert r.status_code == 503 and r.json() == {"error": "needs public https address"}
+    monkeypatch.setenv("PUBLIC_URL", "https://x.example")
+    r = client.post("/api/call", json={"phone": ALLOWED}, headers={"Host": "evil.example"})
+    assert r.status_code == 200
+    twiml_text = fake_twilio.calls[0][1]
+    assert "wss://x.example/phone/stream" in twiml_text and "evil" not in twiml_text
+
+
+def test_minutes_are_reserved_up_front_and_refunded():
+    reg = phone.CallRegistry()
+    t = reg.issue("o1", "en", "https://h")
+    assert reg.seconds_today == 600
+    reg.redeem(t)
+    reg.ended("o1", 100)
+    assert reg.seconds_today == 100
+    reg.redeem(reg.issue("o1", "en", "https://h"))
+    reg.ended("o1", 900)  # never below what was really used
+    assert reg.seconds_today == 1000
+    # 30 minutes a day: another 10 reserved would pass 1800 only after 1000+600 > 1800? no: fits
+    reg.cancel(reg.issue("o1", "en", "https://h"))
+    assert reg.seconds_today == 1000
+    reg.issue("o1", "en", "https://h")  # 1600 reserved
+    with pytest.raises(phone.CallRefused) as err:
+        reg.issue("o2", "en", "https://h")
+    assert err.value.reason in ("call already on", "daily minutes used")
+
+
+def test_reservation_refuses_when_a_full_call_would_pass_the_cap():
+    reg = phone.CallRegistry()
+    reg.ended("o0", 25 * 60)  # 25 minutes used; 10 more could pass 30
+    with pytest.raises(phone.CallRefused) as err:
+        reg.issue("o1", "en", "https://h")
+    assert err.value.reason == "daily minutes used"
+
+
+def test_unconnected_ticket_is_hung_up_and_charged_ticket_s(on_client, monkeypatch):
+    ended = []
+
+    class T:
+        def create_call(self, *a, **k): return "CA7"
+    monkeypatch.setattr(phone_twilio, "create_call", T().create_call)
+    monkeypatch.setattr(phone_twilio, "end_call", lambda sid, client=None: ended.append(sid))
+    monkeypatch.setattr(phone, "settings", lambda: phone.Settings(5, 30, 10, 180, 0.05))
+    with on_client, on_client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        assert on_client.post("/api/call", json={"phone": ALLOWED}).status_code == 200
+        ws.receive_json()
+    assert ended == ["CA7"]
+    assert phone.calls.seconds_today == pytest.approx(0.05)
+
+
+def test_bad_lang_falls_back(on_client, fake_twilio):
+    on_client.post("/api/call", json={"phone": ALLOWED, "lang": "x<script>"})
+    (t,) = phone.calls.tickets.values()
+    assert t.lang == "hi-Latn"

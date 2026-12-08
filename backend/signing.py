@@ -99,6 +99,13 @@ def public_url_invalid() -> bool:
     return bool(os.environ.get("PUBLIC_URL", "").strip()) and not _public_url()
 
 
+def public_https_base() -> str:
+    """The configured PUBLIC_URL when it is usable and https, else "". Never built from a
+    request: the phone line's audio stream goes only where the operator said."""
+    url = _public_url()
+    return url if url.startswith("https://") else ""
+
+
 def _proxy_hops() -> int:
     try:
         return max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "0") or 0))

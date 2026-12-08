@@ -11,6 +11,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from . import signing
 from .adapters import phone_twilio, stt_elevenlabs, tts_elevenlabs
 
 
@@ -43,7 +44,7 @@ def allowed_numbers() -> set[str]:
     return {n for n in numbers if n}
 
 
-def status(public_base: str) -> dict:
+def status() -> dict:
     """Whether the call button works, and if not, why (the first reason that applies)."""
     if os.environ.get("PHONE_CALLS", "").strip().lower() != "on":
         reason = "turned off"
@@ -53,7 +54,7 @@ def status(public_base: str) -> dict:
         reason = "voice key not set"
     elif not allowed_numbers():
         reason = "no allowed numbers"
-    elif not public_base.startswith("https://"):
+    elif not signing.public_https_base():
         reason = "needs public https address"
     else:
         return {"enabled": True, "reason": None}
@@ -87,12 +88,18 @@ class CallTicket:
     base: str
     issued_at: float
     call_sid: str = ""
+    token: str = ""
+    reserved: float = 0.0     # seconds counted against today's total when it was issued
+    connected_at: float = 0.0
 
 
 class CallRegistry:
     """Who has a call on, and today's totals. In memory: a restart forgets them, which
     only loosens the daily caps for that day; Twilio's own time limit still ends every call.
-    A ticket is single use and proves a stream is for a call we placed."""
+    A ticket is single use and proves a stream is for a call we placed. Only one call may be
+    live on the whole server (owner ids are not secret enough to be a limit alone).
+    Minutes fail closed: a call reserves its full allowed length when issued and `ended`
+    refunds the unused part."""
 
     def __init__(self, clock=time.monotonic, today=_ist_today):
         self.clock, self.today = clock, today
@@ -110,48 +117,76 @@ class CallRegistry:
     def _expired(self, ticket: CallTicket) -> bool:
         return self.clock() - ticket.issued_at >= settings().ticket_s
 
+    def _drop_stale(self) -> None:
+        """A connected call older than its time limit plus a minute is over, even if the
+        stream handler never said so. It keeps its full reservation (no refund)."""
+        limit = settings().max_minutes * 60 + 60
+        for owner in [o for o, c in self.connected.items() if self.clock() - c.connected_at > limit]:
+            del self.connected[owner]
+
     def _issued_for(self, owner: str) -> list[str]:
         return [t for t, v in self.tickets.items() if v.owner == owner]
 
     def _holds(self, owner: str) -> bool:
+        self._drop_stale()
         return owner in self.connected or any(
             not self._expired(self.tickets[t]) for t in self._issued_for(owner))
+
+    def _any_live(self) -> bool:
+        self._drop_stale()
+        return bool(self.connected) or any(not self._expired(t) for t in self.tickets.values())
 
     def issue(self, owner: str, lang: str, base: str) -> str:
         with self.lock:
             self._roll_day()
-            if self._holds(owner):
+            if self._holds(owner) or self._any_live():
                 raise CallRefused("call already on")
             limits = settings()
+            reserve = float(limits.max_minutes * 60)
             if self.calls_today >= limits.daily_calls:
                 raise CallRefused("daily calls used")
-            if self.seconds_today >= limits.daily_minutes * 60:
+            if self.seconds_today + reserve > limits.daily_minutes * 60:
                 raise CallRefused("daily minutes used")
-            for old in self._issued_for(owner):  # expired and never cancelled
+            for old in self._issued_for(owner):  # expired and never cancelled keep their reservation
                 del self.tickets[old]
             self.calls_today += 1
+            self.seconds_today += reserve
             ticket = secrets.token_urlsafe(24)
-            self.tickets[ticket] = CallTicket(owner, lang, base, self.clock())
+            self.tickets[ticket] = CallTicket(owner, lang, base, self.clock(), token=ticket, reserved=reserve)
             return ticket
 
     def attach_sid(self, ticket: str, call_sid: str) -> None:
         with self.lock:
             held = self.tickets.get(ticket)
+            if held is None:  # the stream may have redeemed it before we got here
+                held = next((c for c in self.connected.values() if c.token == ticket), None)
             if held:
                 held.call_sid = call_sid
+
+    def sid_of(self, ticket: str) -> str:
+        with self.lock:
+            held = self.tickets.get(ticket)
+            return held.call_sid if held else ""
 
     def redeem(self, ticket: str) -> CallTicket | None:
         with self.lock:
             held = self.tickets.pop(ticket, None)
             if held is None or self._expired(held):
                 return None
+            held.connected_at = self.clock()
             self.connected[held.owner] = held
             return held
 
-    def cancel(self, ticket: str) -> str | None:
+    def cancel(self, ticket: str, charge: float = 0.0) -> str | None:
+        """Release a ticket never redeemed. `charge`: seconds it still counts for (a call
+        Twilio refused costs nothing; one that rang out unconnected costs `charge`)."""
         with self.lock:
             held = self.tickets.pop(ticket, None)
-            return held.owner if held else None
+            if held is None:
+                return None
+            self._roll_day()
+            self.seconds_today = max(0.0, self.seconds_today - held.reserved + charge)
+            return held.owner
 
     def live(self, owner: str) -> bool:
         with self.lock:
@@ -160,8 +195,9 @@ class CallRegistry:
     def ended(self, owner: str, seconds: float) -> None:
         with self.lock:
             self._roll_day()
-            self.connected.pop(owner, None)
-            self.seconds_today += max(0.0, seconds)
+            held = self.connected.pop(owner, None)
+            reserved = held.reserved if held else 0.0
+            self.seconds_today = max(0.0, self.seconds_today - reserved + max(0.0, seconds))
 
 
 calls = CallRegistry()
