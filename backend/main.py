@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
@@ -1108,21 +1108,21 @@ def whisper_heard(session: dict) -> str | None:
     return whispers.heard_summary(session["deal"], session["lang"])
 
 
-async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id, ai_only: bool = False) -> str:
+async def stream_ask(transport: "Transport", session: dict, text: str, msg_id, ai_only: bool = False) -> str:
     """Stream the agent's answer token by token. The cards its tools showed go out
     just before the answer ends. If no AI provider answers (rate limit, outage), the
     rules handle the phrase instead, so Birbal never goes silent. The rules read only
     loans: for a deal of another kind (or a non-loan demo line, `ai_only`) a calm
     "can't work this out right now" card is sent instead. Returns what it said."""
     s, u = obs.short(session["id"]), obs.safe_id(msg_id)
-    ip = client_ip(websocket)
+    ip = transport.client_ip
     said, failed = "", True
     if _ask_limiter.allow(stt_wispr.client_key(ip)):
         async for event in agent.stream_answer(session, text, get_store(), log_id=(s, u)):
             if event["type"] == "ask_sentence":
                 event = with_speech_ticket({**event, "lang": session["lang"]})
             if event["type"] != "ask_end":
-                await websocket.send_json({**event, "id": msg_id})
+                await transport.send_json({**event, "id": msg_id})
                 continue
             if event.get("error"):
                 break
@@ -1130,9 +1130,9 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id, ai_
             spoken = [event.get("text") or ""]
             for card in event.pop("cards", []):
                 spoken.append(card.get("speak") or "")
-                await websocket.send_json(card_result(session, card, msg_id, event.get("ms", 0)))
+                await transport.send_json(card_result(session, card, msg_id, event.get("ms", 0)))
             said = " ".join(x for x in spoken if x)
-            await websocket.send_json({**event, "id": msg_id})
+            await transport.send_json({**event, "id": msg_id})
     else:
         obs.event("ask.limited", s=s, u=u)
     if failed and (ai_only or not agent.is_loan_kind((session.get("deal") or {}).get("kind"))):
@@ -1141,8 +1141,8 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id, ai_
                  "deal": public_deal(session.get("deal") or {}), "confidence": "ai_unavailable",
                  "whisper": with_speech_ticket(whispers.compose_notice("ai_unavailable", session["lang"])),
                  "timings": {}, "server_ms": 0}
-        await websocket.send_json(reply)
-        await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
+        await transport.send_json(reply)
+        await transport.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
                                    "error": "ai unavailable", "cards": []})
         said = reply["whisper"]["speak"]
     elif failed:
@@ -1154,8 +1154,8 @@ async def stream_ask(websocket: WebSocket, session: dict, text: str, msg_id, ai_
                   card=w.get("event") or w.get("type"), missing=w.get("missing"),
                   deal=[k for k in reply.get("deal", {}) if k != "source_spans"], text=w.get("headline"))
         with_speech_ticket(reply.get("whisper"))
-        await websocket.send_json(reply)
-        await websocket.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
+        await transport.send_json(reply)
+        await transport.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
                                    "error": "ai unavailable", "cards": []})
         said = (reply.get("whisper") or {}).get("speak") or ""
     return said
@@ -1239,6 +1239,41 @@ async def live_socket(websocket: WebSocket) -> None:
     s = obs.short(session["id"])
     obs.event("ws.connect", s=s, returning=bool(owner),
               restored=[k for k in session["deal"] if k != "source_spans"])
+    await converse(WebSocketTransport(websocket), session, screen=True)
+
+
+class Transport(Protocol):
+    """What the conversation loop talks through: a browser's WebSocket or a phone call."""
+    client_ip: str
+
+    async def receive(self) -> str | None:
+        """The next client message as text; None when closed. A binary frame is ""."""
+
+    async def send_json(self, message: dict) -> None: ...
+
+
+class WebSocketTransport:
+    """The browser's /ws as a Transport."""
+
+    def __init__(self, websocket: WebSocket) -> None:
+        self.websocket = websocket
+        self.client_ip = client_ip(websocket)
+
+    async def receive(self) -> str | None:
+        event = await self.websocket.receive()
+        if event["type"] == "websocket.disconnect":
+            return None
+        text = event.get("text")
+        return text if isinstance(text, str) else ""  # binary frame: a bad message
+
+    async def send_json(self, message: dict) -> None:
+        await self.websocket.send_json(message)
+
+
+async def converse(transport: Transport, session: dict, *, screen: bool) -> None:
+    """The conversation loop, shared by the browser (/ws, `screen=True`) and the phone
+    call (`screen=False`: no screen to push the other side's signature to)."""
+    s = obs.short(session["id"])
     count = 0
     # A reader task keeps taking messages while an AI answer streams, so phrases said in
     # the meantime queue up here and are handled together, not one AI call each.
@@ -1250,16 +1285,17 @@ async def live_socket(websocket: WebSocket) -> None:
     pushes: collections.deque = collections.deque()
     # This screen's own address: links in what it is told later point here (never at the
     # address the other side's phone used).
-    stop_hearing = signing.register(session["owner"], outbox, session.get("public_base") or "")
+    # A phone call has no screen (screen=False): it neither registers nor handles pushes.
+    stop_hearing = (signing.register(session["owner"], outbox, session.get("public_base") or "")
+                    if screen else (lambda: None))
 
     async def reader() -> None:
         try:
             while True:
-                event = await websocket.receive()
-                if event["type"] == "websocket.disconnect":
+                text = await transport.receive()
+                if text is None:  # closed
                     break
-                text = event.get("text")
-                await inbox.put(text if isinstance(text, str) else "")  # binary frame: a bad message
+                await inbox.put(text)  # a binary frame arrives as "": a bad message
         except Exception:  # never leave the handler waiting on a reader that died
             pass
         finally:
@@ -1335,7 +1371,7 @@ async def live_socket(websocket: WebSocket) -> None:
             note_event(session, f"The other side said no to version {version} on their own phone; "
                                 "the receipt stays saved with the user's confirmation only.")
         obs.event("sign.pushed", s=s, card=w.get("event"))
-        await websocket.send_json(message)
+        await transport.send_json(message)
 
     reader_task = asyncio.create_task(reader())
     last_key: str | None = None  # the phrase last answered, so its repeats aren't answered again
@@ -1348,7 +1384,7 @@ async def live_socket(websocket: WebSocket) -> None:
                 await send_pushed(msg.message)
                 continue
             if msg == "bad":
-                await websocket.send_json({"type": "error", "error": "bad message"})
+                await transport.send_json({"type": "error", "error": "bad message"})
                 continue
             kind = msg.get("type")
             ai_text = None
@@ -1367,7 +1403,7 @@ async def live_socket(websocket: WebSocket) -> None:
                     # Show a skipped phrase once: never a repeat of what was or is being answered.
                     answered = {last_key, main.get("_key") if main else None}
                     shown = key not in answered and all(m.get("_key") != key for m in group[i + 1:])
-                    await websocket.send_json({
+                    await transport.send_json({
                         "type": "result", "id": other.get("id"), "confidence": "merged",
                         "transcript": str(other.get("text", ""))[:MAX_UTTERANCE_CHARS] if shown else "",
                         "highlights": [], "deal": public_deal(session.get("deal") or {}),
@@ -1398,7 +1434,7 @@ async def live_socket(websocket: WebSocket) -> None:
             if reply is not None and reply.get("whisper"):
                 with_speech_ticket(reply["whisper"])
             if reply is not None:
-                await websocket.send_json(reply)
+                await transport.send_json(reply)
             if reply and reply.get("type") == "result":
                 w = reply.get("whisper") or {}
                 obs.event("utterance.out", s=s, u=obs.safe_id(reply.get("id")), confidence=reply.get("confidence"),
@@ -1408,7 +1444,7 @@ async def live_socket(websocket: WebSocket) -> None:
                           text=w.get("headline"))
             said = None
             if reply and reply.get("type") == "result" and reply.get("confidence") == "ask":
-                said = await stream_ask(websocket, session, ai_text or reply["transcript"], reply.get("id"),
+                said = await stream_ask(transport, session, ai_text or reply["transcript"], reply.get("id"),
                                         ai_only=bool(msg.get("demo_ai")))
             elif reply and reply.get("type") == "result":
                 said = (reply.get("whisper") or {}).get("speak")

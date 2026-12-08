@@ -1,6 +1,8 @@
 """Context: the deal being heard survives a reload, and the AI sees earlier turns,
 so Birbal doesn't ask again for what was already answered."""
 
+import asyncio
+import json
 from datetime import timedelta
 
 from fastapi.testclient import TestClient
@@ -169,3 +171,32 @@ def test_a_websocket_wait_fails_fast_instead_of_hanging(monkeypatch):
         with pytest.raises(AssertionError, match="no WebSocket message within 0.3 s"):
             ws.receive_json()  # nothing is coming
         assert time.monotonic() - started < 3
+
+
+class FakeTransport:
+    """A transport with no socket: it plays back a list of client messages, then closes."""
+
+    client_ip = "203.0.113.9"
+
+    def __init__(self, messages):
+        self._messages = list(messages)
+        self.sent = []
+
+    async def receive(self):
+        if not self._messages:
+            return None
+        return json.dumps(self._messages.pop(0))
+
+    async def send_json(self, message):
+        self.sent.append(message)
+
+
+def test_converse_with_a_fake_transport_answers_a_phrase():
+    fake = FakeTransport([
+        {"type": "hello", "lang": "hi-Latn"},
+        {"type": "utterance", "text": "bees hazaar teen rupaye sainkda mahina", "id": 1},
+    ])
+    asyncio.run(main.converse(fake, main.new_session(None), screen=False))
+    assert fake.sent[0]["type"] == "ready"
+    results = [m for m in fake.sent if m.get("type") == "result" and m.get("id") == 1]
+    assert results and results[0]["whisper"]
