@@ -959,7 +959,7 @@ def ai_turn(session: dict, text: str) -> dict:
             "whisper": None, "timings": {}, "server_ms": 0}
 
 
-CALL_LOCKED = {"utterance", "receipt", "confirm", "sign_qr", "ask", "reset", "lang"}
+CALL_LOCKED = {"utterance", "receipt", "confirm", "sign_qr", "ask", "reset", "lang", "focus"}
 
 
 def handle_and_save(session: dict, msg: dict) -> dict | None:
@@ -1033,6 +1033,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
             ensure_demo_deals(session["owner"])
         ready = {"type": "ready", "lang": session["lang"], "auto": bool(session.get("auto")),
                  "session_id": session["id"]}
+        if kind == "hello":  # a screen opened or reloaded mid-call must lock itself
+            ready["call"] = phone.calls.live(session["owner"]) and session.get("channel") != "phone"
         if kind == "hello" and session.get("deal"):  # a deal restored after a reload
             ready["deal"] = public_deal(session["deal"])
             ready["heard"] = whisper_heard(session)
@@ -1492,7 +1494,8 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
                                         ai_only=bool(msg.get("demo_ai")))
             elif reply and reply.get("type") == "result":
                 said = (reply.get("whisper") or {}).get("speak")
-            if kind == "utterance" and reply and reply.get("type") == "result":
+            if (kind == "utterance" and reply and reply.get("type") == "result"
+                    and reply.get("confidence") != "call_on"):  # a refused phrase leaves no trace
                 remember(session, "user", ai_text or reply.get("transcript"))
                 remember(session, "assistant", said)
                 last_key = msg.get("_key") or phrase_key(msg.get("text", ""))

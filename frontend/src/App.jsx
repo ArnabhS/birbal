@@ -78,7 +78,7 @@ export default function App() {
   // A phone call: "idle" | "calling" | "on". While on, the screen only watches the call.
   const [callState, setCallState] = useState("idle");
   const [callNote, setCallNote] = useState(null); // "not_connected" or the server's error
-  const locked = callState === "on";
+  const locked = callState !== "idle"; // ringing or on: the server refuses deal changes too
 
   // Mutable things async code needs to see as they are now, not as they were.
   const io = useRef({
@@ -314,6 +314,8 @@ export default function App() {
       setCallNote(notConnected ? "not_connected" : null);
       if (notConnected) showNotice(t(now.current.ui, "callNotConnected"), null, "call");
       io.current.reopen?.(); // the screen picks up the deal as the call left it
+    } else if (msg.type === "reset") {
+      clearScreen(); // the call started a new deal
     } else if (msg.type === "result") {
       onResult({ ...msg, id: `phone-${msg.id ?? ""}` });
     } else if (msg.type?.startsWith("ask_")) {
@@ -345,6 +347,8 @@ export default function App() {
     } else if (msg.type === "ready") {
       io.current.ready = true;
       hideNotice("offline");
+      // A reload or reconnect mid-call: the server says whether this owner has a live call.
+      setCallState((c) => (msg.call ? (c === "idle" ? "on" : c) : "idle"));
       // After a reload or reconnect the server hands back the deal heard so far; show it.
       // (No "previous deal is back" notice: the New deal tab already starts a fresh one.)
       if (msg.deal && Object.keys(msg.deal).length) setDeal(msg.deal);
@@ -386,8 +390,10 @@ export default function App() {
     };
     connect();
     io.current.reopen = () => {
+      const ws = io.current.ws;
+      if (ws?.readyState !== WebSocket.OPEN) return; // already down: its own retry reconnects
       io.current.reopening = true;
-      io.current.ws?.close();
+      ws.close();
     };
     return () => {
       closed = true;
@@ -496,6 +502,10 @@ export default function App() {
 
   const newDeal = () => {
     send({ type: "reset" });
+    clearScreen();
+  };
+
+  const clearScreen = () => {
     io.current.readbackFingerprint = null;
     setOpenFp(null);
     setLines([]);

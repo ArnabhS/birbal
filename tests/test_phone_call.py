@@ -811,3 +811,37 @@ def test_mirrored_receipt_event_adds_no_note_to_the_screen(on_env, monkeypatch):
     finally:
         ws.__exit__(None, None, None)
     assert notes_added == []
+
+
+def test_every_deal_changing_message_is_refused_during_a_call(on_env, fake_scribe, fake_synth, monkeypatch):
+    import backend.main as main
+    from datetime import timedelta
+    sessions = []
+    real = main.handle_and_save
+    monkeypatch.setattr(main, "handle_and_save", lambda s, m: (sessions.append(s), real(s, m))[1])
+    fake_scribe.finals = [DEAL]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        say_and_wait(call, screen, None)
+        before = main.get_store().load_live(on_env.owner, timedelta(hours=6))
+        n = 100
+        for msg in ({"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": "a" * 64},
+                    {"type": "sign_qr"}, {"type": "ask", "intent": "get_balance"},
+                    {"type": "lang", "lang": "en"}, {"type": "focus", "deal_id": 1},
+                    {"type": "utterance", "text": "paanch hazaar char rupaye sainkda"}):
+            n += 1
+            screen.send_json({**msg, "id": n})
+            reply = screen_until(screen, lambda m: m.get("type") == "result" and m.get("id") == n)[-1]
+            assert reply["confidence"] == "call_on", msg
+        screen.send_json({"type": "hello", "lang": "hi-Latn"})  # hello still passes
+        assert screen_until(screen, lambda m: m.get("type") == "ready")[-1]["call"] is True
+        assert main.get_store().load_live(on_env.owner, timedelta(hours=6)) == before
+        screen_session = [s for s in sessions if s.get("channel") != "phone"][-1]
+        assert screen_session.get("history", []) == []
+    finally:
+        end_call(ws, tw, call)
+    ws3 = on_env.websocket_connect("/ws")  # after the call, a screen is told there is none
+    s3 = ws3.__enter__()
+    s3.send_json({"type": "hello", "lang": "hi-Latn"})
+    assert s3.receive_json()["call"] is False
+    ws3.__exit__(None, None, None)

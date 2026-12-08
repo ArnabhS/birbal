@@ -47,7 +47,7 @@ export function CallPhone({ lang, phone, callState, note = null, onCall, id = "c
       <input id={id} type="tel" inputMode="tel" autoComplete="tel" value={number} maxLength={20}
         onChange={(e) => setNumber(e.target.value)} disabled={!enabled || busy}
         className="min-h-tap w-full rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-base text-ink disabled:opacity-60" />
-      <button type="submit" disabled={!enabled || busy} className="btn-primary min-h-[48px] w-full disabled:cursor-not-allowed disabled:opacity-60">
+      <button type="submit" disabled={!enabled || busy} className="btn-primary min-h-[48px] w-full disabled:cursor-not-allowed disabled:border-ink-soft disabled:bg-grid disabled:text-ink">
         {t(lang, "callMe")}
         {lang !== "en" && <small className="ml-2 font-body text-xs font-normal normal-case tracking-normal opacity-80">{t("en", "callMe")}</small>}
       </button>
