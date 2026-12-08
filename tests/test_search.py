@@ -10,7 +10,8 @@ import unicodedata
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGenerationChunk
 
 from backend import agent, obs
 from backend.adapters import llm, search_tavily
@@ -940,3 +941,39 @@ def test_when_asked_the_prompt_allows_a_suggestion_that_leaves_the_decision_to_t
     assert "web_search" in prompt and "decision is theirs" in prompt
     assert "government scheme" in prompt and "only as an option" in prompt
     assert not re.search(r"\d", prompt.split("Deal so far")[0])  # the example has no numbers
+
+
+# --- 8 Dec call: the answer after a search was cut off, and "10% থেকে 15%" became "% থেকে %" ----
+
+
+def test_the_answer_after_a_search_gets_time_of_its_own(fresh_store, with_search, monkeypatch):
+    class SearchesThenAnswersSlowly(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                    {"name": "web_search", "args": json.dumps({"query": "bank loan rate today"}),
+                     "id": "c1", "index": 0}]))
+                return
+            for piece in ["Bank se ", "poochh lijiye. ", "Faisla aapka hai."]:
+                await asyncio.sleep(0.15)
+                yield ChatGenerationChunk(message=AIMessageChunk(content=piece))
+
+    monkeypatch.setattr(search_tavily, "search", lambda q: [RESULT])
+    monkeypatch.setattr(agent, "MAX_ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(agent, "SEARCH_ANSWER_SECONDS", 2.0)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", SearchesThenAnswersSlowly(script=[]))])
+    end = collect(session(lang="hi-Latn"), "kya yeh sahi hai?", fresh_store)[-1]
+    assert end["text"] == "Bank se poochh lijiye. Faisla aapka hai."
+
+
+def test_a_dropped_number_takes_its_percent_and_rupee_sign_with_it():
+    out = agent.AnswerStream({}, set())
+    delta, sentences = out.feed("Bank 10% se 15 % tak, ya ₹500 dena. ")
+    assert "%" not in out.display and "₹" not in out.display
+    assert out.digits_dropped == 3
+
+
+def test_the_results_say_how_a_web_number_reaches_the_person():
+    text = agent.web_results_text([RESULT])
+    assert "{placeholder}" in text and "removed" in text

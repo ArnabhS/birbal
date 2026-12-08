@@ -2454,7 +2454,7 @@ def test_blank_symbols_and_stray_marks_do_not_separate_a_number_from_a_figure(te
 
 @pytest.mark.parametrize("text,expected", [
     ("Kul 🙂 byaaj.", "Kul byaaj."),
-    ("*Kul* byaaj — ₹ (approx) 'theek' \"haan\"; 100% / 2!", "Kul byaaj — ₹ (approx) 'theek' \"haan\"; % / !"),
+    ("*Kul* byaaj — ₹ (approx) 'theek' \"haan\"; 100% / 2!", "Kul byaaj — ₹ (approx) 'theek' \"haan\";  / !"),
     ("a…b–c·d", "a...b-cd"),  # mapped, and a mid-line dot goes
     ("॥ यह साफ़ है ॥", "॥ यह साफ़ है ॥"),
 ])
@@ -2485,11 +2485,11 @@ def test_typographic_punctuation_maps_to_its_plain_form(text, allowed, expected)
 @pytest.mark.parametrize("text,allowed,display", [
     # NB1: a "." before digits is part of the number: ".5" is 0.5, checked like any number.
     # Round 4: a dropped number takes the points before it with it.
-    ("byaaj …5% hai.", {5}, "byaaj % hai."),
-    ("byaaj ...5% hai.", {5}, "byaaj % hai."),
+    ("byaaj …5% hai.", {5}, "byaaj  hai."),
+    ("byaaj ...5% hai.", {5}, "byaaj  hai."),
     ("kul 1…600 rupaye.", {1, 600}, "kul 1 rupaye."),
     ("Haan. .600 rupaye.", {600, 1}, "Haan.  rupaye."),
-    (".5% byaaj.", {5}, "% byaaj."),
+    (".5% byaaj.", {5}, " byaaj."),
     ("kul {months}…5 mahine.", {5, 12}, "kul 12 mahine."),
     ("kul …{months} mahine.", {12}, "kul 12 mahine."),
     ("byaaj 0.5% hai.", {0.5}, "byaaj 0.5% hai."),
@@ -2616,7 +2616,7 @@ def test_marks_other_than_a_comma_join_parts_only_if_each_part_is_allowed(text, 
 
 
 @pytest.mark.parametrize("text,allowed,display,spoken", [
-    ("x ...5% hai.", {5}, "x % hai.", ["x % hai."]),
+    ("x ...5% hai.", {5}, "x  hai.", ["x  hai."]),
     ("x …5 lakh hai.", {5}, "x  hai.", ["x  hai."]),
     ("Haan. ..600 rupaye.", {1}, "Haan.  rupaye.", ["Haan.", "rupaye."]),
 ])
