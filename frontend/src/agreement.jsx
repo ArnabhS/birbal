@@ -158,7 +158,7 @@ function Signatures({ data, lang, second }) {
               </span>
               {!s.waiting && (
                 <span className="text-sm text-ink-soft">
-                  {t(lang, s.method === "triple_tap" ? "agrByTap" : "agrByQr")} · <span className="tabular-nums">{formatDate(s.signed_at, lang, true)}</span>
+                  {t(lang, s.method === "triple_tap" ? "agrByTap" : s.method === "keypad" ? "agrByKeypad" : "agrByQr")} · <span className="tabular-nums">{formatDate(s.signed_at, lang, true)}</span>
                 </span>
               )}
             </li>

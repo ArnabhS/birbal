@@ -36,6 +36,8 @@ START_TIMEOUT_S = 10.0       # how long Twilio has to send its "start" frame
 CONVERSE_GRACE_S = 20.0      # after a hang-up, how long the answer in progress may finish
 MAX_FRAME_CHARS = 16_384     # a Twilio frame is well under 1 KB
 MAX_TICKET_CHARS = 64
+KEYPAD_PRESSES = 3           # 1 pressed this many times confirms the open read-back
+KEYPAD_GAP_S = 3.0           # each press within this long of the one before
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ class Hooks:
     new_session: Callable[[str], dict]
     save_session: Callable[[dict], None]
     budget: Any  # tts_elevenlabs.DailyBudget: whispers spoken by ElevenLabs today (required: fail closed)
+    # The fingerprint of the read-back waiting for a yes in this session (None when none is open).
+    readback_fingerprint: Callable[[dict], str | None] = lambda session: None
 
 
 # --- phrases: an energy gate on the μ-law audio --------------------------------------------------
@@ -536,6 +540,7 @@ class PhoneCall:
         self.call_sid = ticket.call_sid or (call_sid if _CALL_SID.match(call_sid or "") else "")
         self.heard = 0
         self.last_heard = clock()
+        self.presses, self.last_press, self.press_fingerprint = 0, 0.0, None
 
     async def run(self) -> None:
         owner = self.ticket.owner
@@ -545,6 +550,7 @@ class PhoneCall:
         try:
             session = await asyncio.to_thread(self.hooks.new_session, owner)
             session["channel"] = "phone"
+            self.session = session
             session["public_base"] = self.ticket.base
             self.s = obs.short(session["id"])
             await self._talk(session)
@@ -621,7 +627,30 @@ class PhoneCall:
                 if isinstance(mark, dict) and isinstance(mark.get("name"), str):
                     self.speaker.on_mark(mark["name"])
             elif kind == "dtmf":
-                continue  # keypad presses: not used yet
+                dtmf = frame.get("dtmf")
+                digit = dtmf.get("digit") if isinstance(dtmf, dict) else None
+                if isinstance(digit, str):
+                    self._pressed(digit)
+
+    def _pressed(self, digit: str) -> None:
+        """Keypad: 1 pressed three times (each within KEYPAD_GAP_S of the last) is the
+        borrower's yes to the read-back they heard; any other digit starts the count over.
+        The confirm carries the fingerprint of the read-back open at the first press, so a
+        deal that changed in between is refused as stale, like an older card on a screen."""
+        now = self.clock()
+        if digit != "1":
+            self.presses = 0
+            return
+        if self.presses and now - self.last_press > KEYPAD_GAP_S:
+            self.presses = 0
+        if self.presses == 0:
+            self.press_fingerprint = self.hooks.readback_fingerprint(self.session)
+        self.presses += 1
+        self.last_press = now
+        if self.presses >= KEYPAD_PRESSES:
+            self.presses = 0
+            self.transport.put({"type": "confirm", "who": "user", "method": "keypad",
+                                "fingerprint": self.press_fingerprint})
 
     async def _media(self, media) -> None:
         if not isinstance(media, dict) or media.get("track", "inbound") != "inbound":

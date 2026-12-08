@@ -441,6 +441,10 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "nothing_to_confirm": "Abhi pakki karne ke liye koi rasid nahi hai.",
         "tap_needed": "Sahi hai toh teen baar tap kariye.",
         "stale_version": "Naya version: phir teen baar tap kariye.",
+        "stale_version_phone": "Naya version: phir 1 teen baar dabaiye.",
+        "ask_user_phone": "Sahi hai toh 1 teen baar dabaiye.",
+        "tap_needed_phone": "Sahi hai toh 1 teen baar dabaiye.",
+        "share_confirmed_keypad": "Udhaar lene wale ne phone par 1 teen baar dabakar pakka kiya.",
         "user_signed": "Aapne pakka kiya. Ab lender apne phone se QR scan karein.",
         "signed_both": "Dono ne sign kiya. Rasid pakki.",
         "lender_refused": "Lender ne mana kiya. Rasid sirf aapke sign se saved hai. Terms badalne par naya version banega.",
@@ -487,6 +491,10 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "nothing_to_confirm": "अभी पक्की करने के लिए कोई रसीद नहीं है।",
         "tap_needed": "सही है तो तीन बार टैप कीजिए।",
         "stale_version": "नया वर्शन: फिर तीन बार टैप कीजिए।",
+        "stale_version_phone": "नया वर्ज़न: फिर 1 तीन बार दबाइए।",
+        "ask_user_phone": "सही है तो 1 तीन बार दबाइए।",
+        "tap_needed_phone": "सही है तो 1 तीन बार दबाइए।",
+        "share_confirmed_keypad": "उधार लेने वाले ने फ़ोन पर 1 तीन बार दबाकर पक्का किया।",
         "user_signed": "आपने पक्का किया। अब लेनदार अपने फ़ोन से QR स्कैन करें।",
         "signed_both": "दोनों ने साइन किया। रसीद पक्की।",
         "lender_refused": "लेनदार ने मना किया। रसीद सिर्फ़ आपके साइन से सेव है। शर्तें बदलने पर नया वर्शन बनेगा।",
@@ -533,6 +541,10 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "nothing_to_confirm": "There is no receipt waiting to be confirmed.",
         "tap_needed": "If this is right, tap three times.",
         "stale_version": "New version: tap three times again.",
+        "stale_version_phone": "New version: press 1 three times again.",
+        "ask_user_phone": "If this is right, press 1 three times.",
+        "tap_needed_phone": "If this is right, press 1 three times.",
+        "share_confirmed_keypad": "The borrower confirmed by pressing 1 three times on a phone call.",
         "user_signed": "You confirmed. Now the lender scans the QR code with their phone.",
         "signed_both": "Both of you signed. The receipt is complete.",
         "lender_refused": "The lender said no. The receipt stays saved with your confirmation only. Changing the terms makes a new version.",
@@ -579,6 +591,10 @@ MEMORY_TEMPLATES: dict[str, dict[str, str]] = {
         "nothing_to_confirm": "এখন পাকা করার মতো কোনো রসিদ নেই।",
         "tap_needed": "সব ঠিক থাকলে তিন বার ট্যাপ করুন।",
         "stale_version": "নতুন সংস্করণ: আবার তিন বার ট্যাপ করুন।",
+        "stale_version_phone": "নতুন ভার্সন: আবার ১ তিন বার টিপুন।",
+        "ask_user_phone": "সব ঠিক থাকলে ১ তিন বার টিপুন।",
+        "tap_needed_phone": "সব ঠিক থাকলে ১ তিন বার টিপুন।",
+        "share_confirmed_keypad": "ঋণ নেওয়া মানুষটি ফোনে ১ তিন বার টিপে পাকা করেছেন।",
         "user_signed": "আপনি পাকা করেছেন। এবার মহাজন নিজের ফোনে QR স্ক্যান করুন।",
         "signed_both": "দুজনেই সই করেছেন। রসিদ পাকা।",
         "lender_refused": "মহাজন না বলেছেন। রসিদ শুধু আপনার সইয়ে সেভ আছে। শর্ত বদলালে নতুন সংস্করণ হবে।",
@@ -713,6 +729,14 @@ def readback(terms: dict, lang: str, spoken: bool = False) -> str:
     """'Toh tay hua: ₹20,000, 3 rupaye sainkda mahina, 12 mahine.'"""
     lang = template_lang(lang)
     return MEMORY_TEMPLATES[lang]["readback"].format(terms=_terms_phrase(terms, lang, spoken))
+
+
+def tap_line(key: str, lang: str, channel: str) -> tuple[str, str]:
+    """(display, spoken) for the borrower's yes line: three taps on a screen, or 1 pressed
+    three times on a phone call. `key` is ask_user, tap_needed or stale_version."""
+    if key not in ("ask_user", "tap_needed", "stale_version"):
+        raise ValueError(f"not a tap line: {key}")
+    return memory_line(f"{key}_phone" if channel == "phone" else key, lang)
 
 
 def memory_line(key: str, lang: str, money: dict | None = None, **other: str) -> tuple[str, str]:

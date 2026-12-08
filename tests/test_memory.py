@@ -673,3 +673,36 @@ def test_deal_pakki_with_a_read_back_open_shows_it_again_with_the_tap(fresh_stor
     assert w["event"] == "receipt_tap_needed"
     assert w["receipt"]["tap"] is True and w["receipt"]["fingerprint"] == first["receipt"]["fingerprint"]
     assert "salt" not in str(w)
+
+
+def test_phone_readback_says_press_1(fresh_store):
+    s = tap_session()
+    s["channel"] = "phone"
+    card = memory.handle("make_receipt", "", s, fresh_store)
+    assert "Sahi hai toh 1 teen baar dabaiye." in card["lines"] and "1 teen baar dabaiye" in card["speak"]
+    assert "tap" not in card["speak"]
+    tapped = memory.handle("receipt_confirming", "haan", s, fresh_store)
+    assert tapped["headline"] == "Sahi hai toh 1 teen baar dabaiye."
+
+
+def test_keypad_share_text_says_so(fresh_store):
+    s = tap_session()
+    shown = memory.handle("make_receipt", "", s, fresh_store)["receipt"]["fingerprint"]
+    card = memory.handle("tap_user", "", s, fresh_store, fingerprint=shown, method="keypad")
+    assert "phone par 1 teen baar dabakar" in card["receipt"]["share_text"]
+
+
+def test_keypad_confirm_refused_from_a_screen(fresh_store):
+    from backend import main
+
+    s = main.new_session("o")
+    s["deal"] = dict(TERMS)
+    fp = main.handle_message(s, {"type": "receipt"})["whisper"]["receipt"]["fingerprint"]
+    assert main.handle_message(s, {"type": "confirm", "who": "user", "method": "keypad", "fingerprint": fp}) is None
+    assert fresh_store.latest_deal("o") is None
+    # and on a call, only the keypad confirms
+    s["channel"] = "phone"
+    assert main.handle_message(s, {"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": fp}) is None
+    out = main.handle_message(s, {"type": "confirm", "who": "user", "method": "keypad", "fingerprint": fp})
+    assert out["whisper"]["event"] == "receipt_user_signed"
+    assert s["history"][-1][1].endswith("by pressing 1 three times on the call.")

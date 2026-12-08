@@ -205,7 +205,10 @@ def share_text(receipt: dict, lang: str, base: str = "", trusted: bool = False) 
     shown_fp = receipt.get("terms_fingerprint") or receipt["fingerprint"]
     parts = [lines["share_trusted"]] if trusted else []
     parts += [f"{lines['share_title']}, {whispers.format_date(created, lang)}", receipt["readback_text"]]
-    parts += [lines[key] for key in _SHARE_STATUS.get(status, ("share_legacy",))]
+    by_keypad = any(sig.get("side") == "user" and sig.get("method") == "keypad"
+                    for sig in receipt.get("signatures") or [])
+    parts += [lines["share_confirmed_keypad" if by_keypad and key == "share_confirmed" else key]
+              for key in _SHARE_STATUS.get(status, ("share_legacy",))]
     agreement_url, check_url = receipt_links(receipt, base)
     if base:  # a path alone can't be opened from WhatsApp
         if agreement_url:
@@ -339,7 +342,7 @@ def _active_deal(store: Store, session: dict) -> dict | None:
 def handle(intent: str, text: str, session: dict, store: Store, today: date | None = None, *,
            amount: float | None = None, rate: float | None = None,
            yes: bool | None = None, again: bool = False,
-           fingerprint: str | None = None) -> dict | None:
+           fingerprint: str | None = None, method: str = "triple_tap") -> dict | None:
     """Run one deal-memory intent. Mutates session["memory"] / session["deal"].
     Returns a whisper-like card (type "memory" or "question"), or None.
 
@@ -366,7 +369,7 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
             return _line_card("receipt_editing", "editing", lang)
         return _tap_needed(session, store)  # a spoken yes never confirms
     if intent == "tap_user":
-        return _sign_by_tap(session, store, fingerprint)
+        return _sign_by_tap(session, store, fingerprint, method)
     if intent == "show_record":
         return _line_card("show_record", "show_record", lang)
 
@@ -454,6 +457,7 @@ def _start_receipt(session: dict, store: Store, again: bool = False) -> dict | N
     display = whispers.readback(terms, lang)
     spoken_readback = whispers.readback(terms, lang, spoken=True)
     templates = whispers.MEMORY_TEMPLATES[whispers.template_lang(lang)]
+    ask_display, ask_spoken = whispers.tap_line("ask_user", lang, session.get("channel", "screen"))
     # A new version of a deal both signed: say so before the read-back.
     warn = templates["new_version_signed"] + " " \
         if any(r.get("status") == "signed_both" for r in versions) else ""
@@ -468,9 +472,9 @@ def _start_receipt(session: dict, store: Store, again: bool = False) -> dict | N
     }
     return _card(
         "receipt_readback", lang, display,
-        f"{warn}{templates['announce']} {spoken_readback} {templates['ask_user']}",
+        f"{warn}{templates['announce']} {spoken_readback} {ask_spoken}",
         receipt=_readback_receipt(session, store),
-        lines=[f"{warn}{templates['announce']}", templates["ask_user"]],
+        lines=[f"{warn}{templates['announce']}", ask_display],
     )
 
 
@@ -532,7 +536,8 @@ def _tap_needed(session: dict, store: Store) -> dict:
     """"Haan" is not enough: the borrower confirms with three taps on the screen. The card
     carries the read-back again, so the tap button stays on screen."""
     extra = {"receipt": _readback_receipt(session, store)} if session["memory"].get("flow") else {}
-    return _line_card("receipt_tap_needed", "tap_needed", session["lang"], **extra)
+    display, spoken = whispers.tap_line("tap_needed", session["lang"], session.get("channel", "screen"))
+    return _card("receipt_tap_needed", session["lang"], display, spoken, **extra)
 
 
 def open_readback_card(session: dict, store: Store) -> dict | None:
@@ -551,7 +556,8 @@ def close_stale_flow(session: dict) -> None:
         mem.pop("flow", None)
 
 
-def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict | None:
+def _sign_by_tap(session: dict, store: Store, fingerprint: str | None,
+                 method: str = "triple_tap") -> dict | None:
     """The borrower's three taps. They must carry the fingerprint of the read-back showing
     now, and that read-back must still match the deal. A tap on an older read-back gets
     the current one again (same salt); a deal that changed since gets a new read-back.
@@ -560,7 +566,8 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict |
     flow = mem.get("flow")
     if not flow:  # a late tap on a card whose read-back is already signed or closed
         return _line_card("receipt_nothing_to_confirm", "nothing_to_confirm", lang)
-    display, spoken = whispers.memory_line("stale_version", lang)
+    channel = session.get("channel", "screen")
+    display, spoken = whispers.tap_line("stale_version", lang, channel)
     current = terms_fingerprint(receipt_terms(session.get("deal") or {}), flow["readback"],
                                 flow["lang"], flow["salt"])
     if not hmac.compare_digest(current.encode(), str(flow.get("fingerprint", "")).encode()):
@@ -579,12 +586,12 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None) -> dict |
         return _card("receipt_stale", lang, display,
                      f"{spoken} {whispers.readback(flow['terms'], lang, spoken=True)}",
                      receipt=_readback_receipt(session, store),
-                     lines=[templates["announce"], templates["ask_user"]])
+                     lines=[templates["announce"], whispers.tap_line("ask_user", lang, channel)[0]])
     deal_id = mem.get("receipt_deal_id")
     if not deal_id or not store.deal(session["owner"], deal_id):
         deal_id = store.create_deal(session["owner"], flow["counterparty"], flow["lang"])
     receipt = store.save_user_signed(deal_id, flow["terms"], flow["readback"], flow["lang"],
-                                     kind=flow["kind"], salt=flow["salt"])
+                                     kind=flow["kind"], salt=flow["salt"], method=method)
     mem.pop("flow", None)
     mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
     display, spoken = whispers.memory_line("user_signed", lang)

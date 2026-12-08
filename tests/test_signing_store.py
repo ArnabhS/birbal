@@ -200,3 +200,11 @@ def test_signatures_from_before_the_language_column_gain_it(tmp_path):
     r = s.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt())
     signed = s.sign_other(r["id"], r["terms_fingerprint"], "yes", "R", "", "bn")
     assert signed["signatures"][-1]["lang"] == "bn"
+
+
+def test_save_user_signed_records_keypad_method(fresh_store):
+    deal = fresh_store.create_deal("o1", "", "hi-Latn")
+    r = fresh_store.save_user_signed(deal, TERMS, "x", "hi-Latn", salt=store_mod.new_fp_salt(), method="keypad")
+    assert fresh_store.signatures(r["id"])[0]["method"] == "keypad"
+    with pytest.raises(ValueError):
+        fresh_store.save_user_signed(deal, TERMS, "y", "hi-Latn", salt=store_mod.new_fp_salt(), method="voice")

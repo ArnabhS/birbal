@@ -28,6 +28,7 @@ class LiveState(TypedDict, total=False):
     session_id: str
     owner: str                 # anonymous browser id: whose deals
     memory: dict               # receipt flow, pending payment, active deal
+    channel: str               # "screen" or "phone": how the borrower says yes
     intent: str | None         # a deal-memory intent, or None for the live path
     lang: str
     mode: str                  # "live" | "ask" | "memory"
@@ -165,7 +166,8 @@ def _memory(state: LiveState) -> dict:
     from .store import get_store
 
     session = {"owner": state["owner"], "lang": state["lang"],
-               "deal": dict(state.get("deal") or {}), "memory": dict(state["memory"])}
+               "deal": dict(state.get("deal") or {}), "memory": dict(state["memory"]),
+               "channel": state.get("channel", "screen")}
     card = memory.handle(state["intent"], state["transcript"], session, get_store())
     return {"whisper": card, "deal": session["deal"], "memory": session["memory"],
             "confidence": "memory"}
@@ -274,6 +276,7 @@ def run_live(session: dict, text: str) -> dict:
         "session_id": session["id"],
         "owner": session["owner"],
         "memory": session["memory"],
+        "channel": session.get("channel", "screen"),
         "lang": session["lang"],
         "mode": "live",
         "transcript": text,

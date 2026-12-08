@@ -463,7 +463,10 @@ async def phone_stream(websocket: WebSocket) -> None:
         except RuntimeError:  # Twilio already went
             pass
         return
-    hooks = phone_call.Hooks(converse, new_session, save_session, budget=_tts_budget)
+    hooks = phone_call.Hooks(
+        converse, new_session, save_session, budget=_tts_budget,
+        readback_fingerprint=lambda session: ((memory.open_readback_card(session, get_store()) or {})
+                                              .get("receipt") or {}).get("fingerprint"))
     await phone_call.PhoneCall(websocket, ticket, start["stream_sid"], start["call_sid"], hooks).run()
 
 
@@ -1004,6 +1007,7 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                   {"type": "receipt"}                      "Make receipt" button
                   {"type": "confirm", "who": "user", "method": "triple_tap", "fingerprint": "<64 hex>"}
                                                        the borrower's three taps on the read-back
+                                                       (on a phone call: "method": "keypad", 1 pressed three times)
                   {"type": "sign_qr", "deal_id": 3}        a new QR for the other side to sign
                   {"type": "focus", "deal_id": 3}          payments/balance refer to this deal
                   {"type": "reset"}                        start a new deal
@@ -1037,15 +1041,21 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         notes.clear(session["owner"])
         return {"type": "reset"}
     if kind in ("receipt", "confirm"):
-        if kind == "confirm" and (msg.get("who") != "user" or msg.get("method") != "triple_tap"):
-            return None  # only the borrower's three taps confirm here; the lender signs elsewhere
+        # The borrower's yes: three taps on a screen, or 1 pressed three times on a call (never
+        # the other way round). The lender signs elsewhere.
+        method = msg.get("method")
+        on_phone = session.get("channel") == "phone"
+        if kind == "confirm" and (msg.get("who") != "user"
+                                  or method != ("keypad" if on_phone else "triple_tap")):
+            return None
         intent = "make_receipt" if kind == "receipt" else "tap_user"
         session.setdefault("memory", {})
         card = memory.handle(intent, "", session, get_store(), again=kind == "receipt",
-                             fingerprint=msg.get("fingerprint"))
+                             fingerprint=msg.get("fingerprint"),
+                             method="keypad" if kind == "confirm" and on_phone else "triple_tap")
         if card and card.get("event") == "receipt_user_signed":
-            note_event(session, f"The user confirmed version {card['receipt']['version']} "
-                                "with three taps.")
+            how = "by pressing 1 three times on the call" if on_phone else "with three taps"
+            note_event(session, f"The user confirmed version {card['receipt']['version']} {how}.")
             attach_sign_qr(session, card)
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",

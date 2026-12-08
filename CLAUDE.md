@@ -180,7 +180,7 @@ receipts(id, deal_id, version, terms_json, readback_text, lang,
          share_token,         -- the agreement page's link; separate from sign tokens
          fp_salt)             -- random per read-back, never leaves the server
 signatures(id, receipt_id, side, method, name, phone, answer, signed_at,
-           lang)              -- side: user | other; method: triple_tap | qr_link; answer: yes | no;
+           lang)              -- side: user | other; method: triple_tap | keypad | qr_link; answer: yes | no;
                               -- lang: the language the signer read the terms in
 sign_tokens(token, receipt_id, fingerprint, expires_at, used_at)   -- single use, 2 minutes
 live_sessions(owner, state_json, updated_at)   -- the deal being heard, 6 hours; never words

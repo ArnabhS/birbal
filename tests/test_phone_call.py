@@ -656,3 +656,114 @@ def test_voice_budget_is_required():
         phone_call.Hooks(lambda *a, **k: None, lambda owner: {}, lambda session: None)
     with pytest.raises(TypeError):
         phone_call.PhoneSpeaker(lambda text: None, "MZ1")
+
+
+# --- the keypad yes --------------------------------------------------------------------------
+
+DEAL = "bees hazaar do rupaye sainkda mahina das mahine"
+
+
+def press(tw, *digits) -> None:
+    for digit in digits:
+        tw.send_text(json.dumps({"event": "dtmf", "streamSid": "MZ1", "dtmf": {"digit": digit}}))
+
+
+def say_and_wait(tw, screen, event: str | None) -> None:
+    """Say the next phrase and wait for its answer (a card with `event`, or any whisper)."""
+    say_phrase(tw)
+    screen_until(screen, lambda m: m.get("type") == "result" and (m["whisper"] or {}).get("event") == event)
+    name = twilio_until(tw, "mark")[-1]["mark"]["name"]  # Birbal spoke; say the playback ended
+    tw.send_text(json.dumps({"event": "mark", "streamSid": "MZ1", "mark": {"name": name}}))
+    time.sleep(phone_call.QUIET_AFTER_MARK_S + 0.1)  # the call is heard again
+
+
+def open_readback_on_call(tw, screen) -> None:
+    say_and_wait(tw, screen, None)
+    say_and_wait(tw, screen, "receipt_readback")
+
+
+def start_call(client):
+    ws, screen = open_screen(client)
+    tw = client.websocket_connect("/phone/stream")
+    call = tw.__enter__()
+    call.send_text(json.dumps({"event": "connected", "protocol": "Call"}))
+    call.send_text(start_frame(ticket_for(client)))
+    assert screen.receive_json()["type"] == "call_started"
+    return ws, screen, tw, call
+
+
+def end_call(ws, tw, call) -> None:
+    call.send_text(STOP)
+    drain(call)
+    tw.__exit__(None, None, None)
+    ws.__exit__(None, None, None)
+
+
+def test_three_presses_confirm_the_open_readback(on_env, fake_scribe, fake_synth):
+    import backend.main as main
+    fake_scribe.finals = [DEAL, "deal pakki"]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        open_readback_on_call(call, screen)
+        assert any("Sahi hai toh 1 teen baar dabaiye." in text for text, _ in fake_synth)
+        press(call, "1", "1", "1")
+        card = screen_until(screen, lambda m: m.get("type") == "result"
+                            and (m["whisper"] or {}).get("event") == "receipt_user_signed")[-1]["whisper"]
+        assert "speak" not in card
+    finally:
+        end_call(ws, tw, call)
+    store = main.get_store()
+    receipt = store.latest_receipt(card["receipt"]["deal_id"])
+    assert [(x["side"], x["method"]) for x in receipt["signatures"]] == [("user", "keypad")]
+    assert "phone par 1 teen baar dabakar" in card["receipt"]["share_text"]
+
+
+def results_until(screen, event: str) -> list[str]:
+    seen = screen_until(screen, lambda m: m.get("type") == "result" and (m["whisper"] or {}).get("event") == event)
+    return [m["whisper"]["event"] for m in seen if m.get("type") == "result"]
+
+
+def test_slow_or_mixed_presses_do_not_confirm(on_env, fake_scribe, fake_synth, monkeypatch):
+    import backend.main as main
+    monkeypatch.setattr(phone_call, "KEYPAD_GAP_S", 0.3)
+    fake_scribe.finals = [DEAL, "deal pakki", "haan"]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        open_readback_on_call(call, screen)
+        press(call, "1")
+        time.sleep(0.5)  # too slow: the count starts again
+        press(call, "1", "1")
+        press(call, "2", "1", "1")  # another digit resets the count
+        say_phrase(call)  # queued after any confirm would have been, so its answer ends the wait
+        events = results_until(screen, "receipt_tap_needed")
+    finally:
+        end_call(ws, tw, call)
+    assert "receipt_user_signed" not in events
+    store = main.get_store()
+    deal = store.latest_deal(on_env.owner)
+    assert not any(x["method"] == "keypad" for r in store.receipts(deal["id"]) for x in r["signatures"])
+
+
+def test_presses_after_terms_changed_are_stale(on_env, fake_scribe, fake_synth):
+    fake_scribe.finals = [DEAL, "deal pakki", "tees hazaar rupaye ka loan hai"]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        open_readback_on_call(call, screen)
+        press(call, "1")  # the read-back they heard
+        say_and_wait(call, screen, "receipt_readback")  # the amount changed: a new read-back
+        press(call, "1", "1")
+        events = results_until(screen, "receipt_stale")
+    finally:
+        end_call(ws, tw, call)
+    assert "receipt_user_signed" not in events
+
+
+def test_presses_with_nothing_open_say_so(on_env, fake_scribe, fake_synth):
+    fake_scribe.finals = [DEAL]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        say_and_wait(call, screen, None)
+        press(call, "1", "1", "1")
+        results_until(screen, "receipt_nothing_to_confirm")
+    finally:
+        end_call(ws, tw, call)

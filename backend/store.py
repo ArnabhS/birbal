@@ -230,10 +230,12 @@ class Store:
     # --- two-sided signing ------------------------------------------------------------
 
     def save_user_signed(self, deal_id: int, terms: dict, readback: str, lang: str,
-                         kind: str = "loan", *, salt: str) -> dict:
-        """Next receipt version, signed by the user (triple tap); the other side may sign later.
+                         kind: str = "loan", *, salt: str, method: str = "triple_tap") -> dict:
+        """Next receipt version, signed by the user (triple tap, or `method="keypad"` on a call); the other side may sign later.
         `salt` is required: the one made when this read-back started (`new_fp_salt`), so the
         fingerprint the user saw is the one saved."""
+        if method not in ("triple_tap", "keypad"):
+            raise ValueError(f"unknown signing method: {method}")
         if not salt:
             raise ValueError("a receipt needs the salt made when its read-back started")
         created = now_iso()
@@ -254,8 +256,8 @@ class Store:
             ).lastrowid
             self.conn.execute(
                 "INSERT INTO signatures (receipt_id, side, method, signed_at)"
-                " VALUES (?, 'user', 'triple_tap', ?)",
-                (rid, created),
+                " VALUES (?, 'user', ?, ?)",
+                (rid, method, created),
             )
         return self._receipt_by_id(rid)
 
