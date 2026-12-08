@@ -25,10 +25,10 @@ export function EarbudChip({ lang, earbud, onEnable }) {
         disabled={on || state === "arming"}
         aria-live="polite"
         className={cx(
-          "inline-flex min-h-[48px] items-center gap-2 rounded-full border-[1.5px] px-4 text-left text-[14px] font-semibold leading-snug",
-          on ? "border-bank bg-bank/10 text-ink"
-            : needsTap ? "border-ink bg-haldi text-ink"
-              : "border-ink/40 bg-transparent text-ink-soft hover:border-ink hover:text-ink",
+          "inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-left text-[14px] font-semibold leading-snug shadow-soft",
+          on ? "border-bank/40 bg-bank/10 text-ink"
+            : needsTap ? "border-haldi bg-haldi/30 text-ink"
+              : "border-rule bg-card text-ink-soft hover:border-ink/30 hover:text-ink",
         )}
       >
         <span aria-hidden="true" className={cx("h-2.5 w-2.5 flex-none rounded-full", on ? "bg-bank" : needsTap ? "bg-sindoor" : "bg-ink/30")} />

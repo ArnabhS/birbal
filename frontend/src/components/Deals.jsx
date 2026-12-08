@@ -9,16 +9,16 @@ import { CallLock } from "./CallPhone.jsx";
 // Who has signed the latest receipt version (older receipts have no status to show). Balance and
 // claims follow the latest version signed by both, if any (ruling S16).
 const SIGN_STATUS = {
-  signed_both: ["signedBoth", "border-bank text-bank"],
-  borrower_only: ["borrowerOnly", "border-ink-soft text-ink-soft"],
-  lender_refused: ["lenderRefused", "border-sindoor text-sindoor"],
+  signed_both: ["signedBoth", "bg-bank/10 text-bank"],
+  borrower_only: ["borrowerOnly", "bg-ink/[0.07] text-ink-soft"],
+  lender_refused: ["lenderRefused", "bg-sindoor/10 text-sindoor"],
 };
 
 function Stat({ label, value }) {
   return (
-    <div className="grid content-start">
-      <span className="poster text-[26px] tabular-nums">{value}</span>
-      <span className="label mt-1 normal-case tracking-[0.04em]">{label}</span>
+    <div className="grid content-start rounded-xl bg-paper/80 px-3 py-2.5">
+      <span className="poster text-[24px] tabular-nums">{value}</span>
+      <span className="mt-1 text-[12px] font-semibold leading-tight text-ink-soft">{label}</span>
     </div>
   );
 }
@@ -26,9 +26,9 @@ function Stat({ label, value }) {
 export function RecordPanel({ record, lang }) {
   const onTime = record.on_time_rate === null ? "—" : `${record.on_time_rate}%`;
   return (
-    <section aria-labelledby="record-title" className="pinned mb-5 px-4 py-4">
-      <h3 id="record-title" className="label m-0 mb-3 text-ink">{t(lang, "record")}</h3>
-      <div className="grid grid-cols-3 gap-x-2.5 gap-y-3">
+    <section aria-labelledby="record-title" className="pinned mb-5 p-4">
+      <h3 id="record-title" className="label m-0 mb-3 flex items-center gap-2 text-ink"><span aria-hidden="true" className="h-2 w-2 rounded-full bg-bank" />{t(lang, "record")}</h3>
+      <div className="grid grid-cols-3 gap-2.5">
         <Stat label={t(lang, "receipts")} value={String(record.receipts)} />
         <Stat label={t(lang, "paymentsMade")} value={String(record.payments)} />
         <Stat label={t(lang, "lenderConfirmed")} value={`${record.lender_confirmed}/${record.payments}`} />
@@ -36,7 +36,7 @@ export function RecordPanel({ record, lang }) {
         <Stat label={t(lang, "totalRepaid")} value={inr(record.total_repaid)} />
       </div>
       {/* Never a credit score. Stored on our server for this browser only; never shared with banks. */}
-      <p className="m-0 mt-3 font-serif text-base italic text-ink-soft">{t(lang, "recordNote")}</p>
+      <p className="m-0 mt-3.5 font-serif text-[16px] italic text-ink-soft">{t(lang, "recordNote")}</p>
     </section>
   );
 }
@@ -47,15 +47,15 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
   const rows = deal.payments.slice().reverse();
   let running = deal.paid;
   return (
-    <article className="pinned border-t-[5px] border-t-sindoor px-4 py-4">
-      <header className="flex items-baseline justify-between gap-2">
-        <h3 className="poster m-0 text-[32px]">{deal.counterparty || "—"}</h3>
+    <article className="pinned p-5">
+      <header className="flex items-baseline justify-between gap-2 border-b border-rule pb-3">
+        <h3 className="poster m-0 text-[28px]">{deal.counterparty || "—"}</h3>
         <span className="label tabular-nums">{deal.date_text}</span>
       </header>
-      {deal.receipt && <p className="m-0 mb-2 mt-1 font-serif text-xl italic leading-snug">{deal.receipt.readback}</p>}
+      {deal.receipt && <p className="m-0 mb-3 mt-3 font-serif text-[21px] italic leading-snug text-ink">{deal.receipt.readback}</p>}
       {status && (
         <p className="m-0 mb-2">
-          <span className={cx("inline-block rounded-[3px] border-2 px-1.5 font-poster text-sm uppercase tracking-wide", status[1])}>
+          <span className={cx("inline-block rounded-full px-3 py-1 text-[13px] font-semibold", status[1])}>
             {t(lang, status[0])}
           </span>
         </p>
@@ -64,32 +64,32 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
         <p className="m-0 mb-2 font-serif text-lg italic text-bank">{t(lang, "earlierSignedBoth")}</p>
       )}
       {deal.balance !== null && (
-        <p className="m-0 mb-1.5 text-lg">
-          {t(lang, "left")}:{" "}
+        <p className="m-0 mb-3 flex items-baseline justify-between gap-3 rounded-xl bg-bank/[0.08] px-4 py-3 text-[15px] text-ink-soft">
+          <span>{t(lang, "left")}</span>
           <strong className="poster text-[28px] font-normal tabular-nums text-bank">{inr(deal.balance)}</strong>
         </p>
       )}
       {rows.length === 0 ? (
         <p className="m-0 text-ink-soft">{t(lang, "noPayments")}</p>
       ) : (
-        <table className="w-full border-collapse text-sm">
+        <table className="w-full border-collapse text-[14px]">
           <tbody>
             {rows.map((p) => {
               const shownRunning = running;
               running -= p.amount;
               return (
-                <tr key={p.id} className="border-b border-rule">
-                  <td className="py-2 pr-1 tabular-nums">{p.date_text}</td>
-                  <td className="px-1 py-2">{t(lang, "paid")}</td>
-                  <td className="px-1 py-2 text-right font-semibold tabular-nums">{inr(p.amount)}</td>
-                  <td className="px-1 py-2 text-right tabular-nums text-ink-soft">{inr(shownRunning)}</td>
-                  <td className="py-2 pl-1 text-right">
+                <tr key={p.id} className="border-b border-rule/70 last:border-b-0">
+                  <td className="py-2.5 pr-1 tabular-nums text-ink-soft">{p.date_text}</td>
+                  <td className="px-1 py-2.5">{t(lang, "paid")}</td>
+                  <td className="px-1 py-2.5 text-right font-semibold tabular-nums">{inr(p.amount)}</td>
+                  <td className="px-1 py-2.5 text-right tabular-nums text-ink-soft">{inr(shownRunning)}</td>
+                  <td className="py-2.5 pl-1 text-right">
                     {p.confirmed_by_lender ? (
-                      <span className="inline-block rotate-[-3deg] rounded-[3px] border-2 border-bank px-1.5 font-poster text-xs uppercase tracking-wide text-bank">
+                      <span className="inline-block rounded-full bg-bank/10 px-2.5 py-0.5 text-[12px] font-semibold text-bank">
                         {t(lang, "lenderStamp")}
                       </span>
                     ) : (
-                      <span className="text-xs text-ink-soft">{t(lang, "byYou")}</span>
+                      <span className="text-[12px] text-ink-soft">{t(lang, "byYou")}</span>
                     )}
                   </td>
                 </tr>
@@ -98,7 +98,7 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
           </tbody>
         </table>
       )}
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-rule pt-4">
         <button type="button" className="btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={() => onAskBalance(deal)}>{t(lang, "askBalance")}</button>
         {deal.receipt && (
           <button type="button" className="btn-quiet disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={() => onPlay(deal)}>{t(lang, "playReceipt")}</button>
@@ -114,7 +114,7 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
 export function DealsScreen({ data, lang, reply, onAskBalance, onPlay, onNewQr }) {
   return (
     <section aria-labelledby="deals-title">
-      <h2 id="deals-title" className="poster mb-4 mt-6 flex items-baseline text-[44px]">
+      <h2 id="deals-title" className="poster mb-4 mt-6 flex items-baseline text-[38px]">
         {t(lang, "myDeals")}<span aria-hidden="true" className="stop" />
       </h2>
       {reply}

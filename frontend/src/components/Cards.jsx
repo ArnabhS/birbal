@@ -1,6 +1,7 @@
 // The transcript, the whisper card (the one memorable thing), and the deal-memory
 // cards: the stamped receipt, balance, mismatch and short replies.
 
+import { ReceiptText } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 
 import { t } from "../lib/i18n.js";
@@ -33,7 +34,7 @@ function Bar({ label, value, max, tone }) {
   return (
     <div className="grid grid-cols-[6.5em_1fr_3.2em] items-center gap-2 lg:grid-cols-[8.5em_1fr_3.6em] lg:gap-2.5">
       <span className="text-[13px] leading-tight text-ink-soft lg:text-sm">{label}</span>
-      <span className="h-2.5 overflow-hidden rounded-full bg-paper">
+      <span className="h-2.5 overflow-hidden rounded-full bg-ink/[0.07]">
         <span
           className={cx("block h-full origin-left rounded-full motion-safe:animate-bar-grow", tone === "their" ? "bg-sindoor" : "bg-bank")}
           style={{ width: `${pct}%` }}
@@ -99,10 +100,10 @@ function WebSource({ source, lang }) {
 export function CalcCard({ card, lang }) {
   return (
     <section aria-live="polite" aria-atomic="true"
-      className="pinned mt-5 px-4 pb-4 pt-3 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)] lg:px-5 lg:pb-5 lg:pt-4">
+      className="pinned mt-5 p-5 motion-safe:animate-card-in lg:p-6">
       <p className="label">{card.label}{card.unverified && <UnverifiedChip lang={lang} />}{card.source && <WebChip lang={lang} />}</p>
       <p className="poster m-0 mt-1 break-words text-[44px] leading-none text-sindoor motion-safe:animate-figure-in lg:text-5xl">{card.figure}</p>
-      {card.formula && <p className="m-0 mt-2 font-serif text-lg italic leading-tight lg:text-xl">{card.formula}</p>}
+      {card.formula && <p className="m-0 mt-3 rounded-xl bg-paper px-3.5 py-2.5 font-serif text-[18px] italic leading-snug text-ink-soft lg:text-xl">{card.formula}</p>}
       {card.source?.site && <WebSource source={card.source} lang={lang} />}
     </section>
   );
@@ -117,41 +118,41 @@ export function WhisperCard({ whisper: w, lang, latency }) {
     const question = rest.length ? rest.join(": ") : w.headline;
     return (
       <section aria-live="assertive" aria-atomic="true"
-        className="mt-5 rounded border-2 border-ink bg-haldi px-4 pb-4 pt-3 lg:px-5 lg:pb-5 lg:pt-4 shadow-pin motion-safe:animate-card-in [transform:rotate(-1.2deg)]">
-        <p className="label text-ink">{rest.length ? cue : t(lang, "askLabel")}</p>
-        {w.heard && <p className="m-0 mt-1 font-serif text-lg italic leading-tight lg:text-xl">“{w.heard}”</p>}
-        <p className="poster m-0 mt-2 text-[30px] motion-safe:animate-figure-in lg:text-2xl">{question}</p>
+        className="mt-5 rounded-2xl border border-haldi/70 bg-haldi/20 p-5 shadow-float motion-safe:animate-card-in lg:p-6">
+        <p className="label flex items-center gap-2 text-ink"><span aria-hidden="true" className="grid h-5 w-5 place-items-center rounded-full bg-haldi font-poster text-[12px] leading-none">?</span>{rest.length ? cue : t(lang, "askLabel")}</p>
+        {w.heard && <p className="m-0 mt-2 font-serif text-lg italic leading-tight text-ink-soft lg:text-xl">“{w.heard}”</p>}
+        <p className="poster m-0 mt-3 text-[30px] motion-safe:animate-figure-in lg:text-[34px]">{question}</p>
       </section>
     );
   }
   const [figure, unit] = splitFigure(w.headline);
   return (
     <section aria-live="assertive" aria-atomic="true"
-      className="pinned mt-5 px-4 pb-4 pt-3 shadow-lift motion-safe:animate-card-in [transform:rotate(-1.2deg)] lg:px-5 lg:pb-5 lg:pt-4">
+      className="pinned mt-5 p-5 motion-safe:animate-card-in lg:p-6">
       <p className="label">{t(lang, "heardLabel")}</p>
       {w.heard && (
-        <p className="m-0 mt-1 font-serif text-[22px] italic leading-[1.1] motion-safe:animate-heard-in lg:text-[28px]">“{w.heard}.”</p>
+        <p className="m-0 mt-1.5 font-serif text-[22px] italic leading-[1.15] text-ink-soft motion-safe:animate-heard-in lg:text-[27px]">“{w.heard}.”</p>
       )}
-      <div className="mt-1 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
-        <span className="poster text-[64px] text-sindoor tabular-nums lg:text-[88px]">{figure}</span>
+      <div className="mt-2 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
+        <span className="poster text-[60px] text-sindoor tabular-nums lg:text-[80px]">{figure}</span>
         {unit && <span className="pb-2 font-serif text-[20px] italic leading-none lg:pb-3 lg:text-[26px]">{unit}.</span>}
       </div>
       {w.bars && (
-        <div className="mt-3 grid gap-2">
+        <div className="mt-4 grid gap-2.5 rounded-xl bg-paper/80 p-3.5">
           <Bar label={t(lang, "theirRate")} value={w.bars.their} max={Math.max(w.bars.their, w.bars.bank)} tone="their" />
           <Bar label={t(lang, "bankRate")} value={w.bars.bank} max={Math.max(w.bars.their, w.bars.bank)} tone="bank" />
         </div>
       )}
       {w.lines?.length > 0 && (
-        <ul className="m-0 mt-3.5 grid list-none gap-1 border-t border-dashed border-rule p-0 pt-3">
+        <ul className="m-0 mt-4 grid list-none gap-1.5 border-t border-rule p-0 pt-3.5 text-[15px] text-ink">
           {w.lines.map((l) => <li key={l}>{l}</li>)}
         </ul>
       )}
       {w.say && (
-        <p className="poster m-0 mt-3 text-[21px] leading-[1.2] lg:mt-4 lg:text-[26px] lg:leading-[1.15]"><span className="bar">{w.say}</span></p>
+        <p className="m-0 mt-4 rounded-xl border border-haldi/60 bg-haldi/25 px-4 py-3 font-body text-[17px] font-semibold leading-snug text-ink lg:text-[19px]">{w.say}</p>
       )}
       {latency !== null && latency !== undefined && (
-        <p className="label m-0 mt-3 text-right normal-case tracking-[0.06em] tabular-nums">
+        <p className="label m-0 mt-4 text-right normal-case tracking-[0.04em] tabular-nums">
           {duration(latency)} {t(lang, "whisperIn")}
         </p>
       )}
@@ -164,7 +165,7 @@ export function WhisperCard({ whisper: w, lang, latency }) {
 function Stamp({ label, tone = "bank" }) {
   return (
     <span role="img" aria-label={label}
-      className={cx("stamp motion-safe:animate-stamp-in", tone === "sindoor" && "border-sindoor text-sindoor")}>
+      className={cx("stamp motion-safe:animate-stamp-in", tone === "sindoor" && "!border-sindoor/30 !bg-sindoor/10 !text-sindoor")}>
       {label}
     </span>
   );
@@ -204,14 +205,14 @@ function SignQr({ sign, lang, onNewQr }) {
     } catch { /* no clipboard (plain http): the QR still works */ }
   };
   return (
-    <div className="mt-4 border-t border-dashed border-rule pt-3">
+    <div className="mt-5 border-t border-rule pt-4">
       <p className="label m-0 text-ink">{t(lang, "qrTitle")}</p>
       {live ? (
         <>
           <p className="m-0 mt-1 font-serif text-lg italic leading-tight">{t(lang, "qrScan")}</p>
           <div className="mt-3 flex flex-wrap items-end gap-4">
             <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(sign.svg)}`} alt={t(lang, "qrAlt")}
-              width="208" height="208" className="block h-[208px] w-[208px] rounded border-2 border-ink bg-card" />
+              width="208" height="208" className="block h-[208px] w-[208px] rounded-xl border border-rule bg-white p-2 shadow-soft" />
             <div className="grid gap-2">
               <span className="label normal-case tracking-[0.06em] tabular-nums" aria-live="off">
                 {t(lang, "qrExpiresIn").replace("{time}", clock(left))}
@@ -249,14 +250,18 @@ function SignStatus({ status, lang }) {
 export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp, sign, onNewQr }) {
   const locked = useContext(CallLock);
   return (
-    <section aria-live="polite" className="pinned mt-5 px-4 pb-4 pt-3 motion-safe:animate-card-in lg:px-5 lg:pb-5 lg:pt-4">
-      {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
-      <div className="mb-3 flex items-baseline justify-between gap-2 border-b-[3px] border-double border-ink pb-1.5">
-        <span className="poster text-[28px] lg:text-2xl">{t(lang, "receipt")}</span>
+    <section aria-live="polite" className="pinned mt-5 overflow-hidden motion-safe:animate-card-in">
+      <div className="flex items-center justify-between gap-2 border-b border-rule bg-paper/70 px-5 py-3">
+        <span className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-paper"><ReceiptText className="h-4 w-4" strokeWidth={1.8} /></span>
+          <span className="poster text-[24px]">{t(lang, "receipt")}</span>
+        </span>
         {saved && <span className="label tabular-nums text-ink">{r.date_text}</span>}
       </div>
-      <p className="m-0 font-serif text-[21px] italic leading-[1.2] lg:text-[26px]">{r.readback}</p>
-      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-dashed border-rule pt-3">
+      <div className="px-5 pb-5 pt-4">
+      {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
+      <p className="m-0 font-serif text-[22px] italic leading-[1.25] text-ink lg:text-[26px]">{r.readback}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-4">
         {saved ? (
           <>
             <Stamp label={t(lang, "youYes")} />
@@ -279,22 +284,23 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
           </p>
           {/* wa.me links: the user picks who gets it in WhatsApp; Birbal stores no contact. */}
           <div className="mt-3 flex flex-wrap gap-2">
-            <a className="btn-primary no-underline" href={r.whatsapp_other_url} target="_blank" rel="noopener noreferrer">
+            <a className="btn-primary !min-h-[44px] !px-4 text-[14px] no-underline" href={r.whatsapp_other_url} target="_blank" rel="noopener noreferrer">
               {t(lang, "sendToLender")}
             </a>
-            <a className="btn-quiet no-underline" href={r.whatsapp_trusted_url} target="_blank" rel="noopener noreferrer">
+            <a className="btn-quiet !min-h-[44px] !px-4 text-[14px] no-underline" href={r.whatsapp_trusted_url} target="_blank" rel="noopener noreferrer">
               {t(lang, "sendToTrusted")}
             </a>
             {r.agreement_url && (
-              <a className="btn-quiet no-underline" href={r.agreement_url} target="_blank" rel="noopener noreferrer">
+              <a className="btn-quiet !min-h-[44px] !px-4 text-[14px] no-underline" href={r.agreement_url} target="_blank" rel="noopener noreferrer">
                 {t(lang, "openAgreement")}
               </a>
             )}
-            {onPlay && <button type="button" className="btn-quiet" onClick={onPlay}>{t(lang, "playReceipt")}</button>}
+            {onPlay && <button type="button" className="btn-quiet !min-h-[44px] !px-4 text-[14px]" onClick={onPlay}>{t(lang, "playReceipt")}</button>}
           </div>
           {r.status === "borrower_only" && (sign?.svg || onNewQr) && <SignQr sign={sign} lang={lang} onNewQr={onNewQr} />}
         </>
       )}
+      </div>
     </section>
   );
 }
@@ -326,25 +332,25 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr, s
   if (w.event === "mismatch") {
     const unit = (v) => (w.unit === "rate" ? `${v}/100` : v);
     return (
-      <section aria-live="assertive" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
+      <section aria-live="assertive" className="pinned mt-5 p-5 motion-safe:animate-card-in">
         <div className="grid grid-cols-2 gap-3">
-          <div className="grid gap-1 rounded bg-paper px-3 py-3">
+          <div className="grid gap-1 rounded-xl bg-sindoor/[0.07] px-3.5 py-3">
             <span className="label">{t(lang, "theirs")}</span>
             <span className="poster text-2xl tabular-nums text-sindoor">{unit(w.theirs)}</span>
           </div>
-          <div className="grid gap-1 rounded bg-paper px-3 py-3">
+          <div className="grid gap-1 rounded-xl bg-bank/[0.08] px-3.5 py-3">
             <span className="label">{t(lang, "yours")}</span>
             <span className="poster text-2xl tabular-nums text-bank">{unit(w.yours)}</span>
           </div>
         </div>
-        <p className="m-0 mt-3">{w.headline}</p>
+        <p className="m-0 mt-3 text-[15px] text-ink">{w.headline}</p>
       </section>
     );
   }
   if (w.event === "balance") {
     return (
-      <section aria-live="assertive" className="pinned mt-5 px-5 pb-5 pt-4 motion-safe:animate-card-in">
-        <p className="poster m-0 text-3xl tabular-nums text-bank">{w.figure}</p>
+      <section aria-live="assertive" className="pinned mt-5 p-5 motion-safe:animate-card-in">
+        <p className="poster m-0 text-[40px] tabular-nums text-bank">{w.figure}</p>
         <p className="m-0 mt-2">{w.headline}</p>
       </section>
     );
@@ -352,7 +358,7 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr, s
   const asking = w.event === "payment_logged";
   return (
     <section aria-live="assertive"
-      className={cx("mt-5 rounded px-5 pb-4 pt-4 motion-safe:animate-card-in", asking ? "border-2 border-ink bg-haldi shadow-pin" : "pinned")}>
+      className={cx("mt-5 rounded-2xl p-5 motion-safe:animate-card-in", asking ? "border border-haldi/70 bg-haldi/20 shadow-float" : "pinned")}>
       <p className={cx("m-0", asking ? "poster text-xl" : "font-serif text-xl italic")}>{w.headline}</p>
     </section>
   );
@@ -364,8 +370,8 @@ const PROVIDERS = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" };
 export function AskCard({ ask, lang }) {
   const label = t(lang, "aiAnswer") + (ask.provider ? ` · ${PROVIDERS[ask.provider]}` : "");
   return (
-    <section aria-live="polite" className="pinned mt-5 px-5 pb-4 pt-4">
-      <p className="label m-0 mb-1.5">{label}</p>
+    <section aria-live="polite" className="pinned mt-5 p-5">
+      <p className="label m-0 mb-2 flex items-center gap-2"><span aria-hidden="true" className="h-2 w-2 rounded-full bg-sindoor" />{label}</p>
       <p className="m-0 min-h-[1.3em] font-serif text-[20px] italic leading-snug lg:text-[24px]">
         {ask.text}
         {!ask.done && <span aria-hidden="true" className="ml-1 inline-block h-[0.9em] w-[3px] translate-y-[2px] bg-sindoor motion-safe:animate-pulse" />}
