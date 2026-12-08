@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import agent, calculator, memory, notes, obs, phone, signing, whispers
 from .adapters import llm
-from .adapters import search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
+from .adapters import phone_twilio, search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
 from .parser.text import detect_language
 from .samples import load_scripts, load_seed_deals
@@ -371,6 +371,65 @@ async def scribe_token(request: Request) -> JSONResponse:
         return JSONResponse({"error": "speech service unavailable"}, status_code=502)
     obs.event("scribe.token", ms=round((time.perf_counter() - started) * 1000))
     return JSONResponse(token, headers={"Cache-Control": "no-store"})
+
+
+# --- Birbal calls a phone ---------------------------------------------------------------------
+#
+# The call button asks for a call to an allowed number. Twilio dials it and connects the call's
+# audio to our stream. The number is never logged. One call per browser at a time, daily caps.
+
+_call_address_limiter = stt_wispr.RateLimiter(limit=3, window=600, global_limit=None, evict_when_full=True)
+_call_owner_limiter = stt_wispr.RateLimiter(limit=3, window=600, global_limit=None, evict_when_full=True)
+
+
+async def watch_unconnected(ticket: str) -> None:
+    """If the phone never connects its audio, free the browser and tell its screen."""
+    await asyncio.sleep(phone.settings().ticket_s)
+    owner = phone.calls.cancel(ticket)
+    if owner:
+        obs.event("phone.call", placed=False, reason="not connected")
+        signing.notify(owner, {"type": "call_ended", "reason": "not_connected", "via": "phone"})
+
+
+@app.post("/api/call")
+async def place_call(request: Request) -> JSONResponse:
+    base = signing.public_base(request.headers, str(request.base_url))
+    state = phone.status(base)
+    if not state["enabled"]:
+        return JSONResponse({"error": state["reason"]}, status_code=503)
+    owner = owner_for(request.cookies.get(OWNER_COOKIE, ""))
+    if not owner or not _same_origin(request):
+        return JSONResponse({"error": "no owner"}, status_code=403)
+    if not (_call_address_limiter.allow(_client_key(request)) and _call_owner_limiter.allow(owner)):
+        obs.event("phone.call", placed=False, reason="rate limited")
+        return JSONResponse({"error": "try again later"}, status_code=429)
+    try:
+        body = await request.json()
+        number = phone_twilio.normalise_number(str(body.get("phone", "")))
+        lang = str(body.get("lang") or "hi-Latn")[:12]
+    except (ValueError, AttributeError, TypeError):
+        number, lang = None, "hi-Latn"
+    if number is None or number not in phone.allowed_numbers():
+        obs.event("phone.call", placed=False, reason="number not allowed")
+        return JSONResponse({"error": "number not allowed"}, status_code=400)
+    try:
+        ticket = phone.calls.issue(owner, lang, base)
+    except phone.CallRefused as refused:
+        obs.event("phone.call", placed=False, reason=refused.reason)
+        return JSONResponse({"error": refused.reason},
+                            status_code=409 if refused.reason == "call already on" else 429)
+    try:
+        sid = await asyncio.to_thread(
+            phone_twilio.create_call, number,
+            phone_twilio.twiml(phone.stream_url(base), ticket), phone.settings().max_minutes * 60)
+    except phone_twilio.Unavailable:
+        phone.calls.cancel(ticket)
+        obs.event("phone.call", placed=False, reason="call failed")
+        return JSONResponse({"error": "call failed"}, status_code=502)
+    phone.calls.attach_sid(ticket, sid)
+    obs.event("phone.call", placed=True, reason="")
+    asyncio.create_task(watch_unconnected(ticket))
+    return JSONResponse({"status": "calling"})
 
 
 # --- the other side signs on their own phone ---------------------------------------------------

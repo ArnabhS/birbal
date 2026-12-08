@@ -157,3 +157,149 @@ def test_parse_frame_and_messages():
     assert json.loads(phone_twilio.media_message("MZ1", b"\xff\x7f")) == {
         "event": "media", "streamSid": "MZ1", "media": {"payload": base64.b64encode(b"\xff\x7f").decode()}}
     assert json.loads(phone_twilio.mark_message("MZ1", "w3")) == {"event": "mark", "streamSid": "MZ1", "mark": {"name": "w3"}}
+
+
+# --- POST /api/call, tickets and limits ----------------------------------------------------------
+
+class FakeTwilio:
+    def __init__(self):
+        self.calls = []
+
+    def create_call(self, to, twiml_text, time_limit_s, client=None):
+        self.calls.append((to, twiml_text, time_limit_s))
+        return "CA1"
+
+
+@pytest.fixture
+def fake_twilio(monkeypatch):
+    fake = FakeTwilio()
+    monkeypatch.setattr(phone_twilio, "create_call", fake.create_call)
+    return fake
+
+
+@pytest.fixture
+def on_client(monkeypatch):
+    import backend.main as main
+
+    set_everything(monkeypatch)
+    monkeypatch.setenv("PUBLIC_URL", "https://x.example")
+    monkeypatch.setattr(phone, "calls", phone.CallRegistry())
+    for name in ("_call_address_limiter", "_call_owner_limiter"):
+        monkeypatch.setattr(main, name, main.stt_wispr.RateLimiter(
+            limit=3, window=600, global_limit=None, evict_when_full=True))
+    client = TestClient(app)
+    client.get("/")  # gets the owner cookie
+    return client
+
+
+def owner_of(client):
+    import backend.main as main
+    return main.owner_for(client.cookies.get(main.OWNER_COOKIE))
+
+
+def test_call_off_by_default():
+    assert TestClient(app).post("/api/call", json={"phone": "9876543210"}).status_code == 503
+
+
+def test_call_needs_owner_cookie_and_same_origin(on_client, fake_twilio):
+    body = {"phone": ALLOWED}
+    assert TestClient(app).post("/api/call", json=body).status_code == 403  # no cookie
+    r = on_client.post("/api/call", json=body, headers={"Origin": "https://evil.example"})
+    assert r.status_code == 403 and r.json() == {"error": "no owner"}
+    assert fake_twilio.calls == []
+
+
+def test_unlisted_and_bad_numbers_get_same_400(on_client, fake_twilio):
+    seen = [on_client.post("/api/call", json={"phone": n}) for n in ("9999999999", "abc")]
+    assert [r.status_code for r in seen] == [400, 400]
+    assert all(r.json() == {"error": "number not allowed"} for r in seen)
+    assert fake_twilio.calls == []
+
+
+def test_call_places_twilio_call_with_stream_and_limit(on_client, fake_twilio):
+    r = on_client.post("/api/call", json={"phone": "98765 43210", "lang": "hi-Latn"})
+    assert r.json() == {"status": "calling"}
+    to, twiml_text, limit = fake_twilio.calls[0]
+    assert to == "+919876543210" and limit == 600 and "wss://x.example/phone/stream" in twiml_text
+    assert phone.calls.live(owner_of(on_client))
+
+
+def test_second_press_while_calling_is_refused(on_client, fake_twilio):
+    assert on_client.post("/api/call", json={"phone": ALLOWED}).status_code == 200
+    r = on_client.post("/api/call", json={"phone": ALLOWED})
+    assert r.status_code == 409 and r.json() == {"error": "call already on"}
+    assert len(fake_twilio.calls) == 1
+
+
+def test_daily_calls_and_minutes_caps():
+    days = [1]
+    reg = phone.CallRegistry(today=lambda: days[0])
+    for i in range(5):
+        reg.cancel(reg.issue(f"o{i}", "en", "https://h"))
+    with pytest.raises(phone.CallRefused) as err:
+        reg.issue("o9", "en", "https://h")
+    assert err.value.reason == "daily calls used"
+    days[0] = 2  # a new IST day resets both
+    reg.redeem(reg.issue("o9", "en", "https://h"))
+    reg.ended("o9", 30 * 60)
+    with pytest.raises(phone.CallRefused) as err:
+        reg.issue("o9", "en", "https://h")
+    assert err.value.reason == "daily minutes used"
+    days[0] = 3
+    reg.issue("o9", "en", "https://h")
+
+
+def test_rate_limit_three_per_ten_minutes(on_client, fake_twilio):
+    codes = []
+    for _ in range(4):
+        codes.append(on_client.post("/api/call", json={"phone": ALLOWED}))
+        phone.calls.ended(owner_of(on_client), 1)  # free the lock so only the limiter says no
+        phone.calls.tickets.clear()
+    assert [r.status_code for r in codes] == [200, 200, 200, 429]
+    assert codes[3].json() == {"error": "try again later"}
+
+
+def test_twilio_failure_cancels_ticket(on_client, monkeypatch):
+    def boom(*args, **kwargs):
+        raise phone_twilio.Unavailable("down")
+    monkeypatch.setattr(phone_twilio, "create_call", boom)
+    r = on_client.post("/api/call", json={"phone": ALLOWED})
+    assert r.status_code == 502 and r.json() == {"error": "call failed"}
+    assert not phone.calls.live(owner_of(on_client))
+
+
+def test_ticket_single_use_and_expiry():
+    now = [1000.0]
+    reg = phone.CallRegistry(clock=lambda: now[0])
+    t = reg.issue("o1", "en", "https://h")
+    assert reg.live("o1")
+    got = reg.redeem(t)
+    assert got is not None and got.owner == "o1" and reg.redeem(t) is None
+    assert reg.live("o1")  # connected until it ends
+    reg.ended("o1", 5)
+    assert not reg.live("o1")
+    t2 = reg.issue("o1", "en", "https://h")
+    now[0] += 121
+    assert not reg.live("o1") and reg.redeem(t2) is None
+    t3 = reg.issue("o1", "en", "https://h")
+    assert reg.cancel(t3) == "o1" and reg.cancel(t3) is None and not reg.live("o1")
+    t4 = reg.issue("o1", "en", "https://h")
+    now[0] += 121
+    assert reg.cancel(t4) == "o1"  # the expiry watch still frees an expired ticket
+
+
+def test_unconnected_call_tells_the_screen(on_client, fake_twilio, monkeypatch):
+    monkeypatch.setattr(phone, "settings", lambda: phone.Settings(5, 30, 10, 180, 0.05))
+    with on_client, on_client.websocket_connect("/ws") as ws:  # one event loop for the watch task too
+        ws.send_json({"type": "hello", "lang": "hi-Latn"})
+        ws.receive_json()
+        assert on_client.post("/api/call", json={"phone": ALLOWED}).status_code == 200
+        assert ws.receive_json() == {"type": "call_ended", "reason": "not_connected", "via": "phone"}
+    assert not phone.calls.live(owner_of(on_client))
+
+
+def test_number_never_logged(on_client, fake_twilio, caplog):
+    with caplog.at_level(logging.DEBUG):
+        on_client.post("/api/call", json={"phone": "98765 43210"})
+        on_client.post("/api/call", json={"phone": "9999943210"})
+    assert "9876543210" not in caplog.text and "43210" not in caplog.text
