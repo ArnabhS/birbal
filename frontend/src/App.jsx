@@ -18,6 +18,7 @@ import {
 } from "./lib/speech.js";
 import { phraseSummary, trace } from "./lib/debug.js";
 import { isLoanKind, storageGet, storageSet, wisprClientId } from "./lib/text.js";
+import { PhraseDebouncer } from "./lib/debounce.js";
 import { ScribeSTT } from "./lib/scribe_stt.js";
 import { pauseCloud, resumeCloud, speakCloud, stopCloud } from "./lib/voice.js";
 import { WisprSTT, tokenFetcher } from "./lib/wispr.js";
@@ -115,6 +116,14 @@ export default function App() {
     send({ type: "utterance", id, text, ...(demo ? { demo: true } : {}), ...(demoAi ? { demo_ai: true } : {}) });
     return done;
   };
+  io.current.submitUtterance = submitUtterance;
+
+  /** Spoken phrases wait briefly in case the sentence goes on (lib/debounce.js); typed
+   *  text and demo lines go straight to submitUtterance. */
+  const heldPhrases = () => (io.current.held ??= new PhraseDebouncer({
+    send: (text, endedAt) => io.current.submitUtterance(text, endedAt),
+    onHeld: (text) => setInterim(text ? { text, highlights: [] } : null),
+  }));
 
   /** A button press for the server (receipt, taps, deal questions). */
   const sendControl = (msg) => {
@@ -420,6 +429,12 @@ export default function App() {
   // --- listening -------------------------------------------------------------------------
 
   const onInterim = (text) => {
+    // A held phrase waits for these words and shows in front of them.
+    const held = io.current.held?.text;
+    if (held) {
+      io.current.held.speaking();
+      text = `${held} ${text}`;
+    }
     setInterim({ text, highlights: [] });
     send({ type: "interim", text });
     // Browser speech reports no mic level: let words arriving move the wave instead.
@@ -442,7 +457,9 @@ export default function App() {
     const info = languageInfo(now.current.lang);
     const handlers = {
       onInterim,
-      onFinal: (text, endedAt) => submitUtterance(text, endedAt),
+      // While listening, a phrase is held in case the sentence goes on; one that
+      // arrives after stop goes at once.
+      onFinal: (text, endedAt) => (io.current.stt ? heldPhrases().final(text, endedAt) : submitUtterance(text, endedAt)),
       onState: (s) => {
         setListening(s === "listening");
         if (s !== "listening") setLevel(0);
@@ -486,6 +503,7 @@ export default function App() {
     if (!io.current.stt) return;
     io.current.stt.stop();
     io.current.stt = null;
+    io.current.held?.flush(); // the last phrase goes now, not after the hold
     setListening(false);
     stopAllSpeech();
   };
@@ -507,6 +525,7 @@ export default function App() {
   };
 
   const newDeal = () => {
+    io.current.held?.cancel(); // a half-said phrase belongs to the old deal
     send({ type: "reset" });
     clearScreen();
   };
