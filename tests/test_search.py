@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
-from backend import agent, obs
+from backend import agent, obs, whispers
 from backend.adapters import llm, search_tavily
 from backend.main import app
 
@@ -977,3 +977,36 @@ def test_a_dropped_number_takes_its_percent_and_rupee_sign_with_it():
 def test_the_results_say_how_a_web_number_reaches_the_person():
     text = agent.web_results_text([RESULT])
     assert "{placeholder}" in text and "removed" in text
+
+
+def test_an_answer_that_never_comes_after_a_search_gets_a_calm_line_not_the_rules(fresh_store, with_search,
+                                                                                   monkeypatch):
+    # 8 Dec 2026 call: "नहीं, क्या ये deal मुझे लेना चाहिए?" searched, then the answer stalled; the
+    # rules read the "नहीं" as a no to the read-back. After a search, the person was told to wait:
+    # they hear that no answer came, and nothing is decided for them.
+    class SearchesThenStalls(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                    {"name": "web_search", "args": json.dumps({"query": "bank loan rate today"}),
+                     "id": "c1", "index": 0}]))
+                return
+            await asyncio.sleep(5)
+            yield ChatGenerationChunk(message=AIMessageChunk(content="late"))
+
+    monkeypatch.setattr(search_tavily, "search", lambda q: [RESULT])
+    monkeypatch.setattr(agent, "MAX_ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(agent, "SEARCH_ANSWER_SECONDS", 0.3)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", SearchesThenStalls(script=[]))])
+    end = collect(session(lang="hi"), "क्या ये deal मुझे लेना चाहिए?", fresh_store)[-1]
+    assert not end.get("error")
+    assert [c["event"] for c in end["cards"]] == ["search_failed"]
+    assert end["cards"][0]["speak"] == whispers.compose_notice("search_failed", "hi")["speak"]
+
+
+def test_a_call_turn_waits_long_enough_for_the_answer_after_a_search():
+    from backend import phone_bolna_call
+
+    # first output (a slow provider) + the search + the answer's own time, with room to spare
+    assert phone_bolna_call.TURN_TIMEOUT_S >= agent.MAX_ANSWER_SECONDS + agent.SEARCH_ANSWER_SECONDS + 10

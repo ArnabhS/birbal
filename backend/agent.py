@@ -36,7 +36,7 @@ log = logging.getLogger("birbal.agent")
 
 MAX_ANSWER_SECONDS = 10.0  # hard cap on one streamed answer
 MIN_PROVIDER_SECONDS = 5.0  # a fallback provider gets at least this long, even past the cap
-SEARCH_ANSWER_SECONDS = 10.0  # after a web search, the answer gets this long of its own
+SEARCH_ANSWER_SECONDS = 15.0  # after a web search, the answer gets this long of its own
 RECURSION_LIMIT = 8        # agent steps per phrase: at most a few model calls
 
 LANGUAGE_NAMES = {
@@ -2306,6 +2306,11 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         caution_if_refused(session, text, cards)
         delta, sentences = out.finish()
         answer = out.display.strip() if _has_letter(out.display) else ""
+        if stalled and not cards and not answer and "web_search" in tools_used:
+            # The person was told to wait for the search: they hear that no answer came, never
+            # the rules' reading of a question (a "nahi" in it taken as a no to the read-back).
+            obs.event("ask.failed", s=s, u=u, reason="no answer after the search", provider=provider)
+            cards["search"] = whispers.compose_notice("search_failed", session["lang"])
         if (stalled and not cards and not answer and session.get("deal") == deal_before
                 and "deal_book" not in tools_used):
             # Cut off before saying or showing anything: the rules answer the phrase instead

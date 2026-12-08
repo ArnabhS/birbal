@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from . import obs, phone, signing, whispers
 from .phone_call import CONVERSE_GRACE_S, Hooks, PhoneTransport
 
-TURN_TIMEOUT_S = 25.0        # the longest a phrase's answer may take before the reply ends
+TURN_TIMEOUT_S = 40.0        # the longest a phrase's answer may take (a search included)
 MAX_PHRASE_CHARS = 2000
 TICKET = re.compile(r"call:([A-Za-z0-9_-]{16,64})")
 DTMF = re.compile(r"dtmf_number\s*:\s*([0-9*#]{1,32})", re.IGNORECASE)
