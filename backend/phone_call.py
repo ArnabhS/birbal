@@ -470,6 +470,9 @@ class PhoneTransport:
         self.owner = session["owner"]
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.put({"type": "hello", "lang": lang})
+        # Each call starts a new deal ("Deal shuru kariye"): one left from before would make a
+        # repeated amount "nothing new", and Birbal silent. Mirrored, so the screens clear too.
+        self.put({"type": "reset"})
 
     def put(self, message: dict) -> None:
         self.inbox.put_nowait(json.dumps(message, ensure_ascii=False))

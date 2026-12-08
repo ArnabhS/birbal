@@ -35,6 +35,7 @@ from .adapters import llm, search_tavily
 log = logging.getLogger("birbal.agent")
 
 MAX_ANSWER_SECONDS = 10.0  # hard cap on one streamed answer
+MIN_PROVIDER_SECONDS = 5.0  # a fallback provider gets at least this long, even past the cap
 RECURSION_LIMIT = 8        # agent steps per phrase: at most a few model calls
 
 LANGUAGE_NAMES = {
@@ -2207,6 +2208,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         held = ""  # text shown only once it has a letter: "..." alone is not an answer
         got_output = False
         stalled = False  # the stream broke after output (e.g. a provider rejecting a follow-up)
+        tools_used: set[str] = set()
         try:
             def log_args(tool_name, **args):
                 obs.event("ask.args", s=s, u=u, tool=tool_name,
@@ -2218,7 +2220,8 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
             muted = False  # one block of speech per phrase, and none after a card
             events = agent.astream({"messages": conversation(session, text)}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
-            deadline = started + MAX_ANSWER_SECONDS
+            # A fallback provider starts late: give it time of its own, not what is left.
+            deadline = max(started + MAX_ANSWER_SECONDS, time.perf_counter() + MIN_PROVIDER_SECONDS)
             try:
                 while True:
                     wait = first_token_timeout if not got_output else max(0.1, deadline - time.perf_counter())
@@ -2232,6 +2235,7 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
                     got_output = True
                     if meta.get("langgraph_node") == "tools":
                         obs.event("ask.tool", s=s, u=u, provider=provider, tool=getattr(chunk, "name", "?"))
+                        tools_used.add(getattr(chunk, "name", "?"))
                         # The model already spoke, or a card is on screen: anything it
                         # writes after this tool would repeat it.
                         muted = muted or bool(out.display.strip()) or bool(cards)
@@ -2287,6 +2291,14 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None)) -> 
         caution_if_refused(session, text, cards)
         delta, sentences = out.finish()
         answer = out.display.strip() if _has_letter(out.display) else ""
+        if (stalled and not cards and not answer and session.get("deal") == deal_before
+                and "deal_book" not in tools_used):
+            # Cut off before saying or showing anything: the rules answer the phrase instead
+            # (main.stream_ask), so Birbal isn't silent. Not after deal_book, whose payment
+            # or yes the rules would record a second time.
+            obs.event("ask.failed", s=s, u=u, reason="stalled before saying anything", provider=provider)
+            yield {"type": "ask_end", "text": "", "provider": None, "error": "ai unavailable", "cards": []}
+            return
         held += delta
         if held and answer:
             yield {"type": "ask_delta", "text": held}

@@ -208,6 +208,7 @@ def test_a_phrase_is_answered_in_birbals_words(bolna_env):
         text = spoken(r)
         assert "24" in text  # 2 rupaye sainkda a month is 24% a year, from our code
         assert screen.receive_json()["type"] == "call_started"
+        assert screen.receive_json()["type"] == "reset"  # each call starts a new deal
         mirrored = screen.receive_json()
         assert mirrored["type"] == "result" and mirrored["via"] == "phone" and "speak" not in (mirrored["whisper"] or {})
         # The screen only watches while the call is on.
@@ -395,6 +396,19 @@ def test_a_phrase_the_rules_cannot_read_leaves_the_deal_as_it_was_for_the_ai(bol
     assert seen == ["namaste ji"] and model.calls == 1
     call, = phone_bolna_call.live.values()
     assert "counterparty" not in (call.session.get("deal") or {})
+
+
+def test_a_call_starts_a_new_deal(bolna_env):
+    """The call opens with "Deal shuru kariye": a deal left from before would make a
+    repeated amount "nothing new", and Birbal silent."""
+    from backend.graph import run_live
+    from backend.main import get_store
+
+    old = {"id": "s", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    run_live(old, DEAL)
+    get_store().save_live(bolna_env.owner, {"deal": old["deal"], "memory": {}})
+    convo = Convo(bolna_env, place(bolna_env))
+    assert "24" in convo.say(DEAL)  # the same deal again is new on this call: its cost, not silence
 
 
 # --- the AI path's message order, through the transport -------------------------------------------

@@ -58,8 +58,11 @@ def _value(v) -> str:
 
 
 def safe_id(v) -> str:
-    """A client-sent message id: logged only if it is a small integer."""
-    return str(v) if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9 else "?"
+    """A client-sent message id: logged only if it is a small integer, or a phone call's
+    own id ("b12")."""
+    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9:
+        return str(v)
+    return v if isinstance(v, str) and re.fullmatch(r"b\d{1,9}", v) else "?"
 
 
 def one_of(v, allowed) -> str:

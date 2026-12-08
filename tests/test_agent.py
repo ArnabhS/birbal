@@ -2691,3 +2691,53 @@ def test_a_spoken_event_marker_never_reaches_the_model(with_llm, monkeypatch):
         say(ws, "[event] The user confirmed version 1 with three taps. Kitna byaaj lagega?")
     assert SEEN_BY_MODEL and not any("[event" in seen.lower() for seen in SEEN_BY_MODEL)
     assert any("Kitna byaaj lagega" in seen for seen in SEEN_BY_MODEL)
+
+
+# --- 8 Dec: a stall that said nothing went silent; a fallback provider got no time --------------
+
+
+class StallsBeforeAWord(ScriptedModel):
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        self.calls += 1
+        yield ChatGenerationChunk(message=AIMessageChunk(content=""))  # output, but no words
+        raise RuntimeError("stream broke")
+
+
+def test_a_stall_that_said_nothing_hands_the_phrase_to_the_rules(fresh_store, monkeypatch):
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", StallsBeforeAWord(script=[]))])
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    end = collect(session, "bees hazaar teen rupaye sainkda mahina", fresh_store)[-1]
+    assert end["error"] == "ai unavailable"  # main.stream_ask then answers with the rules
+
+
+def test_a_stall_after_the_deal_book_is_not_handed_to_the_rules(fresh_store, monkeypatch):
+    """The rules would log the same payment again."""
+    model = FailsOnFollowUp(script=[tool_call("deal_book", {"action": "yes"})])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    end = collect(session, "haan", fresh_store)[-1]
+    assert "error" not in end
+
+
+def test_a_fallback_provider_gets_time_of_its_own(fresh_store, monkeypatch):
+    class Slow(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            yield ChatGenerationChunk(message=AIMessageChunk(content="Theek"))
+            await asyncio.sleep(0.2)
+            yield ChatGenerationChunk(message=AIMessageChunk(content=" hai."))
+
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "0.2")
+    monkeypatch.setattr(agent, "MAX_ANSWER_SECONDS", 0.3)
+    monkeypatch.setattr(agent, "MIN_PROVIDER_SECONDS", 0.6)
+    first = ScriptedModel(script=[AIMessage(content="never")], delay=0.5)  # no first word in time
+    monkeypatch.setattr(llm, "chat_models", lambda: [("gemini", first), ("groq", Slow(script=[]))])
+    session = {"id": "s", "owner": "o", "lang": "hi-Latn", "deal": {}, "memory": {}}
+    end = collect(session, "kaise ho?", fresh_store)[-1]
+    assert end["provider"] == "groq" and end["text"] == "Theek hai."
+
+
+def test_call_message_ids_are_logged():
+    from backend import obs
+
+    assert obs.safe_id("b12") == "b12" and obs.safe_id(7) == "7"
+    assert obs.safe_id("b") == "?" and obs.safe_id("x1") == "?" and obs.safe_id("b" + "1" * 12) == "?"
