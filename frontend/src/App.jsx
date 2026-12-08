@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ReplyCard } from "./components/Cards.jsx";
 import { Header, Notice, Tabs } from "./components/Chrome.jsx";
 import { Device } from "./components/Device.jsx";
+import { Onboarding } from "./components/Onboarding.jsx";
 import {
   BirbalStage, CardsSheet, Conversation, DealSheet, DetailsSheet, ListenDock, Welcome, engineSummary, hasTerms,
 } from "./components/Live.jsx";
@@ -46,6 +47,7 @@ export default function App() {
   }, [ui]);
   const [config, setConfig] = useState(null);
   const [listening, setListening] = useState(false);
+  const [onboarded, setOnboarded] = useState(() => storageGet("birbal.onboarded") === "1");
   const [muted, setMuted] = useState(() => storageGet("birbal.muted") === "1");
   const [failedEngines, setFailedEngines] = useState([]); // cloud speech engines that failed
   const [voiceFailed, setVoiceFailed] = useState(false);
@@ -718,6 +720,11 @@ export default function App() {
       <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:items-center lg:gap-12 lg:px-8">
       <Device>{(framed) => (
       <div className={framed ? "app-bg relative flex h-full w-full flex-col" : "app-bg relative flex h-dvh w-full max-w-[640px] flex-1 flex-col"}>
+        {!onboarded && (
+          <Onboarding lang={lang} onLang={changeLanguage} earbudSupported={earbud.supported}
+            onArmEarbuds={() => earbudRef.current.arm()} onDemo={() => setDemoOpen(true)}
+            onDone={() => { storageSet("birbal.onboarded", "1"); setOnboarded(true); }} />
+        )}
         <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
