@@ -465,8 +465,9 @@ async def phone_stream(websocket: WebSocket) -> None:
         return
     hooks = phone_call.Hooks(
         converse, new_session, save_session, budget=_tts_budget,
-        readback_fingerprint=lambda session: ((memory.open_readback_card(session, get_store()) or {})
-                                              .get("receipt") or {}).get("fingerprint"))
+        # Read-only: it runs on the event loop while a worker may be changing this session.
+        # A stale read-back is refused when the press is handled.
+        readback_fingerprint=lambda session: ((session.get("memory") or {}).get("flow") or {}).get("fingerprint"))
     await phone_call.PhoneCall(websocket, ticket, start["stream_sid"], start["call_sid"], hooks).run()
 
 
@@ -1407,6 +1408,10 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
     async def send_pushed(message: dict) -> None:
         """The other side answered on their phone: show it, and tell the AI as an event."""
         if message.get("via") == "phone":  # the call's own messages: show them, nothing more
+            if message.get("type") == "call_ended":
+                # The call owned the deal: take its copy, so this screen's older one can't be saved over it.
+                fresh = await asyncio.to_thread(new_session, session["owner"] if session.get("has_owner_cookie") else None)
+                session["deal"], session["memory"] = fresh["deal"], fresh["memory"]
             await transport.send_json(message)
             return
         w = message.get("whisper") or {}

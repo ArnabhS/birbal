@@ -184,7 +184,13 @@ def _put(queue: asyncio.Queue, message: dict) -> None:
     try:
         queue.put_nowait(message)
     except asyncio.QueueFull:  # a stuck screen: it sees the status in My deals instead
-        pass
+        if message.get("type") != "call_ended":
+            return
+        try:  # the end of a call must get through: make room by dropping the oldest item
+            queue.get_nowait()
+            queue.put_nowait(message)
+        except (asyncio.QueueEmpty, asyncio.QueueFull):
+            pass
 
 
 def notify(owner: str, message: dict | Callable[[str], dict]) -> int:
@@ -200,9 +206,10 @@ def notify(owner: str, message: dict | Callable[[str], dict]) -> int:
     sent = 0
     for queue, loop, base in targets:
         local = loop is None or loop is here
-        if (local and queue.full()) or (not local and loop.is_closed()):
-            continue
         payload = message(base) if callable(message) else message
+        full_ok = isinstance(payload, dict) and payload.get("type") == "call_ended"  # _put makes room
+        if (local and queue.full() and not full_ok) or (not local and loop.is_closed()):
+            continue
         if local:
             _put(queue, payload)
         else:

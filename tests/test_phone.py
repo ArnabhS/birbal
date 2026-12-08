@@ -134,6 +134,13 @@ def test_create_call_error_is_unavailable_and_log_has_status_only(monkeypatch, c
     assert "9876543210" not in caplog.text and TOKEN not in caplog.text
 
 
+def test_create_call_non_object_json_is_unavailable(monkeypatch):
+    set_twilio(monkeypatch)
+    client = mock_client(lambda request: httpx.Response(201, json=["not", "an", "object"]))
+    with pytest.raises(phone_twilio.Unavailable):
+        phone_twilio.create_call("+919876543210", "<Response/>", 600, client=client)
+
+
 def test_create_call_without_keys_is_unavailable():
     with pytest.raises(phone_twilio.Unavailable):
         phone_twilio.create_call("+919876543210", "<Response/>", 600)

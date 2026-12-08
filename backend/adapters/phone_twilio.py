@@ -92,7 +92,8 @@ def create_call(to: str, twiml_text: str, time_limit_s: int, client: httpx.Clien
                 {"To": to, "From": _env("TWILIO_FROM_NUMBER"), "Twiml": twiml_text,
                  "TimeLimit": str(time_limit_s)}, client)
     try:
-        sid = res.json().get("sid")
+        body = res.json()
+        sid = body.get("sid") if isinstance(body, dict) else None
     except ValueError:
         sid = None
     if not isinstance(sid, str) or not sid:

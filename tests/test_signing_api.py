@@ -360,6 +360,22 @@ def test_notify_from_another_thread_reaches_the_queue():
     assert count == 1 and got == {"type": "result", "n": 1}
 
 
+def test_call_ended_gets_through_a_full_screen_queue():
+    async def scenario():
+        q = asyncio.Queue(maxsize=2)
+        off = signing.register("owner-full", q)
+        signing.notify("owner-full", {"type": "result", "n": 1})
+        signing.notify("owner-full", {"type": "result", "n": 2})
+        signing.notify("owner-full", {"type": "result", "n": 3})  # dropped: the queue is full
+        signing.notify("owner-full", {"type": "call_ended", "via": "phone"})
+        got = [q.get_nowait() for _ in range(q.qsize())]
+        off()
+        return got
+
+    got = asyncio.run(scenario())
+    assert got[-1]["type"] == "call_ended" and len(got) == 2 and {"type": "result", "n": 3} not in got
+
+
 def tap_a_receipt(ws):
     ws.send_json({"type": "hello", "lang": "hi-Latn"})
     ws.receive_json()

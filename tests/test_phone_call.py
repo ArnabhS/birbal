@@ -305,6 +305,16 @@ def test_stream_refuses_without_valid_ticket(on_env, monkeypatch):
         expect_closed_1008(tw)
 
 
+def test_stream_refuses_a_start_frame_for_another_call(on_env, fake_scribe):
+    ticket = ticket_for(on_env)  # placed as CA1
+    frame = json.loads(start_frame(ticket))
+    frame["start"]["callSid"] = "CA2"
+    with on_env.websocket_connect("/phone/stream") as tw:
+        tw.send_text(json.dumps(frame))
+        expect_closed_1008(tw)
+    assert not phone.calls.live(on_env.owner)  # the slot is free again
+
+
 def test_stream_refused_when_switched_off(on_env, monkeypatch):
     ticket = ticket_for(on_env)
     monkeypatch.setenv("PHONE_CALLS", "off")
@@ -758,6 +768,21 @@ def test_presses_after_terms_changed_are_stale(on_env, fake_scribe, fake_synth):
     assert "receipt_user_signed" not in events
 
 
+def test_press_hook_does_not_touch_the_session_state(on_env, fake_scribe, fake_synth, monkeypatch):
+    import backend.memory as memory
+    def boom(*a, **k):
+        raise AssertionError("the press hook must be read-only")
+    fake_scribe.finals = [DEAL, "deal pakki"]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        open_readback_on_call(call, screen)
+        monkeypatch.setattr(memory, "open_readback_card", boom)
+        press(call, "1", "1", "1")
+        results_until(screen, "receipt_user_signed")
+    finally:
+        end_call(ws, tw, call)
+
+
 def test_presses_with_nothing_open_say_so(on_env, fake_scribe, fake_synth):
     fake_scribe.finals = [DEAL]
     ws, screen, tw, call = start_call(on_env)
@@ -842,6 +867,32 @@ def test_every_deal_changing_message_is_refused_during_a_call(on_env, fake_scrib
         end_call(ws, tw, call)
     ws3 = on_env.websocket_connect("/ws")  # after the call, a screen is told there is none
     s3 = ws3.__enter__()
-    s3.send_json({"type": "hello", "lang": "hi-Latn"})
-    assert s3.receive_json()["call"] is False
-    ws3.__exit__(None, None, None)
+    try:
+        s3.send_json({"type": "hello", "lang": "hi-Latn"})
+        assert s3.receive_json()["call"] is False
+    finally:
+        ws3.__exit__(None, None, None)
+
+
+def test_screen_session_takes_the_calls_deal_when_the_call_ends(on_env, fake_scribe, fake_synth, monkeypatch):
+    import backend.main as main
+    sessions = []
+    real = main.new_session
+    monkeypatch.setattr(main, "new_session", lambda owner: sessions.append(real(owner)) or sessions[-1])
+    fake_scribe.finals = [DEAL]
+    ws, screen = open_screen(on_env)  # opened before the call: its copy of the deal is empty
+    screen_session = sessions[-1]
+    assert not screen_session["deal"]
+    try:
+        tw = on_env.websocket_connect("/phone/stream")
+        call = tw.__enter__()
+        call.send_text(json.dumps({"event": "connected", "protocol": "Call"}))
+        call.send_text(start_frame(ticket_for(on_env)))
+        say_and_wait(call, screen, None)
+        call.send_text(STOP)
+        drain(call)
+        tw.__exit__(None, None, None)
+        screen_until(screen, lambda m: m.get("type") == "call_ended")
+        assert screen_session["deal"].get("principal")  # reloaded before the message went out
+    finally:
+        ws.__exit__(None, None, None)

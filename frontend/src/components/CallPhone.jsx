@@ -17,10 +17,23 @@ const REASON_KEYS = {
   "needs public https address": "callNeedsHttps",
 };
 
+const ERROR_KEYS = {
+  "daily minutes used": "callErrMinutes",
+  "daily calls used": "callErrCalls",
+  "try again later": "callErrLater",
+  "call failed": "callErrFailed",
+  "number not allowed": "callErrNumber",
+  "call already on": "callErrOn",
+  "no owner": "callErrOwner",
+};
+
+/** The server's English error as words in the chosen language, with a generic fallback. */
+export const errorText = (lang, error) => t(lang, ERROR_KEYS[error] || "callNotConnected");
+
 export const reasonText = (lang, reason) => t(lang, REASON_KEYS[reason] || "callOff");
 
 /** `phone`: config.phone ({enabled, reason}). `callState`: "idle" | "calling" | "on".
- *  `note`: "not_connected" or the server's error, shown on the status line. `onCall(number)`
+ *  `note`: "not_connected" or {error} from the server, shown on the status line. `onCall(number)`
  *  places the call. */
 export function CallPhone({ lang, phone, callState, note = null, onCall, id = "call-phone" }) {
   const [number, setNumber] = useState(() => storageGet("birbal.phone") || "+91");
@@ -31,7 +44,7 @@ export function CallPhone({ lang, phone, callState, note = null, onCall, id = "c
   else if (callState === "calling") status = t(lang, "callCalling");
   else if (callState === "on") status = t(lang, "callOn");
   else if (note === "not_connected") status = t(lang, "callNotConnected");
-  else if (note) status = note;
+  else if (note?.error) status = errorText(lang, note.error);
 
   const submit = (e) => {
     e.preventDefault();

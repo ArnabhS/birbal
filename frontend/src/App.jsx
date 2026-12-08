@@ -77,7 +77,7 @@ export default function App() {
   const [deals, setDeals] = useState(null);
   // A phone call: "idle" | "calling" | "on". While on, the screen only watches the call.
   const [callState, setCallState] = useState("idle");
-  const [callNote, setCallNote] = useState(null); // "not_connected" or the server's error
+  const [callNote, setCallNote] = useState(null); // "not_connected" or {error} from the server
   const locked = callState !== "idle"; // ringing or on: the server refuses deal changes too
 
   // Mutable things async code needs to see as they are now, not as they were.
@@ -288,6 +288,12 @@ export default function App() {
       }
       if (msg.text) {
         updateAsk(msg.id, () => ({ text: msg.text, provider: msg.provider, done: true }));
+        // A call's answer arrives without deltas: make it the main card, so the screen shows what the phone said.
+        if (msg.via === "phone") {
+          setReply((r) => (r?.whisper.type === "ask" && r.whisper.id === msg.id ? r
+            : { whisper: { type: "ask", id: msg.id, text: msg.text, provider: msg.provider, done: true },
+                screen: now.current.screen }));
+        }
         setCards((c) => [...c, { key: `a${msg.id}`, whisper: { type: "ask", id: msg.id, text: msg.text, provider: msg.provider, done: true } }]);
         setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: msg.text }]);
       }
@@ -329,13 +335,13 @@ export default function App() {
     try {
       const res = await fetch("/api/call", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: number, lang: now.current.ui }),
+        body: JSON.stringify({ phone: number, lang: now.current.lang }),
       });
       if (res.ok) return;
       const body = await res.json().catch(() => ({}));
-      setCallNote(body.error || t("en", "callNotConnected"));
+      setCallNote(body.error ? { error: body.error } : "not_connected");
     } catch {
-      setCallNote(t("en", "callNotConnected"));
+      setCallNote("not_connected");
     }
     setCallState("idle");
   };

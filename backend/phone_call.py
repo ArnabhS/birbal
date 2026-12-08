@@ -538,6 +538,9 @@ class PhoneCall:
         self.socket, self.ticket, self.stream_sid, self.hooks, self.clock = socket, ticket, stream_sid, hooks, clock
         # The SID from our own Twilio request first; the one in the frame only if it looks like one.
         self.call_sid = ticket.call_sid or (call_sid if _CALL_SID.match(call_sid or "") else "")
+        # A start frame naming another call than the one we placed isn't our call's stream.
+        self.wrong_call = bool(ticket.call_sid and call_sid and call_sid != ticket.call_sid)
+        self.close_code = 1000
         self.heard = 0
         self.last_heard = clock()
         self.presses, self.last_press, self.press_fingerprint = 0, 0.0, None
@@ -548,6 +551,10 @@ class PhoneCall:
         self.s = "-"
         session = None
         try:
+            if self.wrong_call:
+                obs.event("phone.stream", state="refused", reason="call mismatch")
+                self.close_code = 1008
+                return
             session = await asyncio.to_thread(self.hooks.new_session, owner)
             session["channel"] = "phone"
             self.session = session
@@ -688,6 +695,6 @@ class PhoneCall:
 
     async def _close_socket(self) -> None:
         try:
-            await self.socket.close()
+            await self.socket.close(code=self.close_code)
         except Exception:  # noqa: BLE001 - already closed
             pass
