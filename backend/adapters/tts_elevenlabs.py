@@ -131,9 +131,11 @@ def voice_for(client: httpx.Client, gender: str | None = None) -> str:
     return picked
 
 
-def open_stream(text: str, lang: str, gender: str | None = None) -> tuple[httpx.Client, httpx.Response]:
+def open_stream(text: str, lang: str, gender: str | None = None,
+                output_format: str = OUTPUT_FORMAT) -> tuple[httpx.Client, httpx.Response]:
     """Start the ElevenLabs stream; raises before any audio if it can't. The caller
-    reads response.iter_bytes() and must close both."""
+    reads response.iter_bytes() and must close both. `output_format`: mp3 for the
+    browser; "ulaw_8000" for a phone call."""
     if not configured():
         raise KeyNotSet()
     client = _new_client()
@@ -144,7 +146,7 @@ def open_stream(text: str, lang: str, gender: str | None = None) -> tuple[httpx.
             body["language_code"] = code
         req = client.build_request(
             "POST", f"{API}/text-to-speech/{voice_for(client, gender)}/stream",
-            params={"output_format": OUTPUT_FORMAT}, headers=_headers(), json=body,
+            params={"output_format": output_format}, headers=_headers(), json=body,
         )
         res = client.send(req, stream=True)
     except httpx.HTTPError as err:

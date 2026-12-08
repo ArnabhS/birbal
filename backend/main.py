@@ -29,7 +29,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, calculator, memory, notes, obs, phone, signing, whispers
+from . import agent, calculator, memory, notes, obs, phone, phone_call, signing, whispers
 from .adapters import llm
 from .adapters import phone_twilio, search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
@@ -443,6 +443,28 @@ async def place_call(request: Request) -> JSONResponse:
     _call_watches.add(task)  # the loop keeps only a weak reference
     task.add_done_callback(_call_watches.discard)
     return JSONResponse({"status": "calling"})
+
+
+@app.websocket("/phone/stream")
+async def phone_stream(websocket: WebSocket) -> None:
+    """Twilio's media stream for a call we placed. Its ticket (in the start frame) proves
+    that; a missing, expired or used one closes the socket. Audio stays in memory."""
+    await websocket.accept()
+    if not phone.status()["enabled"]:
+        obs.event("phone.stream", state="refused", reason="turned off")
+        await websocket.close(code=1008)
+        return
+    start = await phone_call.wait_for_start(websocket)
+    ticket = phone.calls.redeem(start["ticket"]) if start else None
+    if ticket is None:
+        obs.event("phone.stream", state="refused", reason="no ticket" if start is None else "bad ticket")
+        try:
+            await websocket.close(code=1008)
+        except RuntimeError:  # Twilio already went
+            pass
+        return
+    hooks = phone_call.Hooks(converse, new_session, save_session, budget=_tts_budget)
+    await phone_call.PhoneCall(websocket, ticket, start["stream_sid"], start["call_sid"], hooks).run()
 
 
 # --- the other side signs on their own phone ---------------------------------------------------
