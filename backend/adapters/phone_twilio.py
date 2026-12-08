@@ -79,7 +79,18 @@ def _post(url: str, data: dict, client: httpx.Client | None) -> httpx.Response:
         log.warning("twilio request failed: %s", type(err).__name__)
         raise Unavailable(type(err).__name__) from None
     if res.status_code >= 400:
-        log.warning("twilio request failed: HTTP %s", res.status_code)  # status only
+        # Twilio's error code and message (e.g. 21219 unverified number). The message can
+        # hold a phone number or account id, so every run of 4+ digits is masked first.
+        try:
+            body = res.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        code = body.get("code") if isinstance(body.get("code"), int) else "-"
+        msg = body.get("message") if isinstance(body.get("message"), str) else ""
+        msg = re.sub(r"AC[0-9a-fA-F]{8,}", "AC…", re.sub(r"\+?\d[\d\s-]{2,}\d", "#", msg))[:200]
+        log.warning("twilio request failed: HTTP %s code=%s message=%r",
+                    res.status_code, code, msg)
         raise Unavailable(f"HTTP {res.status_code}")
     return res
 
