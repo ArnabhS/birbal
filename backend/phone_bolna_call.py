@@ -18,13 +18,14 @@ import re
 import time
 from collections.abc import AsyncIterator
 
-from . import obs, phone, signing
+from . import obs, phone, signing, whispers
 from .phone_call import CONVERSE_GRACE_S, Hooks, PhoneTransport
 
 TURN_TIMEOUT_S = 25.0        # the longest a phrase's answer may take before the reply ends
 MAX_PHRASE_CHARS = 2000
 TICKET = re.compile(r"call:([A-Za-z0-9_-]{16,64})")
 DTMF = re.compile(r"dtmf_number\s*:\s*([0-9*#]{1,32})", re.IGNORECASE)
+ANSWERED = {"completed", "call-disconnected", "stopped", "ended", "hangup"}
 TERMINAL = {"completed", "call-disconnected", "no-answer", "busy", "failed", "canceled",
             "cancelled", "stopped", "error", "ended", "hangup"}
 
@@ -41,9 +42,9 @@ def _text(content) -> str:
 
 def read_request(body) -> dict:
     """What we need from Bolna's chat request: the call's ticket (from the system prompt),
-    the phrase (the user messages after the last assistant message), keypad digits, and
-    whether to stream. Never raises."""
-    out = {"ticket": None, "text": "", "digits": None, "stream": True}
+    every user message's text in order (`users`), the user messages after the last
+    assistant message (`trailing`), and whether to stream. Never raises."""
+    out = {"ticket": None, "users": [], "trailing": [], "stream": True}
     if not isinstance(body, dict):
         return out
     out["stream"] = body.get("stream") is not False
@@ -54,24 +55,30 @@ def read_request(body) -> dict:
             if found:
                 out["ticket"] = found.group(1)
                 break
-    said: list[str] = []
-    for m in reversed(messages):
+    for m in messages:
         if not isinstance(m, dict):
             continue
         if m.get("role") == "assistant":
-            break
-        if m.get("role") == "user":
-            said.append(_text(m.get("content")))
-    said.reverse()
-    phrase = []
-    for part in said:
-        keys = DTMF.search(part)
-        if keys:
-            out["digits"] = keys.group(1)
-            part = DTMF.sub(" ", part)
-        phrase.append(part)
-    out["text"] = " ".join(" ".join(phrase).split())[:MAX_PHRASE_CHARS]
+            out["trailing"] = []
+        elif m.get("role") == "user":
+            text = _text(m.get("content"))[:MAX_PHRASE_CHARS]
+            out["users"].append(text)
+            out["trailing"].append(text)
     return out
+
+
+def split_keys(parts: list[str]) -> tuple[str, str | None]:
+    """The spoken words, and the keypad digits (the last `dtmf_number:` seen), in some user messages."""
+    digits, words = None, []
+    for part in parts:
+        for keys in DTMF.finditer(part):
+            digits = keys.group(1)
+        words.append(DTMF.sub(" ", part))
+    return " ".join(" ".join(words).split())[:MAX_PHRASE_CHARS], digits
+
+
+def over_line(lang: str) -> str:
+    return whispers.compose_notice("call_over", lang)["speak"]
 
 
 class _NoVoice:
@@ -92,6 +99,16 @@ class _Turn:
 
     def finish(self) -> None:
         self.pieces.put_nowait(None)
+
+
+class _Reply:
+    """What Birbal said in answer to one request, kept so a retried request gets the same
+    words instead of handling the phrase twice (a payment logged twice)."""
+
+    def __init__(self, phrase: str) -> None:
+        self.phrase = phrase
+        self.said: list[str] = []
+        self.done = asyncio.Event()
 
 
 class BolnaTransport(PhoneTransport):
@@ -127,7 +144,12 @@ class BolnaCall:
         self.ticket, self.hooks, self.clock = ticket, hooks, clock
         self.turns: dict[str, _Turn] = {}
         self.count = 0
-        self.began = self.last_request = clock()
+        self.seen = 0                      # user messages handled, counted over Bolna's whole list
+        self.last: _Reply | None = None    # the last request's answer, for a retry
+        # Minutes count from when the call was placed (it rang and was answered before the
+        # first phrase): counting high fails closed.
+        self.began = ticket.issued_at if ticket.issued_at else clock()
+        self.last_request = clock()
         self.over = False
         self.s = "-"
         self.session: dict | None = None
@@ -137,6 +159,8 @@ class BolnaCall:
 
     async def start(self) -> None:
         session = await asyncio.to_thread(self.hooks.new_session, self.ticket.owner)
+        if self.over:  # Bolna said the call ended while the session was loading
+            return
         session["channel"] = "phone"
         session["public_base"] = self.ticket.base
         self.session, self.s = session, obs.short(session["id"])
@@ -150,19 +174,59 @@ class BolnaCall:
     def lang(self) -> str:
         return (self.session or {}).get("lang") or self.ticket.lang or "hi-Latn"
 
-    async def turn(self, text: str, digits: str | None = None) -> AsyncIterator[str]:
-        """The spoken answer to one phrase (or keypad press), piece by piece."""
+    def _new_parts(self, users: list[str], trailing: list[str]) -> list[str] | None:
+        """The user messages not handled yet, or None when this request repeats the last one
+        (Bolna retried it). Bolna sends the whole conversation each time, so the count of
+        user messages says what is new, even when a cut-off reply is missing from it."""
+        if len(users) > self.seen:
+            parts, self.seen = users[self.seen:], len(users)
+            return parts
+        if len(users) == self.seen and users:
+            return None
+        # Fewer than we handled: Bolna trimmed its history. What follows its last reply is
+        # new unless it is the phrase just answered.
+        self.seen = len(users)
+        phrase = " ".join(" ".join(trailing).split())
+        return None if self.last is not None and phrase == self.last.phrase else trailing
+
+    async def reply(self, users: list[str], trailing: list[str]) -> AsyncIterator[str]:
+        """The spoken answer to one request, piece by piece: its new phrase first, then
+        1 1 1 on the keypad (the borrower's yes to the read-back open by then)."""
         self.last_request = self.clock()
         if self.over or self.talk is None or self.talk.done():
+            yield over_line(self.lang)
             return
-        if digits is not None:
-            if digits.rstrip("#") != "111":  # only 1 pressed three times means anything
-                return
-            msg = {"type": "confirm", "who": "user", "method": "keypad",
-                   "fingerprint": self.hooks.readback_fingerprint(self.session)}
-        elif text:
-            msg = {"type": "utterance", "text": text}
-        else:
+        parts = self._new_parts(users, trailing)
+        if parts is None:  # a retry: the same words again, never the phrase handled twice
+            last = self.last
+            if last is not None:
+                try:
+                    await asyncio.wait_for(last.done.wait(), TURN_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    pass
+                for piece in last.said:
+                    yield piece
+            return
+        speech, digits = split_keys(parts)
+        record = self.last = _Reply(" ".join(" ".join(parts).split()))
+        try:
+            if speech:
+                async for piece in self._one({"type": "utterance", "text": speech}):
+                    record.said.append(piece)
+                    yield piece
+            if digits is not None and digits.rstrip("#") == "111":  # any other keys mean nothing
+                confirm = {"type": "confirm", "who": "user", "method": "keypad",
+                           "fingerprint": self.hooks.readback_fingerprint(self.session)}
+                async for piece in self._one(confirm):
+                    record.said.append(piece)
+                    yield piece
+        finally:
+            record.done.set()
+            self.last_request = self.clock()
+
+    async def _one(self, msg: dict) -> AsyncIterator[str]:
+        """One message through the conversation loop; what it says for it, piece by piece."""
+        if self.over:
             return
         self.count += 1
         msg_id = f"b{self.count}"
@@ -184,7 +248,6 @@ class BolnaCall:
                 yield piece
         finally:
             self.turns.pop(msg_id, None)
-            self.last_request = self.clock()
 
     async def end(self, reason: str) -> None:
         """Once: the answer in progress may finish, the deal is saved, the minutes are
@@ -193,6 +256,8 @@ class BolnaCall:
             return
         self.over = True
         live.pop(self.ticket.token, None)
+        for waiting in list(self.turns.values()):  # requests still waiting end now, not in 25 s
+            waiting.finish()
         current = asyncio.current_task()
         if self.watch and self.watch is not current:
             self.watch.cancel()
@@ -232,6 +297,7 @@ class BolnaCall:
 
 
 live: dict[str, BolnaCall] = {}   # ticket -> the call it started
+_ending: set[asyncio.Task] = set()  # calls ending in the background (the loop keeps weak references)
 
 
 async def call_for(ticket: str | None, hooks: Hooks) -> BolnaCall | None:
@@ -271,11 +337,17 @@ async def on_event(body) -> str:
         return "ignored"
     for call in list(live.values()):
         if call.ticket.call_sid and call.ticket.call_sid == execution:
-            await call.end(f"bolna {status}")
+            # In the background: Bolna gets its 200 at once, while the answer in progress
+            # finishes and the deal is saved.
+            task = asyncio.create_task(call.end(f"bolna {status}"))
+            _ending.add(task)
+            task.add_done_callback(_ending.discard)
             return "ended"
-    token = phone.calls.ticket_for_sid(execution)
-    if token:
-        owner = phone.calls.cancel(token)
+    pending = phone.calls.ticket_for_sid(execution)
+    if pending:
+        # Answered but never spoken in: it still counts the time it was on.
+        charge = phone.calls.age(pending) if status in ANSWERED else 0.0
+        owner = phone.calls.cancel(pending, charge=charge)
         if owner:
             signing.notify(owner, {"type": "call_ended", "reason": "not_connected", "via": "phone"})
             return "released"

@@ -36,12 +36,22 @@ def configured() -> bool:
     return bool(_env("BOLNA_API_KEY") and _env("BOLNA_AGENT_ID") and _env("BOLNA_LLM_KEY"))
 
 
-def llm_key_ok(given: str | None) -> bool:
-    """The key Bolna sends to our endpoint (Bearer header or ?key=), compared in constant time."""
-    expected = _env("BOLNA_LLM_KEY")
+def _key_ok(given: str | None, name: str) -> bool:
+    expected = _env(name)
     if not expected or not isinstance(given, str) or not given:
         return False
     return hmac.compare_digest(given.encode(), expected.encode())
+
+
+def llm_key_ok(given: str | None) -> bool:
+    """The Bearer key Bolna sends to our Custom LLM endpoint, compared in constant time."""
+    return _key_ok(given, "BOLNA_LLM_KEY")
+
+
+def webhook_key_ok(given: str | None) -> bool:
+    """The webhook's own ?key= (BOLNA_WEBHOOK_KEY): a URL can leak, so it is never the
+    LLM key. Unset: the webhook is off."""
+    return _key_ok(given, "BOLNA_WEBHOOK_KEY")
 
 
 def bearer(header: str | None) -> str:

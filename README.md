@@ -79,8 +79,8 @@ Birbal places the call through **Bolna** (bolna.ai) by default. Bolna rings your
    - LLM: **Custom LLM** (OpenAI-compatible), base URL `https://<PUBLIC_URL>/bolna/v1`, API key: any long random string (the same value goes in `BOLNA_LLM_KEY`).
    - System prompt: `call:{ticket}`. Nothing else: no AI reads it, our server only reads the ticket.
    - A short welcome line (Bolna says it when you answer), a Hindi or Hinglish transcriber and voice, keypad (DTMF) on, filler words off, post-call summary off, maximum call length 10 minutes, hang up after about 3 minutes of silence.
-   - Webhook (optional, ends the call on our side at once): `https://<PUBLIC_URL>/bolna/events?key=<BOLNA_LLM_KEY>`.
-3. In `.env`: `PHONE_CALLS=on`, `BOLNA_API_KEY` (Bolna dashboard, API keys), `BOLNA_AGENT_ID`, `BOLNA_LLM_KEY`, `PHONE_ALLOWED_NUMBERS` (comma list, with country code, for example `+919876543210`). Optional limits: `PHONE_DAILY_CALLS` (5), `PHONE_DAILY_MINUTES` (30), `PHONE_MAX_MINUTES` (10). Then `docker compose up --build`.
+   - Webhook (optional, ends the call on our side at once): `https://<PUBLIC_URL>/bolna/events?key=<BOLNA_WEBHOOK_KEY>`, a second random string of its own (never the LLM key: a webhook address can leak; the server log shows it as `key=<key>`).
+3. In `.env`: `PHONE_CALLS=on`, `BOLNA_API_KEY` (Bolna dashboard, API keys), `BOLNA_AGENT_ID`, `BOLNA_LLM_KEY`, optionally `BOLNA_WEBHOOK_KEY`, `PHONE_ALLOWED_NUMBERS` (comma list, with country code, for example `+919876543210`). Optional limits: `PHONE_DAILY_CALLS` (5), `PHONE_DAILY_MINUTES` (30), `PHONE_MAX_MINUTES` (10). Then `docker compose up --build`.
 4. Open the tunnel address and press **Call my phone**.
 
 **With Twilio instead** (`PHONE_PROVIDER=twilio`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, the ElevenLabs keys and models (`ELEVENLABS_API_KEY`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_MODEL`), allow the destination country in Twilio's geo permissions, and the same `PUBLIC_URL` tunnel. Birbal then hears the call itself through ElevenLabs Scribe and speaks with the ElevenLabs voice; the yes is 1 pressed three times.

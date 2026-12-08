@@ -73,6 +73,17 @@ def status() -> dict:
     return {"enabled": False, "reason": reason}
 
 
+def ticket_window() -> float:
+    """How long a new call's ticket waits to be redeemed. Twilio redeems it when the call's
+    audio connects (about when it is answered). Bolna redeems it only with the first phrase
+    after its welcome line, so a Bolna ticket waits the whole call's length too; Bolna's
+    webhook releases it early when the call ends or is never answered."""
+    limits = settings()
+    if provider() == "bolna":
+        return float(limits.ticket_s + limits.max_minutes * 60)
+    return float(limits.ticket_s)
+
+
 def stream_url(public_base: str) -> str:
     return "wss://" + public_base.removeprefix("https://").rstrip("/") + "/phone/stream"
 
@@ -103,6 +114,7 @@ class CallTicket:
     token: str = ""
     reserved: float = 0.0     # seconds counted against today's total when it was issued
     connected_at: float = 0.0
+    window: float = 0.0       # how long it may wait to be redeemed (0: settings().ticket_s)
 
 
 class CallRegistry:
@@ -127,7 +139,7 @@ class CallRegistry:
             self.day, self.calls_today, self.seconds_today = self.today(), 0, 0.0
 
     def _expired(self, ticket: CallTicket) -> bool:
-        return self.clock() - ticket.issued_at >= settings().ticket_s
+        return self.clock() - ticket.issued_at >= (ticket.window or settings().ticket_s)
 
     def _drop_stale(self) -> None:
         """A connected call older than its time limit plus a minute is over, even if the
@@ -148,7 +160,7 @@ class CallRegistry:
         self._drop_stale()
         return bool(self.connected) or any(not self._expired(t) for t in self.tickets.values())
 
-    def issue(self, owner: str, lang: str, base: str) -> str:
+    def issue(self, owner: str, lang: str, base: str, window: float = 0.0) -> str:
         with self.lock:
             self._roll_day()
             if self._holds(owner) or self._any_live():
@@ -164,7 +176,8 @@ class CallRegistry:
             self.calls_today += 1
             self.seconds_today += reserve
             ticket = secrets.token_urlsafe(24)
-            self.tickets[ticket] = CallTicket(owner, lang, base, self.clock(), token=ticket, reserved=reserve)
+            self.tickets[ticket] = CallTicket(owner, lang, base, self.clock(), token=ticket, reserved=reserve,
+                                              window=window)
             return ticket
 
     def attach_sid(self, ticket: str, call_sid: str) -> None:
@@ -185,6 +198,12 @@ class CallRegistry:
         with self.lock:
             held = self.tickets.get(ticket) or next((c for c in self.connected.values() if c.token == ticket), None)
             return held.lang if held else None
+
+    def age(self, ticket: str) -> float:
+        """Seconds since an unredeemed ticket was issued (0 when there is none)."""
+        with self.lock:
+            held = self.tickets.get(ticket)
+            return self.clock() - held.issued_at if held else 0.0
 
     def ticket_for_sid(self, call_sid: str) -> str | None:
         """The unredeemed ticket of the call the provider knows by this id."""

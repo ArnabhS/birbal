@@ -224,8 +224,12 @@ def notify(owner: str, message: dict | Callable[[str], dict]) -> int:
 _TOKEN_IN_PATH = re.compile(r"(/(?:sign|agreement|check)/)[^\s/?#\"]+")
 
 
+# A key in a query string (the Bolna webhook's ?key=) is a secret too.
+_KEY_IN_QUERY = re.compile(r"([?&]key=)[^&\s\"#]+")
+
+
 def redact(text: str) -> str:
-    return _TOKEN_IN_PATH.sub(r"\1<token>", text)
+    return _KEY_IN_QUERY.sub(r"\1<key>", _TOKEN_IN_PATH.sub(r"\1<token>", text))
 
 
 class RedactSignTokens(logging.Filter):

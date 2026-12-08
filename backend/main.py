@@ -387,9 +387,10 @@ _call_watches: set[asyncio.Task] = set()
 
 async def watch_unconnected(ticket: str) -> None:
     """If the phone never connects its audio, free the browser and tell its screen."""
-    await asyncio.sleep(phone.settings().ticket_s)
+    wait = phone.ticket_window()
+    await asyncio.sleep(wait)
     sid = phone.calls.sid_of(ticket)
-    owner = phone.calls.cancel(ticket, charge=phone.settings().ticket_s)
+    owner = phone.calls.cancel(ticket, charge=min(wait, phone.settings().ticket_s))
     if owner:
         if sid and phone.provider() == "twilio":  # hang up so a phone that rings late is not billed
             # and does not connect. Bolna has no hang-up API: its agent's own limits end the call.
@@ -425,7 +426,7 @@ async def place_call(request: Request) -> JSONResponse:
         return JSONResponse({"error": "number not allowed"}, status_code=400)
     try:
         base = signing.public_base(request.headers, str(request.base_url))  # for the screen's links
-        ticket = phone.calls.issue(owner, lang, base)
+        ticket = phone.calls.issue(owner, lang, base, window=phone.ticket_window())
     except phone.CallRefused as refused:
         obs.event("phone.call", placed=False, reason=refused.reason)
         return JSONResponse({"error": refused.reason},
@@ -500,19 +501,20 @@ async def bolna_chat(request: Request):
     except ValueError:
         body = None
     req = phone_bolna_call.read_request(body)
+    heard, digits = phone_bolna_call.split_keys(req["trailing"])
     obs.event("bolna.request", ok=True, fields=sorted(body)[:12] if isinstance(body, dict) else [],
               messages=len(body.get("messages") or []) if isinstance(body, dict) and isinstance(body.get("messages"), list) else 0,
-              ticket=bool(req["ticket"]), digits=req["digits"] is not None, chars=len(req["text"]),
-              stream=req["stream"], text=req["text"])
+              users=len(req["users"]), ticket=bool(req["ticket"]), digits=digits is not None, chars=len(heard),
+              stream=req["stream"], text=heard)
     call = await phone_bolna_call.call_for(req["ticket"], _phone_hooks())
     if call is None:
         lang = (phone.calls.lang_of(req["ticket"]) if req["ticket"] else None) or "hi-Latn"
-        line = whispers.compose_notice("call_over", lang)["speak"]
+        line = phone_bolna_call.over_line(lang)
 
         async def pieces():
             yield line
     else:
-        pieces = lambda: call.turn(req["text"], req["digits"])  # noqa: E731
+        pieces = lambda: call.reply(req["users"], req["trailing"])  # noqa: E731
     if not req["stream"]:
         said = [p async for p in pieces()]
         return JSONResponse(phone_bolna_call.whole(" ".join(said)))
@@ -530,8 +532,9 @@ async def bolna_chat(request: Request):
 
 @app.post("/bolna/events")
 async def bolna_events(request: Request) -> JSONResponse:
-    """Bolna's webhook (?key=BOLNA_LLM_KEY): a call that ended or never connected."""
-    if not phone_bolna.llm_key_ok(request.query_params.get("key")):
+    """Bolna's webhook (?key=BOLNA_WEBHOOK_KEY, its own key: a URL can leak, and the access
+    log shows it as key=<key>): a call that ended or never connected."""
+    if not phone_bolna.webhook_key_ok(request.query_params.get("key")):
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     raw = await request.body()
     try:
