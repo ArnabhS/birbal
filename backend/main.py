@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import collections
+import copy
 import hashlib
 import hmac
 import html
@@ -1214,7 +1215,19 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                     "deal": public_deal(session.get("deal") or {}), "confidence": "needs_ai",
                     "whisper": card, "timings": {}, "server_ms": 0}
         use_ai = agent.available() and not waiting and (not msg.get("demo") or bool(msg.get("demo_ai")))
-        reply = ai_turn(session, text) if use_ai else run_live(session, text)
+        reply = None
+        if use_ai and session.get("channel") == "phone" and agent.is_loan_kind((session.get("deal") or {}).get("kind")):
+            # On a call a slow answer is dead air (decided 8 Dec 2026): the rules answer at
+            # once when they have something to say; the AI hears only the rest, with the
+            # deal as it was before the rules looked.
+            before = copy.deepcopy({"deal": session.get("deal") or {}, "memory": session.get("memory") or {}})
+            reply = run_live(session, text)
+            if reply.get("whisper"):
+                use_ai = False
+            else:
+                session["deal"], session["memory"], reply = before["deal"], before["memory"], None
+        if reply is None:
+            reply = ai_turn(session, text) if use_ai else run_live(session, text)
         reply["id"] = msg.get("id")
         if switched:
             reply["lang"] = heard_lang  # the browser switches its picker and voice too

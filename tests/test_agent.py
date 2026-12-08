@@ -734,6 +734,18 @@ def test_gemini_thought_signatures_go_back_on_the_follow_up():
 
 
 
+
+@pytest.mark.parametrize("model, effort", [("gemini-3.5-flash-lite", "low"), ("gemini-3-flash", "low"),
+                                           ("gemini-2.5-flash-lite", None)])
+def test_gemini_3_thinks_less_so_the_first_words_come_sooner(monkeypatch, model, effort):
+    from langchain_core.messages import HumanMessage
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("GEMINI_MODEL", model)
+    payload = llm._gemini()._get_request_payload([HumanMessage("bees hazaar")])
+    assert payload.get("reasoning_effort") == effort  # 2.5 Flash-Lite doesn't think unless asked
+
+
 class FailsOnFollowUp(ScriptedModel):
     """Answers the first call (a tool call), then errors, as Gemini did without signatures."""
 

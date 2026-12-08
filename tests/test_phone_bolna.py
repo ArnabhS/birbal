@@ -352,6 +352,51 @@ def test_twilio_stream_refused_when_bolna_is_the_provider(bolna_env):
             tw.receive_text()
 
 
+# --- on a call the rules answer first ------------------------------------------------------------
+
+def test_with_an_ai_key_a_call_is_answered_by_the_rules_when_they_can(bolna_env, monkeypatch):
+    from langchain_core.messages import AIMessage
+    from backend.adapters import llm
+    from test_agent import ScriptedModel
+
+    model = ScriptedModel(script=[AIMessage(content="Aakhri faisla aapka hai.")])
+    monkeypatch.setattr(llm, "llm_available", lambda: True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    convo = Convo(bolna_env, place(bolna_env))
+    assert "24" in convo.say(DEAL)  # the rules' cost card, at once
+    assert model.calls == 0
+    # Nothing for the rules to read: the AI answers.
+    assert convo.say("kya mujhe yeh lena chahiye?") == "Aakhri faisla aapka hai."
+    assert model.calls == 1
+
+
+def test_a_phrase_the_rules_cannot_read_leaves_the_deal_as_it_was_for_the_ai(bolna_env, monkeypatch):
+    from langchain_core.messages import AIMessage
+    from backend import graph
+    from backend.adapters import llm
+    from test_agent import ScriptedModel
+
+    seen = []
+    real = graph.run_live
+
+    def run_live(session, text):
+        reply = real(session, text)
+        session["deal"]["counterparty"] = "Changed"  # something the rules touched, no card
+        seen.append(text)
+        return {**reply, "whisper": None, "confidence": "nothing"}
+
+    model = ScriptedModel(script=[AIMessage(content="Theek hai.")])
+    monkeypatch.setattr(llm, "llm_available", lambda: True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    import backend.main as main
+    monkeypatch.setattr(main, "run_live", run_live)
+    convo = Convo(bolna_env, place(bolna_env))
+    assert convo.say("namaste ji") == "Theek hai."
+    assert seen == ["namaste ji"] and model.calls == 1
+    call, = phone_bolna_call.live.values()
+    assert "counterparty" not in (call.session.get("deal") or {})
+
+
 # --- the AI path's message order, through the transport -------------------------------------------
 
 def test_ai_answer_and_its_cards_reach_the_waiting_request(monkeypatch):

@@ -103,9 +103,14 @@ def gemini_chat_class():
 
 
 def _gemini():
-    return gemini_chat_class()(model=_env("GEMINI_MODEL"), api_key=_env("GEMINI_API_KEY"),
+    model = _env("GEMINI_MODEL")
+    # Gemini 3 models think before answering by default, which took 4-7 s to the first
+    # word in testing (8 Dec 2026); "low" is accepted by every Gemini 3 model. Older
+    # models are left alone: 2.5 Flash-Lite doesn't think unless asked.
+    effort = "low" if model.startswith("gemini-3") else None
+    return gemini_chat_class()(model=model, api_key=_env("GEMINI_API_KEY"),
                                base_url=GEMINI_BASE_URL, temperature=0, max_retries=0,
-                               timeout=timeout_seconds(), streaming=True)
+                               timeout=timeout_seconds(), streaming=True, reasoning_effort=effort)
 
 
 def _openrouter():
