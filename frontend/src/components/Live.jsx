@@ -1,12 +1,13 @@
 // The live screen: the deal sheet (what Birbal has understood), the first-visit
 // hero, the conversation so far, the listen dock and the Details sheet.
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { en, t } from "../lib/i18n.js";
 import { cx, duration, inr, isLoanKind, termValue } from "../lib/text.js";
 import { ReplyCard, TranscriptLine, UnverifiedChip } from "./Cards.jsx";
 import { BirbalAvatar } from "./BirbalAvatar.jsx";
+import { CallLock, CallPhone } from "./CallPhone.jsx";
 import { Icon } from "./Chrome.jsx";
 
 const num = (x) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) / 10));
@@ -108,13 +109,14 @@ function TermRows({ deal, lang }) {
 }
 
 export function DealSheet({ deal, lang, onNewDeal }) {
+  const locked = useContext(CallLock);
   const generic = !isLoanKind(deal.kind);
   return (
     <section aria-labelledby="sheet-title" className="pinned mt-5 px-4 pb-4 pt-3">
       <div className="mb-2 flex items-center justify-between border-b border-rule pb-2">
         <h2 id="sheet-title" className="label m-0 text-ink">{t(lang, "sheetTitle")}</h2>
-        <button type="button" onClick={onNewDeal}
-          className="min-h-[36px] rounded-full border border-ink px-3 font-mono text-xs font-semibold uppercase tracking-[0.1em] hover:bg-ink hover:text-paper">
+        <button type="button" onClick={onNewDeal} disabled={locked}
+          className="min-h-[36px] rounded-full border border-ink px-3 font-mono text-xs font-semibold uppercase tracking-[0.1em] hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-ink">
           {t(lang, "newDealShort")}
         </button>
       </div>
@@ -142,7 +144,8 @@ export function hasTerms(deal) {
 // --- first visit: the voice orb, front and centre -------------------------------------------
 
 export function Welcome({ lang, listening, working, speaking, level, engineLine, onToggle, onDetails, onDemo }) {
-  const status = working ? t(lang, "thinking") : listening ? t(lang, "hearing") : t(lang, "idleHint");
+  const locked = useContext(CallLock);
+  const status = locked ? t(lang, "callListening") : working ? t(lang, "thinking") : listening ? t(lang, "hearing") : t(lang, "idleHint");
   return (
     <section aria-labelledby="how-title" className="flex flex-col items-center pt-8 text-center sm:pt-12">
       <VoiceOrb lang={lang} listening={listening} working={working} speaking={speaking} level={level} onToggle={onToggle} />
@@ -163,7 +166,7 @@ export function Welcome({ lang, listening, working, speaking, level, engineLine,
           <q className="mt-1 block font-serif text-[22px] italic leading-tight">{t(lang, "tryExample")}</q>
         </div>
       </div>
-      <button type="button" className="btn-primary mt-4 w-full motion-safe:animate-rise [animation-delay:160ms]" onClick={onToggle}>
+      <button type="button" disabled={locked} className="btn-primary mt-4 w-full motion-safe:animate-rise [animation-delay:160ms] disabled:cursor-not-allowed disabled:opacity-50" onClick={onToggle}>
         <Icon name="mic" className="h-[18px] w-[18px]" />{t(lang, listening ? "stop" : "start")}
       </button>
       <button type="button" className="btn-quiet mt-3 w-full motion-safe:animate-rise [animation-delay:220ms]" onClick={onDemo}>
@@ -195,9 +198,11 @@ function LogoBars({ state, flip = false, small = false }) {
 
 /** Birbal in the conversation view: smaller, same bars, reacting to who is talking. */
 export function BirbalStage({ lang, listening, working, speaking, onToggle }) {
+  const locked = useContext(CallLock);
   const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   const key = listening ? "stop" : "start";
   return (
+    <>
     <div className="relative flex items-center justify-center py-2" style={{ gap: "clamp(10px, 3vw, 22px)" }}>
       <LogoBars state={state} small />
       <div className="relative">
@@ -205,8 +210,9 @@ export function BirbalStage({ lang, listening, working, speaking, onToggle }) {
           <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
             className={cx("absolute inset-0 rounded-full border-2 motion-safe:animate-ripple", state === "speaking" ? "border-haldi" : "border-sindoor/50")} />
         ))}
-        <button type="button" onClick={onToggle} aria-pressed={listening} aria-label={t(lang, key)}
-          className="relative block h-[92px] w-[92px] overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-float transition duration-300 hover:scale-[1.04] active:scale-95">
+        <button type="button" onClick={onToggle} aria-pressed={listening} disabled={locked}
+          aria-label={locked ? t(lang, "callListening") : t(lang, key)}
+          className="relative block h-[92px] w-[92px] overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-float transition duration-300 hover:scale-[1.04] active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100">
           <BirbalAvatar state={state} wave={false} />
         </button>
         <span aria-hidden="true" className="pointer-events-none absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full border-2 border-paper bg-sindoor text-paper shadow-soft">
@@ -215,11 +221,19 @@ export function BirbalStage({ lang, listening, working, speaking, onToggle }) {
       </div>
       <LogoBars state={state} flip small />
     </div>
+    {locked && (
+      <p role="status" className="m-0 mb-1 flex items-center justify-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-ink">
+        <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-haldi" />
+        {t(lang, "callListening")}
+      </p>
+    )}
+    </>
   );
 }
 
 /** The big voice button: Birbal himself, with the logo bars moving on both sides. */
 export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }) {
+  const locked = useContext(CallLock);
   const key = listening ? "stop" : "start";
   const sub = en(lang, key);
   const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
@@ -232,9 +246,9 @@ export function VoiceOrb({ lang, listening, working, speaking, level, onToggle }
           <span key={d} aria-hidden="true" style={{ animationDelay: `${d}s` }}
             className={cx("absolute inset-0 rounded-full border-2 motion-safe:animate-ripple", state === "speaking" ? "border-haldi" : "border-sindoor/50")} />
         ))}
-        <button type="button" onClick={onToggle} aria-pressed={listening}
+        <button type="button" onClick={onToggle} aria-pressed={listening} disabled={locked}
           aria-label={sub ? `${t(lang, key)} / ${sub}` : t(lang, key)}
-          className="relative block h-40 w-40 overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95 sm:h-44 sm:w-44">
+          className="relative block h-40 w-40 overflow-hidden rounded-full border-2 border-ink bg-gradient-to-b from-haldi/40 to-card shadow-lift transition duration-300 ease-out hover:scale-[1.03] active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:scale-100 sm:h-44 sm:w-44">
           <BirbalAvatar state={state} />
         </button>
         <span className="absolute -bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-sindoor px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-paper shadow-soft">
@@ -372,17 +386,19 @@ export function Waveform({ mode, level, bars = 30, className }) {
 // --- the listen dock: a compact voice bar at the thumb, once the deal is under way -----------
 
 export function ListenDock({ lang, listening, working, speaking, level, engineLine, onToggle, onDetails }) {
+  const locked = useContext(CallLock);
   const key = listening ? "stop" : "start";
   const sub = en(lang, key);
   let status = t(lang, "idleHint");
-  if (speaking) status = t(lang, "speakingNow");
+  if (locked) status = t(lang, "callListening");
+  else if (speaking) status = t(lang, "speakingNow");
   else if (working) status = t(lang, "thinking");
   else if (listening) status = t(lang, "hearing");
   const mode = working ? "working" : listening || speaking ? "listening" : "idle";
   const state = speaking ? "speaking" : listening ? "listening" : working ? "working" : "idle";
   return (
     <div className="px-2 pt-2">
-      <button type="button" onClick={onToggle} aria-pressed={listening}
+      <button type="button" onClick={onToggle} aria-pressed={listening} disabled={locked}
         className={cx("group flex min-h-[60px] w-full items-center gap-3 rounded-full border-2 border-ink pl-2 pr-5 text-left transition-colors",
           listening ? "bg-ink text-paper shadow-lift" : "bg-card text-ink hover:bg-ink hover:text-paper",
           speaking && "motion-safe:animate-speak-glow shadow-[0_0_0_3px_rgba(230,176,75,0.55),0_0_26px_6px_rgba(230,176,75,0.45)]")}>
@@ -415,7 +431,7 @@ export function engineSummary(config, failedEngines, voiceFailed) {
     keysMissing: !s?.wispr && !s?.elevenlabs };
 }
 
-export function DetailsSheet({ lang, summary, latency, onClose }) {
+export function DetailsSheet({ lang, summary, latency, onClose, phone, callState = "idle", callNote = null, onCall }) {
   const row = (label, value) => (
     <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-rule py-2.5 last:border-b-0">
       <dt className="label self-center">{label}</dt>
@@ -439,6 +455,12 @@ export function DetailsSheet({ lang, summary, latency, onClose }) {
           {row(t("en", "speedLabel"), latency === null ? "—" : duration(latency))}
         </dl>
         {(summary.keysMissing || !summary.ai) && <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", "keysHint")}</p>}
+        {onCall && (
+          <div className="mt-4 border-t border-rule pt-4">
+            <CallPhone lang={lang} phone={phone} callState={callState} note={callNote} onCall={onCall} id="call-phone-details" />
+            <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", "callPrivacy")}</p>
+          </div>
+        )}
       </div>
     </div>
   );

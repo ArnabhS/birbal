@@ -959,9 +959,18 @@ def ai_turn(session: dict, text: str) -> dict:
             "whisper": None, "timings": {}, "server_ms": 0}
 
 
+CALL_LOCKED = {"utterance", "receipt", "confirm", "sign_qr", "ask", "reset", "lang"}
+
+
 def handle_and_save(session: dict, msg: dict) -> dict | None:
     """Handle a message, and save the deal before the reply goes out, so a reload
-    straight after a whisper still finds it."""
+    straight after a whisper still finds it. While this owner has a live phone call, a screen
+    never changes the deal (the call owns it): it gets a calm notice and nothing is saved."""
+    if (msg.get("type") in CALL_LOCKED and session.get("channel") != "phone"
+            and phone.calls.live(session["owner"])):
+        return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
+                "deal": public_deal(session.get("deal") or {}), "confidence": "call_on",
+                "whisper": whispers.compose_notice("call_on", session["lang"]), "timings": {}, "server_ms": 0}
     reply = handle_message(session, msg)
     if msg.get("type") not in ("hello", "lang", "interim"):
         save_session(session)
@@ -1395,6 +1404,9 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
 
     async def send_pushed(message: dict) -> None:
         """The other side answered on their phone: show it, and tell the AI as an event."""
+        if message.get("via") == "phone":  # the call's own messages: show them, nothing more
+            await transport.send_json(message)
+            return
         w = message.get("whisper") or {}
         version = (w.get("receipt") or {}).get("version")
         if w.get("event") == "receipt_signed_both":

@@ -66,6 +66,23 @@ The whisper is spoken by **ElevenLabs** when `ELEVENLABS_API_KEY` is set (free p
 
 The status line shows what's live: *ElevenLabs Scribe* or *browser*, and the voice. Without keys: *Browser speech: add an ElevenLabs key for better Hindi, Hinglish and Bengali accuracy*. Keys stay on the server; the browser never sees them.
 
+## Birbal on a phone call
+
+Press **Call my phone** (in the Demo panel or in Details) and Birbal rings your phone. You answer, put the phone between you and the other person, and talk as you would. Birbal hears the conversation through the phone's microphone, whispers into the phone's earpiece, and mirrors the cards (the real cost, the question to ask, the receipt with its QR) on the screen, which stays quiet and only watches. Saying "deal pakki" starts the receipt as usual; on a call the borrower's yes is the key **1 pressed three times** (the receipt records it as "phone par 1 teen baar dabakar"), because a spoken "haan" saves nothing. While a call is on, the screen's controls that change the deal are disabled, and the server refuses them too, so the call alone owns the deal. When the call ends, the screen reconnects and shows the deal as the call left it.
+
+**Trial limits (Twilio free trial).** Calls go only to numbers verified in your Twilio account (up to 5). Each call starts with Twilio's trial notice, and the person answering must press a key before Birbal starts. There is about $15 of credit. After the account is upgraded, answering is all it takes.
+
+**Set it up** (never needed for `docker compose up`; with none of this set the button says why it is off):
+
+1. Verify your phone number in the Twilio console.
+2. In `.env`: `PHONE_CALLS=on`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `PHONE_ALLOWED_NUMBERS` (comma list, with country code, for example `+919876543210`), and the ElevenLabs keys and models (`ELEVENLABS_API_KEY`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_MODEL`). Optional limits: `PHONE_DAILY_CALLS` (5), `PHONE_DAILY_MINUTES` (30), `PHONE_MAX_MINUTES` (10).
+3. Twilio must reach your server over `wss://`, so run a tunnel to port 3000 (for example `cloudflared tunnel --url http://localhost:3000`) and set `PUBLIC_URL` to its https address. Then `docker compose up --build`.
+4. Open the tunnel address and press **Call my phone**. Answer, then press a key after the trial notice.
+
+**The live link keeps phone calls off** (`PHONE_CALLS=off` in `render.yaml`), so it never rings anyone. Turn it on only on your own machine, or on Render only while recording.
+
+**Where the call goes.** On a call, the call audio goes through Twilio and the phone network to ElevenLabs to be turned into text, and ElevenLabs speaks Birbal's whispers. Birbal saves no audio and doesn't store your number. Twilio recording is off; Twilio keeps call records (numbers, times, duration) under its own policy.
+
 ## AI (optional)
 
 With an AI key in `.env`, an AI agent hears every phrase and decides what it needs: save the terms, work out a cost, keep the receipt and payments, answer a question, or stay quiet. Without a key, Birbal uses fast offline rules instead, and it falls back to them whenever the AI is unavailable.
@@ -136,6 +153,7 @@ What is built today towards this: the spoken whisper, a receipt both people hear
 
 - **In short:** audio is never saved. Without keys, the only thing sent to an outside service is your speech, to be turned into text; what was heard goes to this app's own server, not to an AI.
 - **Birbal never saves audio.** Speech is sent to the speech service only to be turned into text: ElevenLabs Scribe (your browser streams each phrase straight to ElevenLabs; see ElevenLabs' privacy policy for how long they keep it), Wispr Flow, or without keys the browser's own recognition service (Google's, in Chrome).
+- **On a phone call** (off unless you set it up, always off on the live link), the call audio goes through Twilio and the phone network to ElevenLabs to be turned into text, and ElevenLabs speaks Birbal's whispers. Birbal saves no audio and doesn't store your number; Twilio keeps call records (numbers, times, duration) under its own policy.
 - **With an ElevenLabs key**, the text of each whisper (not your speech) is sent to ElevenLabs to be spoken. Turn off "use my data for training" in your ElevenLabs settings.
 - **With an AI key set**, the text of every phrase Birbal hears, the recent conversation, the deal terms heard so far and the AI's own notes are sent to Gemini (or Groq, then OpenRouter, as backups). Never audio. On Gemini's free tier, Google may use what is sent to improve its products. The AI's notes (a few short lines about the deal, no names) are kept on the server for the deal in progress and deleted on *New deal* or after an hour without a change.
 - **With a Tavily key**, the AI may search the web for a general fact. Only the AI's search query goes to Tavily: never audio. Birbal removes numbers, amounts in words, emails and links written the usual way, phone numbers and the names it has recorded, and the AI is told never to search for people or the user's details. The query is not logged unless `LOG_TRANSCRIPTS=1`.

@@ -1,7 +1,10 @@
 // My deals: "your repayment record" and a passbook page per deal.
 
+import { useContext } from "react";
+
 import { t } from "../lib/i18n.js";
 import { cx, inr } from "../lib/text.js";
+import { CallLock } from "./CallPhone.jsx";
 
 // Who has signed the latest receipt version (older receipts have no status to show). Balance and
 // claims follow the latest version signed by both, if any (ruling S16).
@@ -39,6 +42,7 @@ export function RecordPanel({ record, lang }) {
 }
 
 export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
+  const locked = useContext(CallLock);
   const status = SIGN_STATUS[deal.receipt?.status];
   const rows = deal.payments.slice().reverse();
   let running = deal.paid;
@@ -95,12 +99,12 @@ export function DealPage({ deal, lang, onAskBalance, onPlay, onNewQr }) {
         </table>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className="btn-primary" onClick={() => onAskBalance(deal)}>{t(lang, "askBalance")}</button>
+        <button type="button" className="btn-primary disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={() => onAskBalance(deal)}>{t(lang, "askBalance")}</button>
         {deal.receipt && (
-          <button type="button" className="btn-quiet" onClick={() => onPlay(deal)}>{t(lang, "playReceipt")}</button>
+          <button type="button" className="btn-quiet disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={() => onPlay(deal)}>{t(lang, "playReceipt")}</button>
         )}
         {deal.receipt?.status === "borrower_only" && onNewQr && (
-          <button type="button" className="btn-quiet" onClick={() => onNewQr(deal)}>{t(lang, "newQr")}</button>
+          <button type="button" className="btn-quiet disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={() => onNewQr(deal)}>{t(lang, "newQr")}</button>
         )}
       </div>
     </article>

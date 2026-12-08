@@ -1,9 +1,10 @@
 // The transcript, the whisper card (the one memorable thing), and the deal-memory
 // cards: the stamped receipt, balance, mismatch and short replies.
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { t } from "../lib/i18n.js";
+import { CallLock } from "./CallPhone.jsx";
 import TripleTap from "./TripleTap.jsx";
 import { cx, duration, formatPct, normWord } from "../lib/text.js";
 
@@ -191,6 +192,7 @@ function useSecondsLeft(until) {
 /** The QR the other side scans with their own phone camera to sign this version. The
  *  link works once, for 2 minutes; "New QR code" makes another. */
 function SignQr({ sign, lang, onNewQr }) {
+  const locked = useContext(CallLock);
   const left = useSecondsLeft(sign?.until);
   const [copied, setCopied] = useState(false);
   const live = sign?.svg && left > 0;
@@ -227,7 +229,7 @@ function SignQr({ sign, lang, onNewQr }) {
         sign?.svg && <p role="status" className="m-0 mt-1 font-serif text-lg italic leading-tight">{t(lang, "qrExpired")}</p>
       )}
       {!live && onNewQr && (
-        <button type="button" className="btn-primary mt-3" onClick={onNewQr}>{t(lang, "newQr")}</button>
+        <button type="button" className="btn-primary mt-3 disabled:cursor-not-allowed disabled:opacity-50" disabled={locked} onClick={onNewQr}>{t(lang, "newQr")}</button>
       )}
     </div>
   );
@@ -245,6 +247,7 @@ function SignStatus({ status, lang }) {
 // `openFp`: the fingerprint of the read-back that is waiting for taps; only its card has the button.
 // `sign`: the QR for the other side ({svg, url, until}); `onNewQr` asks the server for a fresh one.
 export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPlay, openFp, sign, onNewQr }) {
+  const locked = useContext(CallLock);
   return (
     <section aria-live="polite" className="pinned mt-5 px-4 pb-4 pt-3 motion-safe:animate-card-in lg:px-5 lg:pb-5 lg:pt-4">
       {note && <p className="m-0 mb-2 font-serif text-lg italic text-ink-soft">{note}</p>}
@@ -261,7 +264,7 @@ export function ReceiptCard({ receipt: r, lang, saved = false, note, onTap, onPl
           </>
         ) : (
           onTap && r.tap && r.fingerprint === openFp && <TripleTap label={t(lang, "tapThree")} ariaLabel={t(lang, "tapThreeAria")}
-            countWord={t(lang, "tapsCount")} onConfirm={() => onTap(r.fingerprint)} />
+            countWord={t(lang, "tapsCount")} disabled={locked} onConfirm={() => onTap(r.fingerprint)} />
         )}
       </div>
       {saved && (

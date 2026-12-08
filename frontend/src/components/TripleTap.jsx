@@ -9,7 +9,7 @@ export const TAPS_NEEDED = 3;
 export const TAP_WINDOW_MS = 1500; // the count starts over after this long with no tap
 
 /** One 56 px button with three dots that fill in. Enter and Space count as taps. */
-export default function TripleTap({ label, ariaLabel, countWord = "taps", onConfirm }) {
+export default function TripleTap({ label, ariaLabel, countWord = "taps", disabled = false, onConfirm }) {
   const [count, setCount] = useState(0);
   const counted = useRef(0);
   const timer = useRef(null);
@@ -49,9 +49,10 @@ export default function TripleTap({ label, ariaLabel, countWord = "taps", onConf
       type="button"
       aria-label={ariaLabel || label}
       onClick={tap}
+      disabled={disabled}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
-      className="btn-primary min-h-[56px] w-full touch-manipulation flex-col gap-1 py-2 text-base sm:w-auto sm:min-w-[260px]"
+      className="btn-primary min-h-[56px] w-full touch-manipulation disabled:cursor-not-allowed disabled:opacity-50 flex-col gap-1 py-2 text-base sm:w-auto sm:min-w-[260px]"
     >
       <span>{label}</span>
       <span aria-hidden="true" className="flex items-center gap-2">

@@ -8,6 +8,7 @@ import {
   BirbalStage, CardsSheet, Conversation, DealSheet, DetailsSheet, ListenDock, Welcome, engineSummary, hasTerms,
 } from "./components/Live.jsx";
 import { Icon } from "./components/Chrome.jsx";
+import { CallLock } from "./components/CallPhone.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
 import { aiKindsOff, aiKindsReady, DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
@@ -74,6 +75,10 @@ export default function App() {
   const [cards, setCards] = useState([]); // every card shown this deal, for "view all"
   const [allOpen, setAllOpen] = useState(false);
   const [deals, setDeals] = useState(null);
+  // A phone call: "idle" | "calling" | "on". While on, the screen only watches the call.
+  const [callState, setCallState] = useState("idle");
+  const [callNote, setCallNote] = useState(null); // "not_connected" or the server's error
+  const locked = callState === "on";
 
   // Mutable things async code needs to see as they are now, not as they were.
   const io = useRef({
@@ -219,7 +224,7 @@ export default function App() {
     if (w.event === "show_record") goScreen("deals");
 
     const shownAt = performance.now();
-    if (!now.current.muted && canSpeak() && w.speak) {
+    if (!now.current.muted && canSpeak() && w.speak && msg.via !== "phone") {
       const { stt } = io.current;
       if (stt) stt.paused = true; // don't transcribe our own whisper
       // One voice at a time: wait for anything Birbal is already saying (an AI sentence).
@@ -266,7 +271,7 @@ export default function App() {
       setReceiptButton(false);
     } else if (msg.type === "ask_sentence") {
       // Speak each sentence as soon as it is complete, in order.
-      if (now.current.muted || !canSpeak()) return;
+      if (msg.via === "phone" || now.current.muted || !canSpeak()) return;
       io.current.speech = (io.current.speech || Promise.resolve()).then(async () => {
         if (io.current.stt) io.current.stt.paused = true;
         const spoken = speakWhisper(msg.speak, now.current.ui, msg.speak_id);
@@ -292,9 +297,52 @@ export default function App() {
     }
   };
 
+  // The call's own messages: shown like the screen's, never spoken by the browser. Ids are
+  // prefixed so they can't match a phrase this screen sent.
+  const onPhoneMessage = (msg) => {
+    if (msg.type === "call_started") {
+      setCallState("on");
+      setCallNote(null);
+      hideNotice("call");
+      stopDemo();
+      stopListening();
+      stopAllSpeech();
+    } else if (msg.type === "call_ended") {
+      setCallState("idle");
+      setWorking(false);
+      const notConnected = msg.reason === "not_connected";
+      setCallNote(notConnected ? "not_connected" : null);
+      if (notConnected) showNotice(t(now.current.ui, "callNotConnected"), null, "call");
+      io.current.reopen?.(); // the screen picks up the deal as the call left it
+    } else if (msg.type === "result") {
+      onResult({ ...msg, id: `phone-${msg.id ?? ""}` });
+    } else if (msg.type?.startsWith("ask_")) {
+      onAsk({ ...msg, id: `phone-${msg.id ?? ""}` });
+    }
+  };
+
+  const callMyPhone = async (number) => {
+    setCallNote(null);
+    setCallState("calling");
+    try {
+      const res = await fetch("/api/call", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: number, lang: now.current.ui }),
+      });
+      if (res.ok) return;
+      const body = await res.json().catch(() => ({}));
+      setCallNote(body.error || t("en", "callNotConnected"));
+    } catch {
+      setCallNote(t("en", "callNotConnected"));
+    }
+    setCallState("idle");
+  };
+
   const onMessage = useRef(null);
   onMessage.current = (msg) => {
-    if (msg.type === "ready") {
+    if (msg.via === "phone") {
+      onPhoneMessage(msg);
+    } else if (msg.type === "ready") {
       io.current.ready = true;
       hideNotice("offline");
       // After a reload or reconnect the server hands back the deal heard so far; show it.
@@ -327,11 +375,20 @@ export default function App() {
       ws.onclose = () => {
         io.current.ready = false;
         if (closed) return;
+        if (io.current.reopening) { // the call ended: reconnect at once, without the offline notice
+          io.current.reopening = false;
+          connect();
+          return;
+        }
         showNotice(t("en", "offline"), null, "offline");
         retry = setTimeout(connect, 1500);
       };
     };
     connect();
+    io.current.reopen = () => {
+      io.current.reopening = true;
+      io.current.ws?.close();
+    };
     return () => {
       closed = true;
       clearTimeout(retry);
@@ -625,7 +682,7 @@ export default function App() {
   };
 
   return (
-    <>
+    <CallLock.Provider value={locked}>
       {/* The app is the page: no frame, straight on the grid. From 900 px the demo sits at its right. */}
       <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:gap-10 lg:px-8">
       <div className="flex h-dvh w-full max-w-[640px] flex-1 flex-col">
@@ -652,8 +709,8 @@ export default function App() {
                       {hasTerms(deal) && <DealSheet deal={deal} lang={ui} onNewDeal={() => { stopDemo(); newDeal(); }} />}
                       {replyCard("live")}
                       {receiptButton && (
-                        <button type="button"
-                          className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin"
+                        <button type="button" disabled={locked}
+                          className="mt-5 flex w-full items-center gap-3 rounded border-2 border-ink bg-ink px-4 py-3 text-left text-paper shadow-pin disabled:cursor-not-allowed disabled:opacity-50"
                           onClick={() => sendControl({ type: "receipt" })}>
                           <span className="font-serif text-xl italic leading-snug">{t(ui, "receiptPrompt")}</span>
                           <span aria-hidden="true" className="ml-auto inline-block h-2.5 w-2.5 flex-none bg-sindoor" />
@@ -721,6 +778,10 @@ export default function App() {
           onStop={stopDemo}
           onType={(text) => submitUtterance(text)}
           onReset={resetDemoData}
+          phone={config?.phone}
+          callState={callState}
+          callNote={callNote}
+          onCall={callMyPhone}
           onClose={() => setDemoOpen(false)}
         />
       )}
@@ -735,8 +796,9 @@ export default function App() {
           onPlay={(w) => sendControl({ type: "ask", intent: "play_receipt", deal_id: w?.receipt?.deal_id })} />
       )}
       {detailsOpen && (
-        <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)} />
+        <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)}
+          phone={config?.phone} callState={callState} callNote={callNote} onCall={callMyPhone} />
       )}
-    </>
+    </CallLock.Provider>
   );
 }

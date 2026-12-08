@@ -1,9 +1,10 @@
 // Try a demo: sample conversations, a typed fallback, and Reset demo data.
 // On a laptop it sits beside the app so the whole demo fits one video frame.
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import { LANGUAGES, t } from "../lib/i18n.js";
+import { CallLock, CallPhone } from "./CallPhone.jsx";
 import { Icon } from "./Chrome.jsx";
 
 /** Demos for deals that are not loans run only through the AI, with every kind of deal on. */
@@ -12,7 +13,8 @@ export const aiKindsReady = (config) => !!(config?.llm?.provider && config?.llm?
 /** A provider is set, but this server saves only loans (MONEY_KINDS is not "all"). */
 export const aiKindsOff = (config) => !!(config?.llm?.provider && !config?.llm?.all_kinds);
 
-export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose }) {
+export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, paused, onPause, onPlay, onStop, onType, onReset, onClose, phone, callState = "idle", callNote = null, onCall }) {
+  const callLocked = useContext(CallLock);
   const [text, setText] = useState("");
   const input = useRef(null);
   useEffect(() => {
@@ -40,7 +42,7 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
           <li key={sample.id}>
             <button
               type="button"
-              disabled={locked}
+              disabled={locked || callLocked}
               onClick={() => onPlay(sample)}
               className="group flex min-h-[52px] w-full items-center gap-2.5 rounded border-[1.5px] border-ink bg-paper px-2.5 py-1.5 text-left font-body text-[15px] font-semibold leading-snug text-ink transition-colors hover:bg-ink hover:text-paper disabled:cursor-not-allowed disabled:hover:bg-paper disabled:hover:text-ink lg:min-h-tap lg:gap-3 lg:py-2 lg:text-base"
             >
@@ -87,14 +89,20 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={500}
+            disabled={callLocked}
             autoComplete="off"
             placeholder={t("en", "typePlaceholder")}
-            className="min-h-tap w-0 min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-base text-ink lg:w-auto"
+            className="min-h-tap w-0 min-w-0 flex-1 rounded-full border-[1.5px] border-ink bg-white px-4 font-body text-base text-ink disabled:opacity-60 lg:w-auto"
           />
-          <button type="submit" className="btn-primary flex-none">{t(lang, "send")}</button>
+          <button type="submit" disabled={callLocked} className="btn-primary flex-none disabled:cursor-not-allowed disabled:opacity-50">{t(lang, "send")}</button>
         </div>
       </form>
-      <button type="button" className="btn-quiet mt-3 w-full" onClick={onReset}>{t(lang, "resetDemo")}</button>
+      <button type="button" className="btn-quiet mt-3 w-full disabled:cursor-not-allowed disabled:opacity-50" disabled={callLocked} onClick={onReset}>{t(lang, "resetDemo")}</button>
+      {onCall && (
+        <div className="mt-4 border-t border-rule pt-4">
+          <CallPhone lang={lang} phone={phone} callState={callState} note={callNote} onCall={onCall} />
+        </div>
+      )}
     </aside>
   );
 }

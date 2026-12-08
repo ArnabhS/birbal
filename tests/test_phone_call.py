@@ -767,3 +767,47 @@ def test_presses_with_nothing_open_say_so(on_env, fake_scribe, fake_synth):
         results_until(screen, "receipt_nothing_to_confirm")
     finally:
         end_call(ws, tw, call)
+
+
+# --- the screen during a call ------------------------------------------------------------------
+
+def test_screen_cannot_change_the_deal_during_a_call(on_env, fake_scribe, fake_synth):
+    import backend.main as main
+    from datetime import timedelta
+    fake_scribe.finals = [DEAL]
+    ws, screen, tw, call = start_call(on_env)
+    try:
+        say_and_wait(call, screen, None)
+        before = main.get_store().load_live(on_env.owner, timedelta(hours=6))
+        assert before
+        for msg in ({"type": "reset", "id": 1}, {"type": "utterance", "id": 2, "text": "paanch hazaar char rupaye sainkda"},
+                    {"type": "receipt", "id": 3}):
+            screen.send_json(msg)
+            reply = screen_until(screen, lambda m: m.get("type") == "result" and m.get("id") == msg["id"])[-1]
+            assert reply["confidence"] == "call_on" and reply["transcript"] == ""
+            assert "Phone call chal rahi hai" in reply["whisper"]["headline"]
+        assert main.get_store().load_live(on_env.owner, timedelta(hours=6)) == before
+    finally:
+        end_call(ws, tw, call)
+    ws2, screen2 = open_screen(on_env)  # after the call the screen works again
+    try:
+        screen2.send_json({"type": "utterance", "id": 9, "text": "das hazaar do rupaye sainkda mahina"})
+        reply = screen_until(screen2, lambda m: m.get("type") == "result" and m.get("id") == 9)[-1]
+        assert reply["confidence"] != "call_on"
+    finally:
+        ws2.__exit__(None, None, None)
+
+
+def test_mirrored_receipt_event_adds_no_note_to_the_screen(on_env, monkeypatch):
+    import backend.main as main
+    notes_added = []
+    monkeypatch.setattr(main, "note_event", lambda session, text: notes_added.append(text))
+    ws, screen = open_screen(on_env)
+    try:
+        card = {"type": "result", "via": "phone", "whisper": {"event": "receipt_signed_both", "receipt": {"version": 1}}}
+        signing.notify(on_env.owner, card)
+        got = screen_until(screen, lambda m: m.get("via") == "phone")[-1]
+        assert got == card
+    finally:
+        ws.__exit__(None, None, None)
+    assert notes_added == []
