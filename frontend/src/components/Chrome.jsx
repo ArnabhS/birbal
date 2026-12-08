@@ -28,28 +28,28 @@ export function Icon({ name, className = "h-5 w-5" }) {
 
 export function Header({ lang, picked, onLang, muted, onToggleMute, canSpeak, onDetails }) {
   const muteLabel = t(lang, muted ? "unmute" : "mute");
-  const iconButton = "grid h-10 w-10 flex-none place-items-center rounded-full text-ink-soft transition hover:bg-ink/5 hover:text-ink active:scale-95";
+  const iconButton = "grid h-10 w-10 flex-none place-items-center rounded-full border-[1.5px] border-ink text-ink transition hover:bg-ink hover:text-paper active:scale-95";
   return (
-    <header className="z-10 flex flex-none items-center gap-1 border-b border-rule/70 bg-card/90 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md lg:pt-9">
-      <h1 className="m-0 flex min-w-0 flex-1 items-center pl-1 text-[24px]"><Wordmark /></h1>
+    <header className="z-10 flex flex-none items-center gap-2 px-5 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] lg:pt-[52px]">
+      <h1 className="m-0 flex min-w-0 flex-1 items-center text-[28px]"><Wordmark /></h1>
+      <label className="relative">
+        <span className="sr-only">Language</span>
+        <select value={picked ?? lang} onChange={(e) => onLang(e.target.value)}
+          className="h-10 max-w-[7.5rem] cursor-pointer appearance-none rounded-full border-[1.5px] border-ink bg-transparent pl-3.5 pr-8 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink transition hover:bg-ink hover:text-paper">
+          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-current opacity-70" />
+      </label>
       {canSpeak && (
         <button type="button" onClick={onToggleMute} aria-pressed={muted} aria-label={muteLabel}
           title={muteLabel} className={iconButton}>
-          <Icon name={muted ? "muted" : "speaker"} />
+          <Icon name={muted ? "muted" : "speaker"} className="h-[18px] w-[18px]" />
         </button>
       )}
       <button type="button" onClick={onDetails} aria-label={t(lang, "details")} title={t(lang, "details")}
         className={iconButton}>
-        <Icon name="info" />
+        <Icon name="info" className="h-[18px] w-[18px]" />
       </button>
-      <label className="relative ml-1">
-        <span className="sr-only">Language</span>
-        <select value={picked ?? lang} onChange={(e) => onLang(e.target.value)}
-          className="h-9 max-w-[7rem] cursor-pointer appearance-none rounded-full bg-ink/[0.06] pl-3.5 pr-8 font-body text-[13px] font-semibold text-ink transition hover:bg-ink/10">
-          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
-        </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
-      </label>
     </header>
   );
 }
@@ -57,7 +57,7 @@ export function Header({ lang, picked, onLang, muted, onToggleMute, canSpeak, on
 export function Notice({ notice }) {
   if (!notice) return null;
   return (
-    <div role="status" className="mt-4 flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-haldi/60 bg-haldi/15 px-4 py-3">
+    <div role="status" className="mt-3 flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-[18px] border border-haldi/60 bg-[#FBEFD3] px-4 py-3 shadow-[0_3px_0_#E8D3A0]">
       <Info aria-hidden="true" className="h-5 w-5 flex-none text-ledger" strokeWidth={1.8} />
       <p className="m-0 min-w-0 flex-1 text-[15px] leading-snug">{notice.message}</p>
       {notice.action && (
@@ -70,20 +70,18 @@ export function Notice({ notice }) {
 }
 
 export function Tabs({ lang, screen, demoOpen, onScreen, onDemo, onNewDeal }) {
-  // A docked tab bar, like a native app's: icon over label, a line marks where you are.
+  // A navy tab bar docked to the bottom: icon over a small mono label; the active one lights up.
   const tab = (selected, icon, label, onClick, toggle = false) => (
     <button type="button" role={toggle ? undefined : "tab"} aria-selected={toggle ? undefined : selected}
       aria-pressed={toggle ? selected : undefined} onClick={onClick}
-      className={cx("relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 pt-1 font-body text-[11px] font-semibold transition-colors duration-200 active:bg-ink/5",
-        selected ? "text-ink" : "text-ink-soft hover:text-ink")}>
-      <span aria-hidden="true" className={cx("absolute left-1/2 top-0 h-[3px] -translate-x-1/2 rounded-b-full transition-all duration-300",
-        selected ? (toggle ? "w-9 bg-haldi" : "w-9 bg-ink") : "w-0 bg-transparent")} />
-      <Icon name={icon} className="h-[22px] w-[22px]" />
+      className={cx("flex min-h-[54px] flex-col items-center justify-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] transition-colors duration-200 active:opacity-70",
+        selected ? "text-white" : "text-[#9AA0C0] hover:text-white")}>
+      <Icon name={icon} className={cx("h-[22px] w-[22px] transition-colors", selected && "text-haldi")} />
       <span className="max-w-full truncate">{label}</span>
     </button>
   );
   return (
-    <nav role="tablist" className="grid grid-cols-3">
+    <nav role="tablist" className="grid grid-cols-3 px-2 pt-1.5">
       {tab(screen === "live", "plus", t(lang, "newDealShort"), onNewDeal)}
       {tab(screen === "deals", "book", t(lang, "tabDeals"), () => onScreen("deals"))}
       {tab(demoOpen, "play", t(lang, "tabDemo"), onDemo, true)}

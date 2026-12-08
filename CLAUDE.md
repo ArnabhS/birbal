@@ -318,7 +318,7 @@ Text on `haldi` is `ink`, never white.
 
 ### Screens
 
-Mobile-first and app-like: a top app bar, a docked bottom tab bar, cards on a calm page. On a phone it is the whole screen; on a laptop it sits in a phone-shaped frame (412 px wide) and "Try a demo" opens as a side panel, so the whole demo fits one video frame.
+Mobile-first and app-like: a top app bar, a docked bottom tab bar, cards on a calm page. On a phone it is the whole screen; on a laptop (900 px and wider) it sits in a phone-shaped frame, scaled to the window's height so the whole screen always shows, and "Try a demo" opens as a side panel, so the whole demo fits one video frame.
 
 ```
 Live coach (main screen)              My deals                     Try a demo (panel)

@@ -69,13 +69,13 @@
 }
 
 @layer components {
-  .label { @apply font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-ink-soft; }
+  .label { @apply font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-ink-soft; }
   .poster { @apply font-poster uppercase leading-[0.92] tracking-[0.005em]; }
   .stop { @apply ml-[0.06em] inline-block h-[0.2em] w-[0.2em] bg-sindoor align-baseline; }
   .bar { @apply inline bg-haldi px-[0.25em] [box-decoration-break:clone]; }
   /* Cards: white, a hairline border and a soft shadow. One radius, one elevation, everywhere. */
-  .surface { @apply rounded-2xl border border-rule bg-card shadow-float; }
-  .pinned { @apply rounded-2xl border border-rule bg-card shadow-float; }
+  .surface { @apply rounded-[18px] border border-rule/60 bg-card shadow-edge; }
+  .pinned { @apply rounded-[18px] border border-rule/60 bg-card shadow-edge; }
   .money {
     text-decoration: underline;
     text-decoration-color: theme("colors.haldi");
@@ -83,8 +83,8 @@
     text-underline-offset: 4px;
   }
   .btn { @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-full px-5 font-body font-semibold transition duration-200 active:scale-[0.985]; }
-  .btn-primary { @apply btn bg-ink text-paper shadow-soft hover:bg-[#30387A]; }
-  .btn-quiet { @apply btn border border-ink/20 bg-card text-ink hover:border-ink/40 hover:bg-white; }
+  .btn-primary { @apply btn bg-ink text-paper hover:bg-[#30387A]; }
+  .btn-quiet { @apply btn border-[1.5px] border-ink bg-transparent text-ink hover:bg-ink hover:text-paper; }
   /* A confirmation mark: a calm green badge. */
   .stamp {
     @apply inline-flex items-center gap-1.5 rounded-full border border-bank/30 bg-bank/10 px-3 py-1 font-body text-[13px] font-semibold normal-case tracking-normal text-bank;
@@ -109,6 +109,10 @@
   body::before { display: none; }
   .pinned { box-shadow: none; border-color: theme("colors.ink"); border-radius: 6px; }
   a { text-decoration: none; }
+  /* The phone frame (components/Device.jsx) vanishes: the page prints at full size. */
+  .dev-outer { width: 100% !important; height: auto !important; }
+  .dev-inner { width: 100% !important; height: auto !important; transform: none !important; border: 0 !important;
+    border-radius: 0 !important; box-shadow: none !important; overflow: visible !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -220,4 +224,14 @@ html.is-landing body::before {
   background-size: 100% 100%, 96px 96px, 96px 96px;
   -webkit-mask-image: radial-gradient(ellipse 110% 90% at 50% 25%, #000 45%, transparent 100%);
   mask-image: radial-gradient(ellipse 110% 90% at 50% 25%, #000 45%, transparent 100%);
+}
+
+/* The app screen: cream paper with a fine, veiled graph grid (as in the phone mock-ups). */
+.app-bg {
+  background-color: theme("colors.paper");
+  background-image:
+    linear-gradient(rgba(243, 238, 227, 0.84), rgba(243, 238, 227, 0.84)),
+    linear-gradient(theme("colors.rule") 1px, transparent 1px),
+    linear-gradient(90deg, theme("colors.rule") 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
 }

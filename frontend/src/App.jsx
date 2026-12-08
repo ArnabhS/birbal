@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { ReplyCard } from "./components/Cards.jsx";
 import { Header, Notice, Tabs } from "./components/Chrome.jsx";
+import { Device } from "./components/Device.jsx";
 import {
   BirbalStage, CardsSheet, Conversation, DealSheet, DetailsSheet, ListenDock, Welcome, engineSummary, hasTerms,
 } from "./components/Live.jsx";
@@ -715,15 +716,14 @@ export default function App() {
     <>
       {/* The app is the page: no frame, straight on the grid. From 900 px the demo sits at its right. */}
       <div className="mx-auto flex h-dvh w-full max-w-[1120px] justify-center lg:items-center lg:gap-12 lg:px-8">
-      <div className="relative flex h-dvh w-full max-w-[640px] flex-1 flex-col bg-paper lg:h-[min(860px,calc(100dvh-32px))] lg:w-[412px] lg:flex-none lg:overflow-hidden lg:rounded-[46px] lg:border-[10px] lg:border-[#12163A] lg:shadow-[0_30px_80px_-20px_rgba(18,22,58,0.55)]">
-        {/* The phone's camera island, drawn only when the app sits in a frame on a laptop. */}
-        <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-2 z-20 hidden h-[22px] w-[84px] -translate-x-1/2 rounded-full bg-[#12163A] lg:block" />
+      <Device>{(framed) => (
+      <div className={framed ? "app-bg relative flex h-full w-full flex-col" : "app-bg relative flex h-dvh w-full max-w-[640px] flex-1 flex-col"}>
         <Header lang={ui} picked={lang} onLang={changeLanguage} muted={muted} onToggleMute={toggleMute}
           canSpeak={canSpeak()} onDetails={() => setDetailsOpen(true)} />
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-6">
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 pb-5">
           {screen === "live" ? (
-            <section aria-label={t(ui, "tabDeal")} className={started ? "flex min-h-0 flex-1 flex-col" : ""}>
+            <section aria-label={t(ui, "tabDeal")} className="flex min-h-0 flex-1 flex-col">
               <EarbudChip lang={ui} earbud={earbud} onEnable={() => earbudRef.current.arm()} />
               <Notice notice={notice} />
               {!started ? (
@@ -776,7 +776,7 @@ export default function App() {
           )}
         </main>
 
-        <div className="relative z-[5] flex-none border-t border-rule/70 bg-card/95 pb-[max(0px,env(safe-area-inset-bottom))] backdrop-blur-md">
+        <div className="relative z-[5] flex-none bg-ink pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:pb-5">
           {/* The listen dock is switched off: Birbal at the top is the start / stop button now.
           {screen === "live" && started && (
             <ListenDock
@@ -797,6 +797,7 @@ export default function App() {
             onDemo={() => setDemoOpen(!demoOpen)} /></div>
         </div>
       </div>
+      )}</Device>
 
       {demoOpen && (
         <DemoPanel

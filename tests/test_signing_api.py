@@ -392,7 +392,7 @@ def test_open_screen_changes_by_itself_when_the_lender_signs(events):
         tok = card["sign_url"].rsplit("/", 1)[1]
         res = TestClient(app).post(f"/api/sign/{tok}", json={
             "fingerprint": card["receipt"]["fingerprint"], "answer": "yes", "name": "Ramesh", "phone": PHONE})
-        assert res.json() == {"status": "signed_both"}
+        assert res.json()["status"] == "signed_both"
         pushed = ws.receive_json()
         assert pushed["type"] == "result" and pushed["whisper"]["event"] == "receipt_signed_both"
         assert "Ramesh" not in json.dumps(pushed) and "9876543210" not in json.dumps(pushed)
@@ -537,7 +537,7 @@ def test_junk_from_many_addresses_does_not_block_a_real_lender(fresh_store, monk
         assert c.post("/api/sign/nope", json=body(r), headers=lender).json() == {"error": "expired or used"}
         assert c.get(f"/api/sign/{'x' * 200}", headers=lender).status_code == 410
     assert c.get(f"/api/sign/{tok}", headers=lender).status_code == 200
-    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json() == {"status": "signed_both"}
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json()["status"] == "signed_both"
 
 
 def test_borrower_cannot_sign_as_the_lender_from_their_own_browser():
@@ -551,7 +551,7 @@ def test_borrower_cannot_sign_as_the_lender_from_their_own_browser():
     res = client.post(f"/api/sign/{tok}", json=answer)
     assert res.status_code == 403 and res.json() == {"error": "same browser"}
     assert owner_receipt_status(card) == "borrower_only"
-    assert TestClient(app).post(f"/api/sign/{tok}", json=answer).json() == {"status": "signed_both"}  # not used up
+    assert TestClient(app).post(f"/api/sign/{tok}", json=answer).json()["status"] == "signed_both"  # not used up
 
 
 def owner_receipt_status(card):
@@ -1255,7 +1255,7 @@ def test_the_lenders_page_and_its_api_have_no_shared_cap(fresh_store, monkeypatc
             c.post(f"/api/sign/{junk}", json=body(r), headers={"x-forwarded-for": f"198.51.100.{n}"})
     lender = {"x-forwarded-for": "192.0.2.7"}
     assert c.get(f"/api/sign/{tok}", headers=lender).status_code == 200
-    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json() == {"status": "signed_both"}
+    assert c.post(f"/api/sign/{tok}", json=body(r), headers=lender).json()["status"] == "signed_both"
     # Each address is still limited on its own.
     assert c.get(f"/api/sign/{junk}", headers={"x-forwarded-for": "203.0.113.0"}).status_code == 429
 

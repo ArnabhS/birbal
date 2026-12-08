@@ -33,26 +33,24 @@ export function DemoPanel({ lang, samples, aiReady, kindsOff = false, playing, p
 
       <h3 className="label m-0 mt-4 text-ink">{t(lang, "playDeal")}</h3>
       <p className="m-0 mt-1 font-serif text-[16px] italic leading-snug text-ink-soft">{t(lang, "playDealHint")}</p>
-      <ul className="my-3 grid list-none gap-2 p-0">
+      <ul className="my-3 grid list-none grid-cols-2 gap-2.5 p-0">
         {samples.map((sample) => {
           const locked = !!sample.needs_ai && !aiReady;
           return (
-          <li key={sample.id}>
+          <li key={sample.id} className="flex">
             <button
               type="button"
               disabled={locked}
               onClick={() => onPlay(sample)}
-              className="group flex min-h-[56px] w-full items-center gap-3 rounded-xl border border-rule bg-card px-3 py-2 text-left font-body text-[15px] font-semibold leading-snug text-ink shadow-soft transition duration-200 hover:border-ink/30 hover:bg-white hover:shadow-float disabled:cursor-not-allowed disabled:hover:border-rule disabled:hover:bg-card disabled:hover:shadow-soft lg:text-base"
+              className="group flex w-full flex-col items-start gap-2 rounded-[18px] border border-rule/60 bg-paper p-3.5 text-left font-body text-[14px] font-semibold leading-snug text-ink shadow-edge transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:bg-paper"
             >
               {/* Locked: only the play icon and the title dim; the reason stays at full contrast. */}
-              <span aria-hidden="true" className={"grid h-8 w-8 flex-none place-items-center rounded-full bg-ink" + (locked ? " opacity-60" : "")}>
+              <span aria-hidden="true" className={"grid h-9 w-9 flex-none place-items-center rounded-full bg-sindoor" + (locked ? " opacity-60" : "")}>
                 <span className="ml-0.5 border-y-[5px] border-l-[8px] border-y-transparent border-l-paper" />
               </span>
-              <span className="flex-1">
-                <span className={locked ? "opacity-60" : undefined}>{sample.title}</span>
-                {locked && <span className="mt-0.5 block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, kindsOff ? "kindsOff" : "needsAiKind")}</span>}
-              </span>
-              <span className="flex-none rounded-full bg-paper px-2.5 py-1 font-body text-[11px] font-semibold text-ink-soft">{label(sample.lang)}</span>
+              <span className={locked ? "opacity-60" : undefined}>{sample.title}</span>
+              <span className="mt-auto font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-ink-soft">{label(sample.lang)}</span>
+              {locked && <span className="block font-mono text-[10px] font-normal uppercase tracking-[0.06em] text-sindoor">{t(lang, kindsOff ? "kindsOff" : "needsAiKind")}</span>}
             </button>
           </li>
           );
