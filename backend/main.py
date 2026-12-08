@@ -29,7 +29,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, calculator, memory, notes, obs, signing, whispers
+from . import agent, calculator, memory, notes, obs, phone, signing, whispers
 from .adapters import llm
 from .adapters import search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
@@ -82,7 +82,7 @@ def has_key(name: str) -> bool:
     return bool(os.environ.get(name, "").strip())
 
 
-def feature_config() -> dict:
+def feature_config(public_base: str = "") -> dict:
     wispr = has_key("WISPR_API_KEY")
     scribe = stt_elevenlabs.configured()
     engine = "wispr" if wispr else "elevenlabs" if scribe else "browser"
@@ -101,6 +101,8 @@ def feature_config() -> dict:
         },
         # The agent's web_search tool (Tavily), offered only with TAVILY_API_KEY.
         "search": {"enabled": search_tavily.configured()},
+        # The "Call my phone" button: enabled, or the reason it is not.
+        "phone": phone.status(public_base),
     }
 
 
@@ -166,8 +168,8 @@ async def start_keepalive() -> None:
 
 
 @app.get("/api/config")
-def config() -> dict:
-    return feature_config()
+def config(request: Request) -> dict:
+    return feature_config(signing.public_base(request.headers, str(request.base_url)))
 
 
 @app.get("/api/deals")
