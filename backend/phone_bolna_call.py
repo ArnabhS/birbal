@@ -209,14 +209,19 @@ class BolnaCall:
             return
         speech, digits = split_keys(parts)
         record = self.last = _Reply(" ".join(" ".join(parts).split()))
+        # The yes is to the read-back the borrower heard: the one open before this request's
+        # words are handled. If those words open or change a read-back, the yes is refused as
+        # stale and the new read-back is spoken, never signed unheard.
+        heard_readback = self.hooks.readback_fingerprint(self.session)
         try:
             if speech:
                 async for piece in self._one({"type": "utterance", "text": speech}):
                     record.said.append(piece)
                     yield piece
-            if digits is not None and digits.rstrip("#") == "111":  # any other keys mean nothing
+            # Any other keys mean nothing; nor does 1 1 1 with no read-back heard before it.
+            if digits is not None and digits.rstrip("#") == "111" and heard_readback:
                 confirm = {"type": "confirm", "who": "user", "method": "keypad",
-                           "fingerprint": self.hooks.readback_fingerprint(self.session)}
+                           "fingerprint": heard_readback}
                 async for piece in self._one(confirm):
                     record.said.append(piece)
                     yield piece

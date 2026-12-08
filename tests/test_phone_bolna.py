@@ -271,15 +271,30 @@ def test_keypad_111_confirms_the_readback(bolna_env):
     assert [(x["side"], x["method"]) for x in receipt["signatures"]] == [("user", "keypad")]
 
 
-def test_speech_and_keys_in_one_request_are_both_handled(bolna_env):
+def keypad_signed(owner) -> bool:
     import backend.main as main
+    store = main.get_store()
+    return any(x["method"] == "keypad" for d in store.deals(owner) for r in store.receipts(d["id"])
+               for x in r["signatures"])
+
+
+def test_keys_never_sign_a_readback_the_borrower_has_not_heard(bolna_env):
     call = Convo(bolna_env, place(bolna_env))
     call.say(DEAL)
-    said = call.say("deal pakki", "dtmf_number: 111#")  # the read-back opens, then the yes
-    assert "phir hash" in said
-    store = main.get_store()
-    receipt = store.latest_receipt(store.latest_deal(bolna_env.owner)["id"])
-    assert [(x["side"], x["method"]) for x in receipt["signatures"]] == [("user", "keypad")]
+    said = call.say("deal pakki", "dtmf_number: 111#")  # the read-back opens in this same request
+    assert "phir hash" in said and said.count("Toh tay hua") == 1  # it is spoken once...
+    assert not keypad_signed(bolna_env.owner)
+    assert "pakka kiya" in call.say("dtmf_number: 111#")  # ...and a yes after hearing it signs
+    assert keypad_signed(bolna_env.owner)
+
+
+def test_keys_with_changed_terms_are_stale(bolna_env):
+    call = Convo(bolna_env, place(bolna_env))
+    call.say(DEAL)
+    call.say("deal pakki")
+    said = call.say("tees hazaar rupaye ka loan hai", "dtmf_number: 111#")  # terms change with the yes
+    assert not keypad_signed(bolna_env.owner)
+    assert "Naya version" in said  # the changed read-back is spoken for a fresh yes
 
 
 def test_webhook_ends_the_call(bolna_env):
