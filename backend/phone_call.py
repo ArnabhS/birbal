@@ -44,7 +44,7 @@ class Hooks:
     converse: Callable[..., Awaitable[None]]
     new_session: Callable[[str], dict]
     save_session: Callable[[dict], None]
-    budget: Any = None  # tts_elevenlabs.DailyBudget: whispers spoken by ElevenLabs today
+    budget: Any  # tts_elevenlabs.DailyBudget: whispers spoken by ElevenLabs today (required: fail closed)
 
 
 # --- phrases: an energy gate on the μ-law audio --------------------------------------------------
@@ -90,9 +90,12 @@ class EnergyGate:
         self.in_phrase = False
         self.speech_ms = self.silence_ms = self.phrase_ms = 0
 
-    def drop(self) -> None:
-        """Birbal is speaking: forget what was heard, and any half-heard phrase."""
+    def drop(self) -> bool:
+        """Birbal is speaking: forget what was heard, and any half-heard phrase. True when a
+        phrase was in progress (its audio already went to Scribe and must be committed)."""
+        cut = self.in_phrase
         self._reset()
+        return cut
 
     def feed(self, frame: bytes) -> list[tuple[str, bytes]]:
         self.buffer += frame
@@ -138,6 +141,8 @@ class EnergyGate:
 SCRIBE_CONNECT_TIMEOUT_S = 6.0
 SCRIBE_MAX_FAILURES = 3
 SCRIBE_MAX_QUEUED = 200   # messages waiting for a connection (a 15 s phrase is 76)
+MIN_COMMIT_BYTES = SAMPLE_RATE * 3 // 10   # 0.3 s: Scribe ends the session on a shorter commit
+SILENCE = b"\xff"         # one μ-law sample of silence
 # What Scribe sometimes writes for breath or a cough: not a phrase.
 NOISE = re.compile(r"^(h+m+|u+m+|a+h+|हम्म*|उम्म*|अं|হুম|\(.*\)|\[.*\])$", re.IGNORECASE)
 # Errors that won't fix themselves by reconnecting.
@@ -171,31 +176,38 @@ def _audio_message(audio: bytes, commit: bool) -> str:
 class ScribeLink:
     """One Scribe connection for the call, opened on the first audio and reopened after
     ElevenLabs closes it (it does after a quiet spell). `send` and `commit` only queue, so
-    the frame loop never waits on the network. Final texts go to `on_final(text)`."""
+    the frame loop never waits on the network. Final texts go to `on_final(text)`, except
+    those of commits made with keep=False (a cough, or a phrase cut off when Birbal began
+    speaking): those are committed so they aren't glued onto the next phrase, and their
+    text is dropped, as the browser does."""
 
     def __init__(self, on_final: Callable[[str], None], connect=None, log_id: str = "-") -> None:
         self.on_final = on_final
         self.connect = connect or scribe_connect
         self.log_id = log_id
-        self.outgoing: deque[str] = deque(maxlen=SCRIBE_MAX_QUEUED)
+        # (message, keep): keep is None for audio, True/False for a commit
+        self.outgoing: deque[tuple[str, bool | None]] = deque(maxlen=SCRIBE_MAX_QUEUED)
+        self.sent_keeps: deque[bool] = deque()  # commits sent on this connection, in order
         self.wake = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.ws = None
-        self.since_commit = 0  # audio chunks queued since the last commit
+        self.since_commit = 0  # audio bytes queued since the last commit
         self.failures = 0
         self.off = False       # too many failures: nothing more is sent this call
 
     async def send(self, chunk: bytes) -> None:
         if self.off:
             return
-        self.outgoing.append(_audio_message(chunk, False))
-        self.since_commit += 1
+        self.outgoing.append((_audio_message(chunk, False), None))
+        self.since_commit += len(chunk)
         self._pump_soon()
 
-    async def commit(self) -> None:
+    async def commit(self, keep: bool = True) -> None:
         if self.off or not self.since_commit:
             return
-        self.outgoing.append(_audio_message(b"", True))
+        if self.since_commit < MIN_COMMIT_BYTES:  # Scribe ends the session on a shorter commit
+            self.outgoing.append((_audio_message(SILENCE * (MIN_COMMIT_BYTES - self.since_commit), False), None))
+        self.outgoing.append((_audio_message(b"", True), keep))
         self.since_commit = 0
         self._pump_soon()
 
@@ -206,7 +218,7 @@ class ScribeLink:
             self.task.cancel()
             try:
                 await self.task
-            except BaseException:  # noqa: BLE001 - closing, whatever happened
+            except asyncio.CancelledError:
                 pass
         await self._close_ws()
 
@@ -236,11 +248,15 @@ class ScribeLink:
             return
         started = asyncio.Event()
         reader = asyncio.create_task(self._read(self.ws, started))
+        woken = None
         try:
             await asyncio.wait_for(started.wait(), SCRIBE_CONNECT_TIMEOUT_S)
             while not reader.done() and not self.off:
                 while self.outgoing:
-                    await self.ws.send(self.outgoing.popleft())
+                    message, keep = self.outgoing.popleft()
+                    if keep is not None:  # noted first: the answer may come before send returns
+                        self.sent_keeps.append(keep)
+                    await self.ws.send(message)
                 self.wake.clear()
                 woken = asyncio.ensure_future(self.wake.wait())
                 await asyncio.wait({woken, reader}, return_when=asyncio.FIRST_COMPLETED)
@@ -250,8 +266,13 @@ class ScribeLink:
         except Exception as err:  # noqa: BLE001 - a broken connection; the next audio reopens
             self._failed(type(err).__name__)
         finally:
+            if woken is not None:
+                woken.cancel()
             reader.cancel()
+            self.sent_keeps.clear()  # commits sent on this connection never come back now
             await self._close_ws()
+            if self.outgoing and not self.off:  # queued while this connection was closing
+                self.task = asyncio.create_task(self._pump())
 
     async def _read(self, ws, started: asyncio.Event) -> None:
         try:
@@ -267,8 +288,9 @@ class ScribeLink:
                     started.set()
                 elif kind == "committed_transcript":
                     self.failures = 0
+                    keep = self.sent_keeps.popleft() if self.sent_keeps else False
                     text = str(msg.get("text") or "").strip()
-                    if text and not NOISE.match(text):
+                    if keep and text and not NOISE.match(text):
                         self.on_final(text)
                 elif msg.get("error") or kind in SCRIBE_FATAL or SCRIBE_ERROR.search(kind):
                     self._failed(kind or "error", fatal=kind in SCRIBE_FATAL)
@@ -306,7 +328,7 @@ class PhoneSpeaker:
     the first frame sent until 300 ms after the last mark comes back."""
 
     def __init__(self, send: Callable[[str], Awaitable[None]], stream_sid: str, synth=None,
-                 budget=None, clock=time.monotonic, log_id: str = "-") -> None:
+                 *, budget, clock=time.monotonic, log_id: str = "-") -> None:
         self.send, self.stream_sid = send, stream_sid
         self.synth = synth or elevenlabs_synth
         self.budget, self.clock, self.log_id = budget, clock, log_id
@@ -366,7 +388,7 @@ class PhoneSpeaker:
             raise
 
     async def _play(self, text: str, lang: str) -> None:
-        if self.budget is not None and not self.budget.spend(len(text)):
+        if not self.budget.spend(len(text)):
             self._failed("budget")
             return
         sent, failed, chunks = 0, False, None
@@ -421,11 +443,15 @@ class PhoneSpeaker:
 MIRRORED = {"result", "ask_start", "ask_sentence", "ask_end", "reset"}
 
 
-def _without_speech_ticket(message: dict) -> dict:
-    """The screen shows the call's cards but never speaks them: no voice ticket."""
-    out = {k: v for k, v in message.items() if k != "speak_id"}
+SPEECH_FIELDS = {"speak", "speak_id"}
+
+
+def _without_speech(message: dict) -> dict:
+    """The screen shows the call's cards but never speaks them (a screen near the call
+    must not voice Birbal's figures): no speak text, no voice ticket."""
+    out = {k: v for k, v in message.items() if k not in SPEECH_FIELDS}
     if isinstance(out.get("whisper"), dict):
-        out["whisper"] = {k: v for k, v in out["whisper"].items() if k != "speak_id"}
+        out["whisper"] = {k: v for k, v in out["whisper"].items() if k not in SPEECH_FIELDS}
     return out
 
 
@@ -460,7 +486,7 @@ class PhoneTransport:
         if isinstance(speak, str) and speak:
             self.speaker.say(speak, self.session.get("lang") or "hi-Latn")
         if kind in MIRRORED:
-            signing.notify(self.owner, {**_without_speech_ticket(message), "via": "phone"})
+            signing.notify(self.owner, {**_without_speech(message), "via": "phone"})
 
 
 # --- the call ----------------------------------------------------------------------------------
@@ -545,9 +571,15 @@ class PhoneCall:
         signing.notify(session["owner"], {"type": "call_started", "via": "phone"})
         talk = asyncio.create_task(self.hooks.converse(self.transport, session, screen=False))
         quiet = asyncio.create_task(self._quiet_watch())
+        frames = asyncio.create_task(self._frames())
         try:
-            await self._frames()
+            await asyncio.wait({frames, talk}, return_when=asyncio.FIRST_COMPLETED)
+            if talk.done():  # the conversation stopped while the call was on: hang up, never stay deaf
+                error = talk.exception() if not talk.cancelled() else None
+                obs.event("phone.stream", s=self.s, state="converse failed",
+                          error=type(error).__name__ if error else "ended early")
         finally:
+            frames.cancel()
             quiet.cancel()
             self.speaker.close()
             self.transport.finish()
@@ -555,7 +587,7 @@ class PhoneCall:
                 # The answer in progress finishes (its cards still reach the screen) before
                 # the deal is saved.
                 await asyncio.wait_for(talk, CONVERSE_GRACE_S)
-            except BaseException:  # noqa: BLE001 - a timeout or a crash: the deal is saved anyway
+            except Exception:  # noqa: BLE001 - a timeout (TimeoutError) or a crash: the deal is saved anyway
                 pass
             await self.scribe.close()
 
@@ -602,14 +634,14 @@ class PhoneCall:
         except (binascii.Error, ValueError):
             return
         if self.speaker.speaking:  # Birbal's own voice coming back is never "heard"
-            self.gate.drop()
+            if self.gate.drop():
+                await self.scribe.commit(keep=False)
             return
         for kind, chunk in self.gate.feed(audio):
             if kind == "audio":
                 await self.scribe.send(chunk)
-            elif kind == "end":
-                await self.scribe.commit()
-            # "cancel" (a cough): nothing more is sent for that phrase
+            elif kind in ("end", "cancel"):  # a cough is committed too, and its text dropped
+                await self.scribe.commit(keep=kind == "end")
 
     async def _quiet_watch(self) -> None:
         """No phrase for quiet_hangup_s: hang up, so a forgotten call doesn't run on."""

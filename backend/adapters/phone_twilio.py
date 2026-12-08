@@ -113,7 +113,7 @@ def parse_frame(raw: str) -> dict | None:
         frame = json.loads(raw)
     except (TypeError, ValueError):
         return None
-    if isinstance(frame, dict) and frame.get("event") in FRAME_EVENTS:
+    if isinstance(frame, dict) and isinstance(frame.get("event"), str) and frame["event"] in FRAME_EVENTS:
         return frame
     return None
 

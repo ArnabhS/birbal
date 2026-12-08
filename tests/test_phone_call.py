@@ -44,10 +44,19 @@ def say_phrase(tw) -> None:
         tw.send_text(media(QUIET))
 
 
+HELPER_SECONDS = 10.0  # a helper that reads many messages fails after this, never hangs
+
+
+def _until(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise AssertionError(f"the expected message didn't arrive within {HELPER_SECONDS:g} s")
+
+
 def twilio_until(tw, event: str) -> list[dict]:
-    seen = []
+    seen, deadline = [], time.monotonic() + HELPER_SECONDS
     while True:
-        msg = json.loads(tw.receive_text())
+        _until(deadline)
+        msg = json.loads(tw.receive_text())  # each read also times out (conftest)
         seen.append(msg)
         if msg["event"] == event:
             return seen
@@ -55,8 +64,9 @@ def twilio_until(tw, event: str) -> list[dict]:
 
 def drain(tw) -> list[dict]:
     """Every frame the server sent until it closed the socket."""
-    out = []
+    out, deadline = [], time.monotonic() + HELPER_SECONDS
     while True:
+        _until(deadline)
         msg = tw.receive()
         if msg["type"] == "websocket.close":
             return out
@@ -64,12 +74,21 @@ def drain(tw) -> list[dict]:
 
 
 def screen_until(ws, pred) -> list[dict]:
-    seen = []
+    seen, deadline = [], time.monotonic() + HELPER_SECONDS
     while True:
+        _until(deadline)
         msg = ws.receive_json()
         seen.append(msg)
         if pred(msg):
             return seen
+
+
+def wait_for(check, what: str) -> None:
+    deadline = time.monotonic() + HELPER_SECONDS
+    while not check():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{what} didn't happen within {HELPER_SECONDS:g} s")
+        time.sleep(0.01)
 
 
 class FakeScribeSocket:
@@ -247,7 +266,8 @@ def test_scribe_link_url_messages_and_reopen():
     url, _ = fake.opened[0]
     assert url.startswith("wss://api.elevenlabs.io/v1/speech-to-text/realtime?")
     assert "audio_format=ulaw_8000" in url and "commit_strategy=manual" in url
-    assert fake.chunks == [b"\x01" * 1600, b"\x02" * 1600] and fake.commits == 2
+    pad = b"\xff" * 800  # a commit under 0.3 s is padded with silence (Scribe refuses shorter)
+    assert fake.chunks == [b"\x01" * 1600, pad, b"\x02" * 1600, pad] and fake.commits == 2
 
 
 def test_tts_open_stream_takes_an_output_format(monkeypatch):
@@ -307,7 +327,8 @@ def test_phrase_is_answered_spoken_and_mirrored(on_env, fake_scribe, fake_synth)
             say_phrase(tw)
             result = screen_until(screen, lambda m: m.get("type") == "result")[-1]
             assert result["via"] == "phone" and result["whisper"]["headline"]
-            assert "speak_id" not in result["whisper"]  # the screen never speaks the call's whispers
+            # A screen near the call never voices Birbal's figures: no speak text, no voice ticket.
+            assert "speak" not in result["whisper"] and "speak_id" not in result["whisper"]
             sent = twilio_until(tw, "mark")
             assert [m["event"] for m in sent] == ["media"] * 3 + ["mark"]
             assert base64.b64decode(sent[0]["media"]["payload"]) == b"\x7f" * 160
@@ -318,7 +339,8 @@ def test_phrase_is_answered_spoken_and_mirrored(on_env, fake_scribe, fake_synth)
             "type": "call_ended", "reason": "ended", "via": "phone"}
     finally:
         ws.__exit__(None, None, None)
-    assert fake_synth == [(result["whisper"]["speak"], "hi-Latn")]
+    assert len(fake_synth) == 1 and fake_synth[0][1] == "hi-Latn"
+    assert fake_synth[0][0].startswith("Yeh saal ka 36% hai")
     url, headers = fake_scribe.opened[0]
     assert "model_id=scribe_v3_live" in url and "audio_format=ulaw_8000" in url
     assert "commit_strategy=manual" in url and headers == {"xi-api-key": "el-fake"}
@@ -340,8 +362,8 @@ def test_unknown_period_asks_on_the_call(on_env, fake_scribe, fake_synth):
         ws.__exit__(None, None, None)
     w = result["whisper"]
     assert w["type"] == "question" and w["missing"] == "period"
-    assert not any(c.isdigit() for c in w["headline"] + w["speak"])
-    assert fake_synth == [(w["speak"], "hi-Latn")]
+    assert not any(c.isdigit() for c in w["headline"]) and "speak" not in w
+    assert fake_synth == [("Poochho: mahine ka ya saal ka?", "hi-Latn")]
 
 
 def test_audio_while_speaking_is_dropped(on_env, fake_scribe, fake_synth):
@@ -389,11 +411,13 @@ def test_bad_frames_are_ignored(on_env, fake_scribe, fake_synth):
     fake_scribe.finals = ["bees hazaar teen rupaye sainkda mahina"]
     with on_env.websocket_connect("/phone/stream") as tw:
         tw.send_text("x")  # before start
+        tw.send_text('{"event":[]}')
+        tw.send_text('{"event":{}}')
         tw.send_text(json.dumps({"event": "media", "media": {"payload": base64.b64encode(LOUD).decode()}}))
         tw.send_text(start_frame(ticket_for(on_env)))
         for bad in ["x", '{"event":"media","media":{"payload":"!!"}}', '{"event":"media","media":"no"}',
                     '{"event":"mark","mark":"no"}', '{"event":"dtmf","dtmf":{"digit":"1"}}',
-                    '{"event":"somethingelse"}', "[]", "null"]:
+                    '{"event":"somethingelse"}', '{"event":[]}', '{"event":{}}', "[]", "null"]:
             tw.send_text(bad)
         tw.send_bytes(b"\x00\x01")
         say_phrase(tw)
@@ -438,7 +462,7 @@ def test_voice_off_after_two_failures(on_env, fake_scribe, monkeypatch):
             sent = drain(tw)
     finally:
         ws.__exit__(None, None, None)
-    assert all(r["whisper"]["speak"] for r in results)  # each phrase had something to say
+    assert all(r["whisper"]["headline"] for r in results)  # each phrase had something to say
     assert len(tries) == 2  # the third was never tried: the voice is off for this call
     assert not [m for m in sent if m["event"] in ("media", "mark")]
 
@@ -473,3 +497,162 @@ def test_no_audio_or_number_in_logs(on_env, fake_scribe, fake_synth, caplog, mon
     for secret in (base64.b64encode(LOUD).decode(), base64.b64encode(b"\x7f" * 160).decode(),
                    base64.b64encode(LOUD * 10).decode()[:40], NUMBER, "bees hazaar"):
         assert secret not in logged
+
+
+# --- review fixes ----------------------------------------------------------------------------------
+
+def mirrored_results(screen) -> list[dict]:
+    """Every result the screen got until the call ended."""
+    return [m for m in screen_until(screen, lambda m: m.get("type") == "call_ended") if m.get("type") == "result"]
+
+
+def test_cough_is_committed_and_its_text_dropped(on_env, fake_scribe, fake_synth):
+    fake_scribe.finals = ["khaansi", "bees hazaar teen rupaye sainkda mahina"]
+    ws, screen = open_screen(on_env)
+    try:
+        with on_env.websocket_connect("/phone/stream") as tw:
+            tw.send_text(start_frame(ticket_for(on_env)))
+            for frame in [LOUD] * 5 + [QUIET] * 45:  # a cough: under 250 ms of sound
+                tw.send_text(media(frame))
+            say_phrase(tw)
+            twilio_until(tw, "mark")
+            tw.send_text(STOP)
+            drain(tw)
+        results = mirrored_results(screen)
+    finally:
+        ws.__exit__(None, None, None)
+    assert fake_scribe.commits == 2  # the cough is committed on its own, not glued to the phrase
+    assert [r["transcript"] for r in results] == ["bees hazaar teen rupaye sainkda mahina"]
+
+
+def test_phrase_cut_by_birbal_speaking_is_committed_and_dropped(on_env, fake_scribe, monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def slow_synth(text, lang):
+        release.wait(5)
+        yield SPOKEN
+
+    monkeypatch.setattr(phone_call, "elevenlabs_synth", slow_synth)
+    fake_scribe.finals = ["bees hazaar teen rupaye sainkda mahina", "Birbal ki apni awaaz"]
+    ws, screen = open_screen(on_env)
+    try:
+        with on_env.websocket_connect("/phone/stream") as tw:
+            tw.send_text(start_frame(ticket_for(on_env)))
+            say_phrase(tw)
+            first = screen_until(screen, lambda m: m.get("type") == "result")[-1]
+            heard = len(fake_scribe.chunks)
+            for _ in range(20):  # the next phrase starts before Birbal's voice does
+                tw.send_text(media(LOUD))
+            wait_for(lambda: len(fake_scribe.chunks) > heard, "the second phrase reaching Scribe")
+            release.set()
+            twilio_until(tw, "media")  # Birbal is speaking: the phrase in progress is cut
+            tw.send_text(media(LOUD))
+            wait_for(lambda: fake_scribe.commits == 2, "the cut phrase's commit")
+            time.sleep(0.2)
+            tw.send_text(STOP)
+            drain(tw)
+        later = mirrored_results(screen)
+    finally:
+        ws.__exit__(None, None, None)
+    assert first["transcript"] == "bees hazaar teen rupaye sainkda mahina"
+    assert later == []  # the cut phrase ("Birbal ki apni awaaz") was committed and its text dropped
+
+
+def test_conversation_crash_ends_the_call(on_env, fake_scribe, monkeypatch):
+    import backend.main as main
+    from backend import obs
+
+    async def broken(transport, session, *, screen):
+        raise RuntimeError("boom")
+
+    events, ended = [], []
+    monkeypatch.setattr(main, "converse", broken)
+    monkeypatch.setattr(obs._logger, "info", lambda msg: events.append(msg))
+    real_ended = phone.calls.ended
+    monkeypatch.setattr(phone.calls, "ended", lambda owner, s: (ended.append(owner), real_ended(owner, s)))
+    with on_env.websocket_connect("/phone/stream") as tw:
+        tw.send_text(start_frame(ticket_for(on_env)))
+        drain(tw)  # the server hangs up rather than stay on the line, deaf
+    assert ended == [on_env.owner]
+    assert any(e.startswith("phone.stream") and "converse failed" in e and "RuntimeError" in e for e in events)
+
+
+def test_parse_frame_needs_a_string_event():
+    for raw in ('{"event":[]}', '{"event":{}}', '{"event":3}'):
+        assert phone_twilio.parse_frame(raw) is None
+
+
+def test_mirrored_ask_sentence_carries_no_speech(monkeypatch):
+    sent, said = [], []
+    monkeypatch.setattr(signing, "notify", lambda owner, message: sent.append(message))
+
+    class Speaker:
+        def say(self, text, lang):
+            said.append(text)
+
+    async def go():
+        t = phone_call.PhoneTransport({"owner": "o1", "lang": "hi-Latn"}, Speaker(), "hi-Latn")
+        await t.send_json({"type": "ask_sentence", "speak": "Yeh 36% hai.", "speak_id": "t1", "id": 1})
+        await t.send_json({"type": "ask_delta", "text": "Yeh", "id": 1})
+
+    asyncio.run(go())
+    assert said == ["Yeh 36% hai."]
+    assert sent == [{"type": "ask_sentence", "id": 1, "via": "phone"}]
+
+
+def test_scribe_close_leaves_no_task_behind():
+    fake = FakeScribe()
+
+    async def go():
+        link = phone_call.ScribeLink(lambda text: None, connect=fake.connect)
+        await link.send(b"\x01" * 1600)
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        await link.close()
+        await asyncio.sleep(0)
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(go()) == []
+
+
+def test_commit_queued_while_the_link_closes_is_sent():
+    class SlowCloseSocket(FakeScribeSocket):
+        async def close(self):
+            await asyncio.sleep(0.05)
+            self.incoming.put_nowait(None)
+
+    class SlowScribe(FakeScribe):
+        async def connect(self, url, headers):
+            sock = SlowCloseSocket(self)
+            self.sockets.append(sock)
+            return sock
+
+    fake = SlowScribe()
+    fake.finals = ["doosra"]
+    heard = []
+
+    async def go():
+        link = phone_call.ScribeLink(heard.append, connect=fake.connect)
+        await link.send(b"\x01" * 2400)
+        await asyncio.sleep(0.02)
+        fake.sockets[0].incoming.put_nowait(None)  # ElevenLabs closes the socket
+        await asyncio.sleep(0.02)                  # ...and our side is still closing it
+        await link.send(b"\x02" * 2400)
+        await link.commit()
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if heard:
+                break
+        await link.close()
+
+    asyncio.run(go())
+    assert heard == ["doosra"] and len(fake.sockets) == 2
+
+
+def test_voice_budget_is_required():
+    with pytest.raises(TypeError):
+        phone_call.Hooks(lambda *a, **k: None, lambda owner: {}, lambda session: None)
+    with pytest.raises(TypeError):
+        phone_call.PhoneSpeaker(lambda text: None, "MZ1")
