@@ -484,9 +484,10 @@ MAX_BOLNA_BODY = 256 * 1024
 
 
 @app.post("/bolna/v1/chat/completions")
+@app.post("/v1/chat/completions")
 async def bolna_chat(request: Request):
     """Bolna's agent asks us what to say (we are its "Custom LLM"). Our reply is spoken
-    word for word. Needs BOLNA_LLM_KEY as its Bearer key; the call is named by the ticket
+    word for word. Also at /v1/..., since Bolna may keep only the host of its Endpoint URL. Needs BOLNA_LLM_KEY as its Bearer key; the call is named by the ticket
     in the agent's system prompt (`call:{ticket}`)."""
     if not phone.status()["enabled"] or phone.provider() != "bolna":
         return JSONResponse({"error": "phone calls off"}, status_code=503)
@@ -502,7 +503,7 @@ async def bolna_chat(request: Request):
         body = None
     req = phone_bolna_call.read_request(body)
     heard, digits = phone_bolna_call.split_keys(req["trailing"])
-    obs.event("bolna.request", ok=True, fields=sorted(body)[:12] if isinstance(body, dict) else [],
+    obs.event("bolna.request", ok=True, fields=sorted(body)[:40] if isinstance(body, dict) else [],
               messages=len(body.get("messages") or []) if isinstance(body, dict) and isinstance(body.get("messages"), list) else 0,
               users=len(req["users"]), ticket=bool(req["ticket"]), digits=digits is not None, chars=len(heard),
               stream=req["stream"], text=heard)
@@ -543,7 +544,7 @@ async def bolna_events(request: Request) -> JSONResponse:
         body = None
     outcome = await phone_bolna_call.on_event(body)
     status = (body.get("status") if isinstance(body, dict) else None)
-    obs.event("bolna.event", fields=sorted(body)[:12] if isinstance(body, dict) else [], outcome=outcome,
+    obs.event("bolna.event", fields=sorted(body)[:40] if isinstance(body, dict) else [], outcome=outcome,
               status=obs.one_of(status, phone_bolna_call.TERMINAL | {"queued", "initiated", "ringing", "in-progress"}))
     return JSONResponse({"ok": True})
 

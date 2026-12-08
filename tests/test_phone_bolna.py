@@ -150,10 +150,10 @@ def place(client) -> str:
     return client.placed[-1][1]
 
 
-def post(client, ticket, messages, stream=True, key=KEY):
+def post(client, ticket, messages, stream=True, key=KEY, path="/bolna/v1/chat/completions"):
     body = {"model": "birbal", "stream": stream,
             "messages": [{"role": "system", "content": f"call:{ticket}"}, *messages]}
-    return client.post("/bolna/v1/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
+    return client.post(path, json=body, headers={"Authorization": f"Bearer {key}"})
 
 
 def spoken(response) -> str:
@@ -249,6 +249,14 @@ def test_a_cut_off_reply_missing_from_history_does_not_repeat_the_phrase(bolna_e
     store = main.get_store()
     deal = store.latest_deal(bolna_env.owner)
     assert len(store.payments(deal["id"])) == 1
+
+
+def test_the_bare_v1_path_works_too(bolna_env):
+    """Bolna may keep only the host of the Endpoint URL and call /v1/chat/completions."""
+    ticket = place(bolna_env)
+    path = "/v1/chat/completions"
+    assert post(bolna_env, ticket, [{"role": "user", "content": DEAL}], key="nope", path=path).status_code == 401
+    assert "24" in spoken(post(bolna_env, ticket, [{"role": "user", "content": DEAL}], path=path))
 
 
 def test_wrong_key_and_unknown_ticket(bolna_env):
