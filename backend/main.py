@@ -29,9 +29,9 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, calculator, memory, notes, obs, phone, phone_call, signing, whispers
+from . import agent, calculator, memory, notes, obs, phone, phone_bolna_call, phone_call, signing, whispers
 from .adapters import llm
-from .adapters import phone_twilio, search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
+from .adapters import phone_bolna, phone_twilio, search_tavily, stt_elevenlabs, stt_wispr, tts_elevenlabs
 from .graph import interim_highlights, public_deal, run_live
 from .parser.text import detect_language
 from .samples import load_scripts, load_seed_deals
@@ -102,7 +102,7 @@ def feature_config(public_base: str = "") -> dict:
         # The agent's web_search tool (Tavily), offered only with TAVILY_API_KEY.
         "search": {"enabled": search_tavily.configured()},
         # The "Call my phone" button: enabled, or the reason it is not.
-        "phone": phone.status(),
+        "phone": {**phone.status(), "provider": phone.provider()},
     }
 
 
@@ -391,7 +391,8 @@ async def watch_unconnected(ticket: str) -> None:
     sid = phone.calls.sid_of(ticket)
     owner = phone.calls.cancel(ticket, charge=phone.settings().ticket_s)
     if owner:
-        if sid:  # hang up so a phone that rings late is not billed and does not connect
+        if sid and phone.provider() == "twilio":  # hang up so a phone that rings late is not billed
+            # and does not connect. Bolna has no hang-up API: its agent's own limits end the call.
             try:
                 await asyncio.to_thread(phone_twilio.end_call, sid)
             except phone_twilio.Unavailable:
@@ -430,10 +431,14 @@ async def place_call(request: Request) -> JSONResponse:
         return JSONResponse({"error": refused.reason},
                             status_code=409 if refused.reason == "call already on" else 429)
     try:
-        sid = await asyncio.to_thread(
-            phone_twilio.create_call, number,
-            phone_twilio.twiml(phone.stream_url(signing.public_https_base()), ticket), phone.settings().max_minutes * 60)
-    except phone_twilio.Unavailable:
+        if phone.provider() == "bolna":
+            sid = await asyncio.to_thread(phone_bolna.create_call, number, ticket)
+        else:
+            sid = await asyncio.to_thread(
+                phone_twilio.create_call, number,
+                phone_twilio.twiml(phone.stream_url(signing.public_https_base()), ticket),
+                phone.settings().max_minutes * 60)
+    except (phone_twilio.Unavailable, phone_bolna.Unavailable):
         phone.calls.cancel(ticket)
         obs.event("phone.call", placed=False, reason="call failed")
         return JSONResponse({"error": "call failed"}, status_code=502)
@@ -450,7 +455,7 @@ async def phone_stream(websocket: WebSocket) -> None:
     """Twilio's media stream for a call we placed. Its ticket (in the start frame) proves
     that; a missing, expired or used one closes the socket. Audio stays in memory."""
     await websocket.accept()
-    if not phone.status()["enabled"]:
+    if not phone.status()["enabled"] or phone.provider() != "twilio":
         obs.event("phone.stream", state="refused", reason="turned off")
         await websocket.close(code=1008)
         return
@@ -463,12 +468,81 @@ async def phone_stream(websocket: WebSocket) -> None:
         except RuntimeError:  # Twilio already went
             pass
         return
-    hooks = phone_call.Hooks(
+    await phone_call.PhoneCall(websocket, ticket, start["stream_sid"], start["call_sid"], _phone_hooks()).run()
+
+
+def _phone_hooks() -> phone_call.Hooks:
+    return phone_call.Hooks(
         converse, new_session, save_session, budget=_tts_budget,
         # Read-only: it runs on the event loop while a worker may be changing this session.
         # A stale read-back is refused when the press is handled.
         readback_fingerprint=lambda session: ((session.get("memory") or {}).get("flow") or {}).get("fingerprint"))
-    await phone_call.PhoneCall(websocket, ticket, start["stream_sid"], start["call_sid"], hooks).run()
+
+
+MAX_BOLNA_BODY = 256 * 1024
+
+
+@app.post("/bolna/v1/chat/completions")
+async def bolna_chat(request: Request):
+    """Bolna's agent asks us what to say (we are its "Custom LLM"). Our reply is spoken
+    word for word. Needs BOLNA_LLM_KEY as its Bearer key; the call is named by the ticket
+    in the agent's system prompt (`call:{ticket}`)."""
+    if not phone.status()["enabled"] or phone.provider() != "bolna":
+        return JSONResponse({"error": "phone calls off"}, status_code=503)
+    if not phone_bolna.llm_key_ok(phone_bolna.bearer(request.headers.get("authorization"))):
+        obs.event("bolna.request", ok=False, reason="bad key")
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    raw = await request.body()
+    if len(raw) > MAX_BOLNA_BODY:
+        return JSONResponse({"error": "too large"}, status_code=413)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    req = phone_bolna_call.read_request(body)
+    obs.event("bolna.request", ok=True, fields=sorted(body)[:12] if isinstance(body, dict) else [],
+              messages=len(body.get("messages") or []) if isinstance(body, dict) and isinstance(body.get("messages"), list) else 0,
+              ticket=bool(req["ticket"]), digits=req["digits"] is not None, chars=len(req["text"]),
+              stream=req["stream"], text=req["text"])
+    call = await phone_bolna_call.call_for(req["ticket"], _phone_hooks())
+    if call is None:
+        lang = (phone.calls.lang_of(req["ticket"]) if req["ticket"] else None) or "hi-Latn"
+        line = whispers.compose_notice("call_over", lang)["speak"]
+
+        async def pieces():
+            yield line
+    else:
+        pieces = lambda: call.turn(req["text"], req["digits"])  # noqa: E731
+    if not req["stream"]:
+        said = [p async for p in pieces()]
+        return JSONResponse(phone_bolna_call.whole(" ".join(said)))
+
+    async def events():
+        yield phone_bolna_call.chunk("", role=True)
+        async for piece in pieces():
+            yield phone_bolna_call.chunk(piece + " ")
+        yield phone_bolna_call.chunk(None, "stop")
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.post("/bolna/events")
+async def bolna_events(request: Request) -> JSONResponse:
+    """Bolna's webhook (?key=BOLNA_LLM_KEY): a call that ended or never connected."""
+    if not phone_bolna.llm_key_ok(request.query_params.get("key")):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    raw = await request.body()
+    try:
+        body = json.loads(raw) if len(raw) <= MAX_BOLNA_BODY else None
+    except ValueError:
+        body = None
+    outcome = await phone_bolna_call.on_event(body)
+    status = (body.get("status") if isinstance(body, dict) else None)
+    obs.event("bolna.event", fields=sorted(body)[:12] if isinstance(body, dict) else [], outcome=outcome,
+              status=obs.one_of(status, phone_bolna_call.TERMINAL | {"queued", "initiated", "ringing", "in-progress"}))
+    return JSONResponse({"ok": True})
 
 
 # --- the other side signs on their own phone ---------------------------------------------------

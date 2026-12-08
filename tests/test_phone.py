@@ -17,6 +17,7 @@ SID, TOKEN, FROM, ALLOWED = "ACfake123", "tok-secret-xyz", "+15550001111", "9876
 
 
 def set_twilio(monkeypatch):
+    monkeypatch.setenv("PHONE_PROVIDER", "twilio")
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", SID)
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", TOKEN)
     monkeypatch.setenv("TWILIO_FROM_NUMBER", FROM)
@@ -40,6 +41,7 @@ def test_normalise_number_shapes():
 
 
 def test_status_reasons_in_order(monkeypatch):
+    monkeypatch.setenv("PHONE_PROVIDER", "twilio")
     assert phone.status() == {"enabled": False, "reason": "turned off"}
     monkeypatch.setenv("PHONE_CALLS", "on")
     assert phone.status() == {"enabled": False, "reason": "key not set"}
@@ -86,11 +88,11 @@ def test_stream_url():
 
 def test_config_has_phone_and_no_secrets(monkeypatch):
     client = TestClient(app)
-    assert client.get("/api/config").json()["phone"] == {"enabled": False, "reason": "turned off"}
+    assert client.get("/api/config").json()["phone"] == {"enabled": False, "reason": "turned off", "provider": "bolna"}
     set_everything(monkeypatch)
     monkeypatch.setenv("PUBLIC_URL", "https://x.example")
     res = client.get("/api/config")
-    assert res.json()["phone"] == {"enabled": True, "reason": None}
+    assert res.json()["phone"] == {"enabled": True, "reason": None, "provider": "twilio"}
     for secret in (TOKEN, SID, ALLOWED, FROM):
         assert secret not in res.text
 

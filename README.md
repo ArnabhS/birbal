@@ -70,18 +70,24 @@ The status line shows what's live: *ElevenLabs Scribe* or *browser*, and the voi
 
 Press **Call my phone** (in the Demo panel or in Details) and Birbal rings your phone. You answer, put the phone between you and the other person, and talk as you would. Birbal hears the conversation through the phone's microphone, whispers into the phone's earpiece, and mirrors the cards (the real cost, the question to ask, the receipt with its QR) on the screen, which stays quiet and only watches. Saying "deal pakki" starts the receipt as usual; on a call the borrower's yes is the key **1 pressed three times** (the receipt records it as "phone par 1 teen baar dabakar"), because a spoken "haan" saves nothing. While a call is on, the screen's controls that change the deal are disabled, and the server refuses them too, so the call alone owns the deal. When the call ends, the screen reconnects and shows the deal as the call left it.
 
-**Trial limits (Twilio free trial).** Calls go only to numbers verified in your Twilio account (up to 5). Each call starts with Twilio's trial notice, and the person answering must press a key before Birbal starts. There is about $15 of credit. After the account is upgraded, answering is all it takes.
+Birbal places the call through **Bolna** (bolna.ai) by default. Bolna rings your phone from its own Indian number, turns what is said into text, and speaks Birbal's replies; our server is the Bolna agent's "Custom LLM", so every word Birbal says, and every number, comes from Birbal's own code. On a call through Bolna the borrower's yes is **1 1 1 then #** (Bolna collects keys until #). Twilio is still available with `PHONE_PROVIDER=twilio` (a paid Twilio account: its free trial blocks the call audio stream Birbal needs).
 
-**Set it up** (never needed for `docker compose up`; with none of this set the button says why it is off):
+**Set it up with Bolna** (never needed for `docker compose up`; with none of this set the button says why it is off):
 
-1. Verify your phone number in the Twilio console.
-2. In `.env`: `PHONE_CALLS=on`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `PHONE_ALLOWED_NUMBERS` (comma list, with country code, for example `+919876543210`), and the ElevenLabs keys and models (`ELEVENLABS_API_KEY`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_MODEL`). Optional limits: `PHONE_DAILY_CALLS` (5), `PHONE_DAILY_MINUTES` (30), `PHONE_MAX_MINUTES` (10).
-3. Twilio must reach your server over `wss://`, so run a tunnel to port 3000 (for example `cloudflared tunnel --url http://localhost:3000`) and set `PUBLIC_URL` to its https address. Then `docker compose up --build`.
-4. Open the tunnel address and press **Call my phone**. Answer, then press a key after the trial notice.
+1. Bolna must reach your server over https, so run a tunnel to port 3000 (for example `cloudflared tunnel --url http://localhost:3000`) and set `PUBLIC_URL` to its https address.
+2. In Bolna's dashboard, create one agent:
+   - LLM: **Custom LLM** (OpenAI-compatible), base URL `https://<PUBLIC_URL>/bolna/v1`, API key: any long random string (the same value goes in `BOLNA_LLM_KEY`).
+   - System prompt: `call:{ticket}`. Nothing else: no AI reads it, our server only reads the ticket.
+   - A short welcome line (Bolna says it when you answer), a Hindi or Hinglish transcriber and voice, keypad (DTMF) on, filler words off, post-call summary off, maximum call length 10 minutes, hang up after about 3 minutes of silence.
+   - Webhook (optional, ends the call on our side at once): `https://<PUBLIC_URL>/bolna/events?key=<BOLNA_LLM_KEY>`.
+3. In `.env`: `PHONE_CALLS=on`, `BOLNA_API_KEY` (Bolna dashboard, API keys), `BOLNA_AGENT_ID`, `BOLNA_LLM_KEY`, `PHONE_ALLOWED_NUMBERS` (comma list, with country code, for example `+919876543210`). Optional limits: `PHONE_DAILY_CALLS` (5), `PHONE_DAILY_MINUTES` (30), `PHONE_MAX_MINUTES` (10). Then `docker compose up --build`.
+4. Open the tunnel address and press **Call my phone**.
+
+**With Twilio instead** (`PHONE_PROVIDER=twilio`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, the ElevenLabs keys and models (`ELEVENLABS_API_KEY`, `ELEVENLABS_STT_MODEL`, `ELEVENLABS_MODEL`), allow the destination country in Twilio's geo permissions, and the same `PUBLIC_URL` tunnel. Birbal then hears the call itself through ElevenLabs Scribe and speaks with the ElevenLabs voice; the yes is 1 pressed three times.
 
 **The live link keeps phone calls off** (`PHONE_CALLS=off` in `render.yaml`), so it never rings anyone. Turn it on only on your own machine, or on Render only while recording.
 
-**Where the call goes.** On a call, the call audio goes through Twilio and the phone network to ElevenLabs to be turned into text, and ElevenLabs speaks Birbal's whispers. Birbal saves no audio. The number you type is not stored on our server; this browser remembers it on this device (`localStorage`) so you don't retype it. With an AI key set, the words heard on the call go to the AI like any other phrase (never audio). Twilio recording is off; Twilio keeps call records (numbers, times, duration) under its own policy.
+**Where the call goes.** Through Bolna, the call audio goes through Bolna and the phone network; Bolna turns it into text and speaks Birbal's replies, and may keep call recordings and call records (numbers, times, duration) under its own policy. Through Twilio, the call audio goes through Twilio and the phone network to ElevenLabs to be turned into text, ElevenLabs speaks Birbal's whispers, Twilio recording is off, and Twilio keeps call records. Either way Birbal itself saves no audio. The number you type is not stored on our server; this browser remembers it on this device (`localStorage`) so you don't retype it. With an AI key set, the words heard on the call go to the AI like any other phrase (never audio).
 
 ## AI (optional)
 

@@ -679,10 +679,10 @@ def test_phone_readback_says_press_1(fresh_store):
     s = tap_session()
     s["channel"] = "phone"
     card = memory.handle("make_receipt", "", s, fresh_store)
-    assert "Sahi hai toh 1 teen baar dabaiye." in card["lines"] and "1 teen baar dabaiye" in card["speak"]
+    assert "Sahi hai toh 1 teen baar dabaiye, phir hash." in card["lines"] and "1 teen baar dabaiye" in card["speak"]
     assert "tap" not in card["speak"]
     tapped = memory.handle("receipt_confirming", "haan", s, fresh_store)
-    assert tapped["headline"] == "Sahi hai toh 1 teen baar dabaiye."
+    assert tapped["headline"] == "Sahi hai toh 1 teen baar dabaiye, phir hash."
 
 
 def test_keypad_share_text_says_so(fresh_store):

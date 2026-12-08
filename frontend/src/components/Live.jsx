@@ -458,7 +458,7 @@ export function DetailsSheet({ lang, summary, latency, onClose, phone, callState
         {onCall && (
           <div className="mt-4 border-t border-rule pt-4">
             <CallPhone lang={lang} phone={phone} callState={callState} note={callNote} onCall={onCall} id="call-phone-details" />
-            <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", "callPrivacy")}</p>
+            <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", phone?.provider === "twilio" ? "callPrivacyTwilio" : "callPrivacy")}</p>
           </div>
         )}
       </div>

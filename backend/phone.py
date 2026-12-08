@@ -1,4 +1,5 @@
-"""The phone line: settings and status. Birbal calls an allowed phone through Twilio.
+"""The phone line: settings and status. Birbal calls an allowed phone through Bolna (the
+default) or Twilio (PHONE_PROVIDER=twilio).
 
 Everything is read from the environment at call time, never at import time."""
 
@@ -12,7 +13,7 @@ import time
 from dataclasses import dataclass
 
 from . import signing
-from .adapters import phone_twilio, stt_elevenlabs, tts_elevenlabs
+from .adapters import phone_bolna, phone_twilio, stt_elevenlabs, tts_elevenlabs
 
 
 @dataclass(frozen=True)
@@ -44,13 +45,24 @@ def allowed_numbers() -> set[str]:
     return {n for n in numbers if n}
 
 
+PROVIDERS = ("bolna", "twilio")
+
+
+def provider() -> str:
+    """Who places the call: "bolna" (default) or "twilio". An unknown value means Bolna."""
+    value = os.environ.get("PHONE_PROVIDER", "").strip().lower()
+    return value if value in PROVIDERS else "bolna"
+
+
 def status() -> dict:
-    """Whether the call button works, and if not, why (the first reason that applies)."""
+    """Whether the call button works, and if not, why (the first reason that applies).
+    Bolna hears and speaks the call itself, so it needs no ElevenLabs keys of ours."""
+    bolna = provider() == "bolna"
     if os.environ.get("PHONE_CALLS", "").strip().lower() != "on":
         reason = "turned off"
-    elif not phone_twilio.configured():
+    elif not (phone_bolna.configured() if bolna else phone_twilio.configured()):
         reason = "key not set"
-    elif not (tts_elevenlabs.configured() and stt_elevenlabs.configured()):
+    elif not bolna and not (tts_elevenlabs.configured() and stt_elevenlabs.configured()):
         reason = "voice key not set"
     elif not allowed_numbers():
         reason = "no allowed numbers"
@@ -167,6 +179,17 @@ class CallRegistry:
         with self.lock:
             held = self.tickets.get(ticket)
             return held.call_sid if held else ""
+
+    def lang_of(self, ticket: str) -> str | None:
+        """The language of a ticket's call, issued or connected (for the "call over" line)."""
+        with self.lock:
+            held = self.tickets.get(ticket) or next((c for c in self.connected.values() if c.token == ticket), None)
+            return held.lang if held else None
+
+    def ticket_for_sid(self, call_sid: str) -> str | None:
+        """The unredeemed ticket of the call the provider knows by this id."""
+        with self.lock:
+            return next((t for t, v in self.tickets.items() if call_sid and v.call_sid == call_sid), None)
 
     def redeem(self, ticket: str) -> CallTicket | None:
         with self.lock:

@@ -135,6 +135,7 @@ def on_env(monkeypatch):
     import backend.main as main
 
     monkeypatch.setenv("PHONE_CALLS", "on")
+    monkeypatch.setenv("PHONE_PROVIDER", "twilio")
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", "ACfake123")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "tok-secret-xyz")
     monkeypatch.setenv("TWILIO_FROM_NUMBER", "+15550001111")
@@ -715,7 +716,7 @@ def test_three_presses_confirm_the_open_readback(on_env, fake_scribe, fake_synth
     ws, screen, tw, call = start_call(on_env)
     try:
         open_readback_on_call(call, screen)
-        assert any("Sahi hai toh 1 teen baar dabaiye." in text for text, _ in fake_synth)
+        assert any("Sahi hai toh 1 teen baar dabaiye, phir hash." in text for text, _ in fake_synth)
         press(call, "1", "1", "1")
         card = screen_until(screen, lambda m: m.get("type") == "result"
                             and (m["whisper"] or {}).get("event") == "receipt_user_signed")[-1]["whisper"]
