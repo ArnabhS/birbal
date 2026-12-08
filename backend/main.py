@@ -1204,7 +1204,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         heard_lang = detect_language(text, session["lang"]) if session.get("auto") else session["lang"]
         switched = heard_lang != session["lang"]
         session["lang"] = heard_lang
-        waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {})
+        waiting = memory.answers_waiting_question(text, session["lang"], session.get("memory") or {},
+                                                  ai=agent.available())
         # Demo script lines go to the rules: they play exactly as written and tested. The
         # non-loan demos (`demo_ai`) are the exception: only the AI can run them, so without
         # an AI key (or MONEY_KINDS=all) they get a "needs an AI key" card.
@@ -1216,7 +1217,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                     "whisper": card, "timings": {}, "server_ms": 0}
         use_ai = agent.available() and not waiting and (not msg.get("demo") or bool(msg.get("demo_ai")))
         reply = None
-        if use_ai and session.get("channel") == "phone" and agent.is_loan_kind((session.get("deal") or {}).get("kind")):
+        if (use_ai and session.get("channel") == "phone" and not (session.get("memory") or {}).get("flow")
+                and agent.is_loan_kind((session.get("deal") or {}).get("kind"))):
             # On a call a slow answer is dead air (decided 8 Dec 2026): the rules answer at
             # once when they have something to say; the AI hears only the rest, with the
             # deal as it was before the rules looked.

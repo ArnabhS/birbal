@@ -219,7 +219,7 @@ export default function App() {
     if (w.receipt?.tap && w.receipt.fingerprint) {
       io.current.readbackFingerprint = w.receipt.fingerprint;
       setOpenFp(w.receipt.fingerprint);
-    } else if (["receipt_user_signed", "receipt_editing", "receipt_nothing_to_confirm"].includes(w.event)) {
+    } else if (["receipt_user_signed", "receipt_editing", "receipt_cancelled", "receipt_nothing_to_confirm"].includes(w.event)) {
       io.current.readbackFingerprint = null;
       setOpenFp(null);
     }
@@ -228,7 +228,7 @@ export default function App() {
     // Earlier whispers stay in the conversation; only the latest gets the big card.
     if (w.headline) setLines((ls) => [...ls, { id: io.current.lineId++, kind: "birbal", text: w.headline }]);
     // A computed whisper means the terms are complete: offer the spoken receipt.
-    setReceiptButton(w.type === "whisper" || w.event === "receipt_editing");
+    setReceiptButton(w.type === "whisper" || w.event === "receipt_editing" || w.event === "receipt_cancelled");
     if (MEMORY_REFRESH.includes(w.event)) loadDeals();
     if (w.event === "show_record") goScreen("deals");
 

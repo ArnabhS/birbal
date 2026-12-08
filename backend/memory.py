@@ -135,14 +135,31 @@ def detect_intent(text: str, lang: str, memory: dict, live_terms: bool = False) 
     return None
 
 
-def answers_waiting_question(text: str, lang: str, memory: dict) -> bool:
+def _only(tokens: list[str], intents: tuple[str, ...]) -> bool:
+    """Every word belongs to one of these intents' phrases: a bare "haan, sahi hai"."""
+    covered = [False] * len(tokens)
+    for intent in intents:
+        for phrase in _PHRASE_TOKENS[intent]:
+            n = len(phrase)
+            for i in range(len(tokens) - n + 1):
+                if tuple(tokens[i : i + n]) == phrase:
+                    covered[i : i + n] = [True] * n
+    words = [c for t, c in zip(tokens, covered) if any(ch.isalnum() for ch in t)]  # not "," or "।"
+    return bool(words) and all(words)
+
+
+def answers_waiting_question(text: str, lang: str, memory: dict, ai: bool = False) -> bool:
     """A yes, a no, or a changed number while Birbal waits for one (the receipt
     read-back, or "Lender se poochho: mila?"). Answered by fixed rules even when the
-    AI is on: deciding what "haan" means here needs no model, and must not fail."""
+    AI is on: deciding what "haan" means here needs no model, and must not fail.
+    With the AI (`ai`), a reply to the read-back that is more than a bare yes or no is
+    the AI's to understand ("rehne do, theek hai" means cancel; decided 8 Dec 2026); a
+    changed number still goes to the rules, which read numbers exactly. A spoken yes
+    never confirms either way."""
     tokens = tokenize(normalize(text))
     yes_or_no = _has(tokens, "confirm") or _has(tokens, "reject")
     if memory.get("flow"):
-        return yes_or_no or bool(parse_terms(text, lang))
+        return bool(parse_terms(text, lang)) or (yes_or_no and (not ai or _only(tokens, ("confirm", "reject"))))
     return bool(memory.get("pending_payment")) and yes_or_no
 
 
@@ -360,6 +377,10 @@ def handle(intent: str, text: str, session: dict, store: Store, today: date | No
         return _start_receipt(session, store, again)
     if intent == "receipt_confirming":
         return _confirming(text, session, store)
+    if intent == "receipt_cancel":  # the AI heard them drop the receipt: keep the terms
+        if not mem.pop("flow", None):
+            return None
+        return _line_card("receipt_cancelled", "cancelled", lang)
     if intent == "receipt_answer":  # the AI heard a yes or a no to the read-back
         flow = mem.get("flow")
         if not flow:

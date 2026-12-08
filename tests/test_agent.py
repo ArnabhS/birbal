@@ -2741,3 +2741,15 @@ def test_call_message_ids_are_logged():
 
     assert obs.safe_id("b12") == "b12" and obs.safe_id(7) == "7"
     assert obs.safe_id("b") == "?" and obs.safe_id("x1") == "?" and obs.safe_id("b" + "1" * 12) == "?"
+
+
+def test_the_ai_can_cancel_the_readback(fresh_store, monkeypatch):
+    model = ScriptedModel(script=[tool_call("deal_book", {"action": "cancel_receipt"}),
+                                  AIMessage(content="never reached")])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    session = session_with_deal()
+    memory.handle("make_receipt", "", session, fresh_store)
+    assert session["memory"].get("flow")
+    end = collect(session, "rehne do yaar, baad mein dekhenge", fresh_store)[-1]
+    card, = end["cards"]
+    assert card["event"] == "receipt_cancelled" and "flow" not in session["memory"]

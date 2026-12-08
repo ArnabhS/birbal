@@ -411,6 +411,24 @@ def test_a_call_starts_a_new_deal(bolna_env):
     assert "24" in convo.say(DEAL)  # the same deal again is new on this call: its cost, not silence
 
 
+def test_on_a_call_the_ai_hears_a_reply_to_the_readback(bolna_env, monkeypatch):
+    from langchain_core.messages import AIMessage
+    from backend.adapters import llm
+    from test_agent import ScriptedModel, tool_call
+
+    model = ScriptedModel(script=[tool_call("deal_book", {"action": "cancel_receipt"}),
+                                  AIMessage(content="never reached")])
+    monkeypatch.setattr(llm, "llm_available", lambda: True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    convo = Convo(bolna_env, place(bolna_env))
+    convo.say(DEAL)
+    assert "teen baar dabaiye" in convo.say("deal pakki")
+    assert model.calls == 0  # the rules read back the terms
+    assert convo.say("rehne do, theek hai") == "Theek hai, rasid rehne dete hain."
+    call, = phone_bolna_call.live.values()
+    assert "flow" not in call.session["memory"]
+
+
 # --- the AI path's message order, through the transport -------------------------------------------
 
 def test_ai_answer_and_its_cards_reach_the_waiting_request(monkeypatch):

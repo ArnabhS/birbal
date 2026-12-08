@@ -706,3 +706,30 @@ def test_keypad_confirm_refused_from_a_screen(fresh_store):
     out = main.handle_message(s, {"type": "confirm", "who": "user", "method": "keypad", "fingerprint": fp})
     assert out["whisper"]["event"] == "receipt_user_signed"
     assert s["history"][-1][1].endswith("by pressing 1 three times on the call.")
+
+
+def test_cancel_drops_the_readback_and_keeps_the_terms():
+    s = session()
+    agree_deal(s)
+    say(s, "deal pakki")
+    w = memory.handle("receipt_cancel", "", s, get_store())
+    assert w["event"] == "receipt_cancelled" and "flow" not in s["memory"]
+    assert s["deal"]["principal"]  # "deal pakki" can start again
+    assert memory.handle("receipt_cancel", "", s, get_store()) is None  # nothing open now
+    for lang in ("hi-Latn", "hi", "en", "bn"):
+        display, spoken = whispers.memory_line("cancelled", lang)
+        assert display and spoken and not re.search(r"\d", spoken)
+
+
+def test_with_an_ai_a_reply_to_the_readback_is_the_ais_to_understand():
+    """"Rehne do, theek hai" has a "theek hai" in it, but means cancel: the AI decides.
+    A changed number still goes to the rules, which read numbers exactly."""
+    s = session()
+    agree_deal(s)
+    say(s, "deal pakki")
+    mem = s["memory"]
+    assert memory.answers_waiting_question("rehne do, theek hai", "hi-Latn", mem)  # no AI: rules
+    assert not memory.answers_waiting_question("rehne do, theek hai", "hi-Latn", mem, ai=True)
+    assert memory.answers_waiting_question("haan, sahi hai", "hi-Latn", mem, ai=True)  # bare: rules
+    assert not memory.answers_waiting_question("haan par abhi nahi banana", "hi-Latn", mem, ai=True)
+    assert memory.answers_waiting_question("nahi, pachchis hazaar", "hi-Latn", mem, ai=True)

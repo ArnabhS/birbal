@@ -751,6 +751,7 @@ SHOWN = {"shown": True}  # the tool put a card on screen; the model needn't repe
 BOOK_ACTIONS = {
     "make_receipt": "make_receipt", "balance": "get_balance", "log_payment": "log_payment",
     "check_claim": "check_claim", "play_receipt": "play_receipt", "show_record": "show_record",
+    "cancel_receipt": "receipt_cancel",
 }
 
 
@@ -1973,7 +1974,7 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
     @tool
     def deal_book(
         action: Literal["make_receipt", "yes", "no", "log_payment", "balance", "check_claim",
-                        "play_receipt", "show_record"],
+                        "play_receipt", "show_record", "cancel_receipt"],
         amount: float | None = None,
         rate: float | None = None,
     ) -> dict:
@@ -1983,6 +1984,8 @@ def make_tools(session: dict, store, values: dict, cards: dict, log=lambda tool,
         now: for another kind of deal make_receipt shows a card saying so. yes / no: an answer
         to what Birbal is waiting for; a yes to the receipt read-back never confirms it, it
         shows the instruction to tap three times, which only the user's taps on the screen do.
+        cancel_receipt: the user wants to drop the receipt being read back, in any words;
+        the terms stay.
         log_payment: the user paid `amount`. balance: what is still owed. check_claim: compare a figure the lender
         claims (`amount` owed, or `rate`) with the receipt. play_receipt. show_record:
         only when the user asks to see their record or past deals; never when they say
