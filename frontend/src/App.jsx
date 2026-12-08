@@ -10,6 +10,9 @@ import {
 import { Icon } from "./components/Chrome.jsx";
 import { CallLock } from "./components/CallPhone.jsx";
 import { DealsScreen } from "./components/Deals.jsx";
+import { EarbudChip, EarbudSettings } from "./components/EarbudPanel.jsx";
+import { Earbud } from "./lib/earbud.js";
+import { START_TIMEOUT_MS } from "./lib/earbud_core.js";
 import { aiKindsOff, aiKindsReady, DemoBar, DemoPanel } from "./components/DemoPanel.jsx";
 import { browserLanguage, defaultLanguage, languageInfo, t } from "./lib/i18n.js";
 import {
@@ -87,7 +90,21 @@ export default function App() {
     stt: null, demoRun: null, demoVoices: null, getToken: null,
   });
   const now = useRef({});
-  now.current = { ...now.current, lang, ui, muted, screen, config, failedEngines, voiceFailed };
+  now.current = { ...now.current, lang, ui, muted, screen, config, failedEngines, voiceFailed, listening };
+
+  // Earbud control (double tap = listen, triple tap = "haan"). The controller is made once and
+  // reaches the app's current functions through `earbudHooks`, which is refreshed every render.
+  const earbudHooks = useRef({});
+  const earbudRef = useRef(null);
+  if (!earbudRef.current) {
+    earbudRef.current = new Earbud({
+      toggle: () => earbudHooks.current.toggle(),
+      confirm: (fingerprint) => earbudHooks.current.confirm(fingerprint),
+      context: () => earbudHooks.current.context(),
+      onChange: (snapshot) => setEarbud(snapshot),
+    });
+  }
+  const [earbud, setEarbud] = useState(() => earbudRef.current.snapshot());
 
   // --- notices ------------------------------------------------------------------------
 
@@ -217,11 +234,25 @@ export default function App() {
     if (w.receipt?.id) noteStatuses([w.receipt]);
     // One read-back at a time waits for taps: the newest. Signing or editing closes it.
     if (w.receipt?.tap && w.receipt.fingerprint) {
+      // When a *new* read-back appears: the earbuds' "haan" is accepted only a moment later.
+      if (io.current.readbackFingerprint !== w.receipt.fingerprint) io.current.readbackSince = performance.now();
       io.current.readbackFingerprint = w.receipt.fingerprint;
       setOpenFp(w.receipt.fingerprint);
     } else if (["receipt_user_signed", "receipt_editing", "receipt_cancelled", "receipt_nothing_to_confirm"].includes(w.event)) {
       io.current.readbackFingerprint = null;
       setOpenFp(null);
+    }
+    // A "haan" from the earbuds is answered by ear: three chimes when it was saved, a low tone when not.
+    if (io.current.earbudAwaiting) {
+      if (Date.now() > io.current.earbudAwaiting) {
+        io.current.earbudAwaiting = 0;
+      } else if (w.event === "receipt_user_signed") {
+        io.current.earbudAwaiting = 0;
+        earbudRef.current.tone("confirmed");
+      } else if (["receipt_stale", "receipt_nothing_to_confirm", "receipt_editing"].includes(w.event)) {
+        io.current.earbudAwaiting = 0;
+        earbudRef.current.tone("nothing");
+      }
     }
     setReply({ whisper: w, screen: now.current.screen });
     setCards((c) => [...c, { key: `r${msg.id}-${c.length}`, whisper: w }]);
@@ -452,7 +483,7 @@ export default function App() {
     if (!window.isSecureContext) {
       const url = `http://localhost:${location.port || 80}${location.pathname}`;
       showNotice(t("en", "insecure"), { label: t("en", "openLocalhost"), onClick: () => location.assign(url) });
-      return;
+      return false;
     }
     const info = languageInfo(now.current.lang);
     const handlers = {
@@ -463,6 +494,7 @@ export default function App() {
       onState: (s) => {
         setListening(s === "listening");
         if (s !== "listening") setLevel(0);
+        if (s === "listening") io.current.startWaiter?.("started"); // an earbud double tap is waiting for the mic
       },
       onLevel: (v) => setLevel(v),
       onWorking: (busy) => setWorking(busy),
@@ -477,6 +509,7 @@ export default function App() {
           return;
         }
         showNotice(t(now.current.ui, kind === "unsupported" ? "noSpeech" : "micBlocked"), demoAction());
+        io.current.startWaiter?.("failed");
       },
     };
     // Speech engines in order: Wispr Flow, ElevenLabs Scribe, the browser's own.
@@ -492,11 +525,12 @@ export default function App() {
       stt = new BrowserSTT({ locale: info.locale, ...handlers });
     } else {
       showNotice(t(now.current.ui, "noSpeech"), demoAction());
-      return;
+      return false;
     }
     hideNotice();
     io.current.stt = stt;
     stt.start();
+    return true;
   };
 
   const stopListening = () => {
@@ -507,6 +541,59 @@ export default function App() {
     setListening(false);
     stopAllSpeech();
   };
+
+  // --- earbuds: double tap = listen, triple tap = "haan" (rules in lib/earbud_core.js) ----------
+
+  /** Start or stop listening for the earbuds. Resolves "started", "stopped" or "failed" (and a
+   *  failed start is cleaned up, so the next double tap starts fresh instead of stopping). */
+  const earbudToggle = () => new Promise((resolve) => {
+    stopDemo();
+    if (now.current.listening) {
+      stopListening();
+      resolve("stopped");
+      return;
+    }
+    let timer = null;
+    const finish = (result) => {
+      if (!io.current.startWaiter) return; // already answered
+      io.current.startWaiter = null;
+      clearTimeout(timer);
+      if (result === "failed") stopListening();
+      resolve(result);
+    };
+    io.current.startWaiter = finish;
+    timer = setTimeout(() => finish("failed"), START_TIMEOUT_MS);
+    if (startListening() === false) finish("failed");
+  });
+
+  /** The earbuds' "haan": the same message as the three taps on screen, with the read-back's fingerprint. */
+  const earbudConfirm = (fingerprint) => {
+    io.current.earbudAwaiting = Date.now() + 8000; // the server's answer decides the tone (see onResult)
+    confirmByTaps(fingerprint);
+  };
+
+  earbudHooks.current = {
+    toggle: earbudToggle,
+    confirm: earbudConfirm,
+    context: () => ({
+      listening: now.current.listening,
+      readbackFp: io.current.readbackFingerprint,
+      readbackSince: io.current.readbackSince,
+    }),
+  };
+
+  // After a reload Chrome needs a tap before it will play audio: if earbud control was on, the
+  // first tap anywhere turns it back on.
+  useEffect(() => {
+    const controller = earbudRef.current;
+    if (!Earbud.supported() || !controller.wanted()) return undefined;
+    const rearm = () => {
+      window.removeEventListener("pointerdown", rearm, true);
+      if (controller.state === "off") controller.arm();
+    };
+    window.addEventListener("pointerdown", rearm, true);
+    return () => window.removeEventListener("pointerdown", rearm, true);
+  }, []);
 
   // --- deals, demo data, screens ------------------------------------------------------------------
 
@@ -727,6 +814,7 @@ export default function App() {
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-4 lg:px-2">
           {screen === "live" ? (
             <section aria-label={t(ui, "tabDeal")} className={started ? "flex min-h-0 flex-1 flex-col" : ""}>
+              <EarbudChip lang={ui} earbud={earbud} onEnable={() => earbudRef.current.arm()} />
               <Notice notice={notice} />
               {!started ? (
                 <Welcome lang={ui} listening={listening} working={working} speaking={speaking} level={level}
@@ -832,7 +920,10 @@ export default function App() {
       )}
       {detailsOpen && (
         <DetailsSheet lang={ui} summary={summary} latency={latency} onClose={() => setDetailsOpen(false)}
-          phone={config?.phone} callState={callState} callNote={callNote} onCall={callMyPhone} />
+          phone={config?.phone} callState={callState} callNote={callNote} onCall={callMyPhone}>
+          <EarbudSettings lang={ui} earbud={earbud} controller={earbudRef.current}
+            onEnable={() => earbudRef.current.arm()} onDisable={() => earbudRef.current.disarm()} />
+        </DetailsSheet>
       )}
     </CallLock.Provider>
   );

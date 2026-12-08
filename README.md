@@ -89,6 +89,16 @@ Birbal places the call through **Bolna** (bolna.ai) by default. Bolna rings your
 
 **Where the call goes.** Through Bolna, the call audio goes through Bolna and the phone network; Bolna turns it into text and speaks Birbal's replies, and may keep call recordings and call records (numbers, times, duration) under its own policy. Through Twilio, the call audio goes through Twilio and the phone network to ElevenLabs to be turned into text, ElevenLabs speaks Birbal's whispers, Twilio recording is off, and Twilio keeps call records. Either way Birbal itself saves no audio. The number you type is not stored on our server; this browser remembers it on this device (`localStorage`) so you don't retype it. With an AI key set, the words heard on the call go to the AI like any other phrase (never audio).
 
+## Earbuds (optional, Android Chrome)
+
+With Bluetooth earbuds connected, open **Details** (or tap the chip on the main screen) and press **Turn on** once. Then:
+
+- **Double-tap** your earbud to start listening; double-tap again to stop.
+- **Triple-tap** to say "haan" when Birbal reads the receipt back (the same as the three taps on screen; a changed read-back is refused).
+- A single tap does nothing.
+
+Every action is answered with a short tone. If your earbuds use different gestures, press **Learn double-tap** and **Learn triple-tap** in Details. Keep the screen on: Birbal holds it awake while earbud control is on. To work, Birbal plays a silent sound that it makes itself, so Android sends your earbud taps to the page. Nothing is recorded, and the mic opens only when you double-tap or press the ear button. Design notes: [docs/EARBUD_CONTROL.md](docs/EARBUD_CONTROL.md).
+
 ## AI (optional)
 
 With an AI key in `.env`, an AI agent hears every phrase and decides what it needs: save the terms, work out a cost, keep the receipt and payments, answer a question, or stay quiet. Without a key, Birbal uses fast offline rules instead, and it falls back to them whenever the AI is unavailable.

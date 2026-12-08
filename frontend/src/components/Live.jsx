@@ -431,7 +431,7 @@ export function engineSummary(config, failedEngines, voiceFailed) {
     keysMissing: !s?.wispr && !s?.elevenlabs };
 }
 
-export function DetailsSheet({ lang, summary, latency, onClose, phone, callState = "idle", callNote = null, onCall }) {
+export function DetailsSheet({ lang, summary, latency, onClose, phone, callState = "idle", callNote = null, onCall, children }) {
   const row = (label, value) => (
     <div className="grid grid-cols-[7.5rem_1fr] gap-2 border-b border-rule py-2.5 last:border-b-0">
       <dt className="label self-center">{label}</dt>
@@ -442,7 +442,7 @@ export function DetailsSheet({ lang, summary, latency, onClose, phone, callState
     <div role="dialog" aria-modal="true" aria-labelledby="details-title"
       className="fixed inset-0 z-20 flex items-end justify-center bg-ink/40 backdrop-blur-[3px] motion-safe:animate-heard-in lg:items-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-column rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise lg:rounded-3xl">
+      <div className="max-h-[90dvh] w-full max-w-column overflow-y-auto rounded-t-3xl border border-rule bg-card p-5 shadow-lift motion-safe:animate-rise lg:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 id="details-title" className="poster m-0 text-2xl">{t(lang, "detailsTitle")}</h2>
           <button type="button" className="btn-quiet" onClick={onClose}>{t(lang, "close")}</button>
@@ -455,6 +455,7 @@ export function DetailsSheet({ lang, summary, latency, onClose, phone, callState
           {row(t("en", "speedLabel"), latency === null ? "—" : duration(latency))}
         </dl>
         {(summary.keysMissing || !summary.ai) && <p className="m-0 mt-3 text-sm text-ink-soft">{t("en", "keysHint")}</p>}
+        {children}
         {onCall && (
           <div className="mt-4 border-t border-rule pt-4">
             <CallPhone lang={lang} phone={phone} callState={callState} note={callNote} onCall={onCall} id="call-phone-details" />
