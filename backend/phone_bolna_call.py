@@ -18,10 +18,15 @@ import re
 import time
 from collections.abc import AsyncIterator
 
-from . import obs, phone, signing, whispers
+from . import agent, obs, phone, signing, whispers
+from .adapters import search_tavily
 from .phone_call import CONVERSE_GRACE_S, Hooks, PhoneTransport
 
-TURN_TIMEOUT_S = 40.0        # the longest a phrase's answer may take (a search included)
+TURN_TIMEOUT_S = 25.0        # the longest a phrase's answer may take before the reply ends
+# A reply stays open this long for a web search's answer still to come (the search's own
+# limit and the answer's time): Bolna lets us speak only in reply to a request.
+SEARCH_WAIT_S = search_tavily.TIMEOUT_SECONDS + 30.0
+SEARCH_POLL_S = 0.25
 MAX_PHRASE_CHARS = 2000
 TICKET = re.compile(r"call:([A-Za-z0-9_-]{16,64})")
 DTMF = re.compile(r"dtmf_number\s*:\s*([0-9*#]{1,32})", re.IGNORECASE)
@@ -113,15 +118,26 @@ class _Reply:
 
 class BolnaTransport(PhoneTransport):
     """The loop's transport for a Bolna call: what it says for a phrase goes to that
-    phrase's waiting request; every card is still mirrored to the owner's screens."""
+    phrase's waiting request; the answer to a web search that came back (ids "w1"...)
+    goes to `later`, spoken on the next reply that is open; every card is still mirrored
+    to the owner's screens."""
 
-    def __init__(self, session: dict, lang: str, turns: dict) -> None:
+    def __init__(self, session: dict, lang: str, turns: dict, later: asyncio.Queue | None = None) -> None:
         super().__init__(session, _NoVoice(), lang)
         self.turns = turns
+        self.later = later if later is not None else asyncio.Queue()
 
     async def send_json(self, message: dict) -> None:
         turn = self.turns.get(message.get("id"))
-        if turn is not None:
+        if turn is None and str(message.get("id") or "").startswith("w"):
+            kind = message.get("type")
+            if kind == "result":
+                speak = (message.get("whisper") or {}).get("speak")
+                if isinstance(speak, str) and speak.strip():
+                    self.later.put_nowait(speak.strip())
+            elif kind == "ask_sentence" and isinstance(message.get("speak"), str) and message["speak"].strip():
+                self.later.put_nowait(message["speak"].strip())
+        elif turn is not None:
             kind = message.get("type")
             if kind == "result":
                 turn.say((message.get("whisper") or {}).get("speak"))
@@ -156,6 +172,7 @@ class BolnaCall:
         self.talk: asyncio.Task | None = None
         self.watch: asyncio.Task | None = None
         self.starting: asyncio.Future | None = None
+        self.later: asyncio.Queue = asyncio.Queue()  # a web search's answer, waiting for a reply
 
     async def start(self) -> None:
         session = await asyncio.to_thread(self.hooks.new_session, self.ticket.owner)
@@ -164,7 +181,7 @@ class BolnaCall:
         session["channel"] = "phone"
         session["public_base"] = self.ticket.base
         self.session, self.s = session, obs.short(session["id"])
-        self.transport = BolnaTransport(session, self.ticket.lang, self.turns)
+        self.transport = BolnaTransport(session, self.ticket.lang, self.turns, self.later)
         self.talk = asyncio.create_task(self.hooks.converse(self.transport, session, screen=False))
         self.watch = asyncio.create_task(self._watch())
         obs.event("phone.stream", s=self.s, state="started", provider="bolna")
@@ -214,6 +231,10 @@ class BolnaCall:
         # stale and the new read-back is spoken, never signed unheard.
         heard_readback = self.hooks.readback_fingerprint(self.session)
         try:
+            # A search's answer that came back while no reply was open: said first.
+            async for piece in self._search_answers(wait=False):
+                record.said.append(piece)
+                yield piece
             if speech:
                 async for piece in self._one({"type": "utterance", "text": speech}):
                     record.said.append(piece)
@@ -225,9 +246,32 @@ class BolnaCall:
                 async for piece in self._one(confirm):
                     record.said.append(piece)
                     yield piece
+            # A search still running: this reply stays open for its answer. If the caller
+            # speaks first, Bolna drops this reply and the answer goes with the next one.
+            async for piece in self._search_answers(wait=True):
+                record.said.append(piece)
+                yield piece
         finally:
             record.done.set()
             self.last_request = self.clock()
+
+    async def _search_answers(self, wait: bool) -> AsyncIterator[str]:
+        """What Birbal says with a web search's results: what is already here, and with
+        `wait`, what comes while a search is still open (at most SEARCH_WAIT_S)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SEARCH_WAIT_S
+        while True:
+            try:
+                piece = self.later.get_nowait()
+            except asyncio.QueueEmpty:
+                if (not wait or self.over or self.session is None or loop.time() >= deadline
+                        or agent.searches_open(self.session) == 0):
+                    return
+                try:  # polled: the count drops just after the answer's last words
+                    piece = await asyncio.wait_for(self.later.get(), SEARCH_POLL_S)
+                except asyncio.TimeoutError:
+                    continue
+            yield piece
 
     async def _one(self, msg: dict) -> AsyncIterator[str]:
         """One message through the conversation loop; what it says for it, piece by piece."""

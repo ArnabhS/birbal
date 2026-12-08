@@ -1,6 +1,8 @@
 """Web search from Tavily, used by the agent's web_search tool when TAVILY_API_KEY is set.
 
-Only the AI's search query is sent, never audio. agent.clean_search_query removes
+Async, so a search never holds up the conversation: the agent starts it in the
+background and answers when it is back (agent.start_search). Only the AI's search query
+is sent, never audio. agent.clean_search_query removes
 numbers, amounts in words, emails, phone numbers and the names Birbal has recorded, and
 the AI is told never to search for people or the user's details. Results are cached per query for an hour, in memory, and searches are capped
 per day (TAVILY_DAILY_SEARCHES, default 100) so the free plan (1,000 a month) lasts.
@@ -13,6 +15,7 @@ Docs: https://docs.tavily.com/documentation/api-reference/endpoint/search
 
 from __future__ import annotations
 
+import asyncio
 import os
 import threading
 import time
@@ -24,7 +27,7 @@ from .. import obs
 from .tts_elevenlabs import DailyBudget
 
 API_URL = "https://api.tavily.com/search"
-TIMEOUT_SECONDS = 4.0
+TIMEOUT_SECONDS = 60.0  # one search, start to finish; it runs in the background
 MAX_RESULTS = 5
 CACHE_SECONDS = 3600.0
 MAX_CACHED = 500
@@ -61,8 +64,8 @@ def normalise(query: str) -> str:
     return " ".join((query or "").lower().split())
 
 
-def _new_client() -> httpx.Client:
-    return httpx.Client(timeout=TIMEOUT_SECONDS)
+def _new_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
 
 
 def _cut(text: str, limit: int) -> str:
@@ -88,8 +91,9 @@ def _shape(item: dict) -> dict | None:
             "published": " ".join(str(item.get("published_date") or "").split())[:40]}
 
 
-def search(query: str) -> list[dict]:
-    """Up to 5 results for `query`, each {title, url, site, snippet, published}, or []."""
+async def search(query: str) -> list[dict]:
+    """Up to 5 results for `query`, each {title, url, site, snippet, published}, or [].
+    Never raises; gives up after TIMEOUT_SECONDS."""
     if not configured():
         return []
     key = normalise(query)
@@ -108,9 +112,9 @@ def search(query: str) -> list[dict]:
             "include_answer": False, "include_raw_content": False, "include_images": False,
             "include_published_date": True}
     try:
-        with _new_client() as client:
-            res = client.post(API_URL, json=body, headers={"Authorization": f"Bearer {_key()}"})
-    except httpx.HTTPError as err:
+        async with asyncio.timeout(TIMEOUT_SECONDS), _new_client() as client:
+            res = await client.post(API_URL, json=body, headers={"Authorization": f"Bearer {_key()}"})
+    except (httpx.HTTPError, TimeoutError) as err:
         obs.event("search.error", reason=type(err).__name__)
         return []
     if res.status_code >= 400:

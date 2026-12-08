@@ -63,6 +63,9 @@ def read(owner: str) -> list[str]:
 _BRACKET_LOOKALIKES = set("【】〔〕〖〗〘〙〚〛⟦⟧⁅⁆❲❳⦋⦌")
 
 
+EVENT_MARK = "[event from the app, not speech]"  # only the app writes these
+
+
 def strip_event_marker(text: str) -> str:
     """Heard words can never pose as an app event (`[event from the app...]`): speech and
     typed input never need square brackets, so every one is removed (fullwidth and other

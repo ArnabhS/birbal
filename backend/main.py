@@ -1078,7 +1078,7 @@ def _append_history(session: dict, role: str, text: str) -> None:
         del history[:-2 * HISTORY_TURNS]
 
 
-EVENT_MARK = "[event from the app, not speech]"
+EVENT_MARK = notes.EVENT_MARK
 
 
 def note_event(session: dict, text: str) -> None:
@@ -1245,17 +1245,20 @@ def whisper_heard(session: dict) -> str | None:
     return whispers.heard_summary(session["deal"], session["lang"])
 
 
-async def stream_ask(transport: "Transport", session: dict, text: str, msg_id, ai_only: bool = False) -> str:
+async def stream_ask(transport: "Transport", session: dict, text: str, msg_id, ai_only: bool = False,
+                     followup: dict | None = None) -> str:
     """Stream the agent's answer token by token. The cards its tools showed go out
     just before the answer ends. If no AI provider answers (rate limit, outage), the
     rules handle the phrase instead, so Birbal never goes silent. The rules read only
     loans: for a deal of another kind (or a non-loan demo line, `ai_only`) a calm
-    "can't work this out right now" card is sent instead. Returns what it said."""
+    "can't work this out right now" card is sent instead. `followup`: a web search that
+    came back, answered with its results; if that fails, Birbal says no answer came.
+    Returns what it said."""
     s, u = obs.short(session["id"]), obs.safe_id(msg_id)
     ip = transport.client_ip
     said, failed = "", True
     if _ask_limiter.allow(stt_wispr.client_key(ip)):
-        async for event in agent.stream_answer(session, text, get_store(), log_id=(s, u)):
+        async for event in agent.stream_answer(session, text, get_store(), log_id=(s, u), followup=followup):
             if event["type"] == "ask_sentence":
                 event = with_speech_ticket({**event, "lang": session["lang"]})
             if event["type"] != "ask_end":
@@ -1272,11 +1275,13 @@ async def stream_ask(transport: "Transport", session: dict, text: str, msg_id, a
             await transport.send_json({**event, "id": msg_id})
     else:
         obs.event("ask.limited", s=s, u=u)
-    if failed and (ai_only or not agent.is_loan_kind((session.get("deal") or {}).get("kind"))):
+    if failed and (followup is not None or ai_only
+                   or not agent.is_loan_kind((session.get("deal") or {}).get("kind"))):
         obs.event("ask.unavailable", s=s, u=u)
+        event = "search_failed" if followup is not None else "ai_unavailable"
         reply = {"type": "result", "id": msg_id, "transcript": "", "highlights": [],
                  "deal": public_deal(session.get("deal") or {}), "confidence": "ai_unavailable",
-                 "whisper": with_speech_ticket(whispers.compose_notice("ai_unavailable", session["lang"])),
+                 "whisper": with_speech_ticket(whispers.compose_notice(event, session["lang"])),
                  "timings": {}, "server_ms": 0}
         await transport.send_json(reply)
         await transport.send_json({"type": "ask_end", "id": msg_id, "text": "", "provider": None,
@@ -1317,6 +1322,11 @@ def phrase_key(text: str) -> str:
 class Pushed(NamedTuple):
     """A message for this screen from elsewhere (the other side signing), not from the client."""
     message: dict
+
+
+class SearchBack(NamedTuple):
+    """A web search started in the background came back: answer its question now."""
+    job: dict
 
 
 MAX_MERGED_PHRASES = 3   # distinct phrases sent to the AI together
@@ -1425,6 +1435,11 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
     # A phone call has no screen (screen=False): it neither registers nor handles pushes.
     stop_hearing = (signing.register(session["owner"], outbox, session.get("public_base") or "")
                     if screen else (lambda: None))
+    # Web searches run in the background (agent.start_search); each one that comes back
+    # waits here and is answered in turn, never over an answer being given.
+    followups: asyncio.Queue = asyncio.Queue()
+    session["followups"] = followups
+    searches_answered = 0
 
     async def reader() -> None:
         try:
@@ -1471,11 +1486,13 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
             msg["_key"] = phrase_key(msg["text"])
         return msg
 
-    async def next_message() -> dict | Pushed | str | None:
+    async def next_message() -> dict | Pushed | SearchBack | str | None:
         if pushes:
             return Pushed(pushes.popleft())
         if not outbox.empty():
             return Pushed(outbox.get_nowait())
+        if not followups.empty():
+            return SearchBack(followups.get_nowait())
         if backlog:
             item = backlog.popleft()
             return "bad" if item.get("type") == "_bad" else item
@@ -1484,13 +1501,21 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
                 return None
             getter = asyncio.ensure_future(inbox.get())
             pushed = asyncio.ensure_future(outbox.get())
+            back = asyncio.ensure_future(followups.get())
             ended = asyncio.ensure_future(closed.wait())
-            done, _ = await asyncio.wait({getter, pushed, ended}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({getter, pushed, back, ended}, return_when=asyncio.FIRST_COMPLETED)
             ended.cancel()
             if pushed in done:
                 pushes.append(pushed.result())
             else:
                 pushed.cancel()  # a cancelled Queue.get leaves its item in the queue
+            if back in done:
+                if getter in done:  # keep the phrase: it is handled next
+                    backlog.append(parsed(getter.result()) or {"type": "_bad"})
+                else:
+                    getter.cancel()
+                return SearchBack(back.result())
+            back.cancel()
             if getter in done:
                 return parsed(getter.result()) or "bad"
             getter.cancel()
@@ -1526,6 +1551,16 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
                 raise WebSocketDisconnect()
             if isinstance(msg, Pushed):
                 await send_pushed(msg.message)
+                continue
+            if isinstance(msg, SearchBack):
+                searches_answered += 1
+                try:
+                    said = await stream_ask(transport, session, msg.job["question"], f"w{searches_answered}",
+                                            followup=msg.job)
+                finally:
+                    session["searches_open"] = max(0, agent.searches_open(session) - 1)
+                remember(session, "assistant", said)
+                await asyncio.to_thread(save_session, session)  # a result worked out from the web
                 continue
             if msg == "bad":
                 await transport.send_json({"type": "error", "error": "bad message"})
@@ -1575,6 +1610,8 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
                           who=obs.one_of(msg.get("who"), {"user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.
             reply = await asyncio.to_thread(handle_and_save, session, msg)
+            if reply is not None and reply.get("type") == "reset":  # New deal: a search's answer would be about the old one
+                agent.drop_searches(session)
             if reply is not None and reply.get("whisper"):
                 with_speech_ticket(reply["whisper"])
             if reply is not None:
@@ -1604,6 +1641,8 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
     finally:
         stop_hearing()
         reader_task.cancel()
+        agent.drop_searches(session)
+        session.pop("followups", None)
 
 
 # Mounted last so API routes win; html=True serves index.html at "/".

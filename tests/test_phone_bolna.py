@@ -457,3 +457,27 @@ def test_ai_answer_and_its_cards_reach_the_waiting_request(monkeypatch):
         return out
 
     assert asyncio.run(run()) == {"b1": ["Pehla vakya.", "Card ki baat."], "b2": []}
+
+
+def test_the_answer_to_a_web_search_reaches_the_call(bolna_env, monkeypatch):
+    # The search runs in the background: the reply says the wait line, stays open while the
+    # search runs, and carries its answer (8 Dec 2026).
+    from langchain_core.messages import AIMessage
+    from backend.adapters import llm, search_tavily
+    from test_agent import ScriptedModel, tool_call
+
+    async def search(query):
+        return [{"title": "Rates", "url": "https://bank.example/rates", "site": "bank.example",
+                 "snippet": "Personal loans from banks.", "published": ""}]
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(search_tavily, "search", search)
+    model = ScriptedModel(script=[
+        tool_call("web_search", {"query": "personal loan interest rate today"}),
+        AIMessage(content="Bank mein sasta milta hai. Faisla aapka hai."),
+    ])
+    monkeypatch.setattr(llm, "llm_available", lambda: True)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    convo = Convo(bolna_env, place(bolna_env))
+    said = convo.say("kya isse sasta kahin milega?")
+    assert said.startswith("Zara rukiye") and said.endswith("Bank mein sasta milta hai. Faisla aapka hai.")
