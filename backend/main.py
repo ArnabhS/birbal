@@ -697,7 +697,11 @@ def sign_with_token(token: str, fingerprint: str, answer: str, name: str, phone:
         signed = store.sign_other(found["receipt"]["id"], fingerprint, answer, name, phone, lang)
     except ValueError:  # answered or replaced in the moment since the check
         return 409, {"error": sign_problem(store, store.peek_sign_token(token) or found) or "already answered"}, None
-    return 200, {"status": signed["status"]}, signed
+    body = {"status": signed["status"]}
+    if signed["status"] == "signed_both" and signed.get("share_token"):
+        # The lender goes on to the same agreement page the borrower opens (its own link, not the sign token).
+        body["agreement"] = f"/agreement/{signed['share_token']}"
+    return 200, body, signed
 
 
 @app.get("/sign/{token}")

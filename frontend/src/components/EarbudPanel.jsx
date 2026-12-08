@@ -18,21 +18,21 @@ export function EarbudChip({ lang, earbud, onEnable }) {
       : state === "off" && reason === "blocked" ? t(lang, "earbudBlocked")
         : t(lang, "earbudOff");
   return (
-    <div className="mt-3 flex">
+    <div className="mt-2 flex">
       <button
         type="button"
         onClick={on ? undefined : onEnable}
         disabled={on || state === "arming"}
         aria-live="polite"
         className={cx(
-          "inline-flex min-h-[44px] items-center gap-2 rounded-full border px-4 text-left text-[14px] font-semibold leading-snug shadow-soft",
+          "inline-flex min-h-[34px] max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-left text-[11px] font-semibold leading-none shadow-soft",
           on ? "border-bank/40 bg-bank/10 text-ink"
             : needsTap ? "border-haldi bg-haldi/30 text-ink"
               : "border-rule bg-card text-ink-soft hover:border-ink/30 hover:text-ink",
         )}
       >
-        <span aria-hidden="true" className={cx("h-2.5 w-2.5 flex-none rounded-full", on ? "bg-bank" : needsTap ? "bg-sindoor" : "bg-ink/30")} />
-        {text}
+        <span aria-hidden="true" className={cx("h-2 w-2 flex-none rounded-full", on ? "bg-bank" : needsTap ? "bg-sindoor" : "bg-ink/30")} />
+        <span className="truncate">{text}</span>
       </button>
     </div>
   );

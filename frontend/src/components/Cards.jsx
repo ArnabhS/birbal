@@ -118,7 +118,7 @@ export function WhisperCard({ whisper: w, lang, latency }) {
     const question = rest.length ? rest.join(": ") : w.headline;
     return (
       <section aria-live="assertive" aria-atomic="true"
-        className="mt-5 rounded-2xl border border-haldi/70 bg-haldi/20 p-5 shadow-float motion-safe:animate-card-in lg:p-6">
+        className="mt-4 rounded-[18px] border border-haldi/60 bg-[#FBEFD3] p-5 shadow-[0_3px_0_#E8D3A0] motion-safe:animate-card-in">
         <p className="label flex items-center gap-2 text-ink"><span aria-hidden="true" className="grid h-5 w-5 place-items-center rounded-full bg-haldi font-poster text-[12px] leading-none">?</span>{rest.length ? cue : t(lang, "askLabel")}</p>
         {w.heard && <p className="m-0 mt-2 font-serif text-lg italic leading-tight text-ink-soft lg:text-xl">“{w.heard}”</p>}
         <p className="poster m-0 mt-3 text-[30px] motion-safe:animate-figure-in lg:text-[34px]">{question}</p>
@@ -126,35 +126,45 @@ export function WhisperCard({ whisper: w, lang, latency }) {
     );
   }
   const [figure, unit] = splitFigure(w.headline);
+  const hasDetail = w.bars || w.lines?.length > 0 || w.say || (latency !== null && latency !== undefined);
   return (
     <section aria-live="assertive" aria-atomic="true"
-      className="pinned mt-5 p-5 motion-safe:animate-card-in lg:p-6">
-      <p className="label">{t(lang, "heardLabel")}</p>
-      {w.heard && (
-        <p className="m-0 mt-1.5 font-serif text-[22px] italic leading-[1.15] text-ink-soft motion-safe:animate-heard-in lg:text-[27px]">“{w.heard}.”</p>
-      )}
-      <div className="mt-2 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
-        <span className="poster text-[60px] text-sindoor tabular-nums lg:text-[80px]">{figure}</span>
-        {unit && <span className="pb-2 font-serif text-[20px] italic leading-none lg:pb-3 lg:text-[26px]">{unit}.</span>}
-      </div>
-      {w.bars && (
-        <div className="mt-4 grid gap-2.5 rounded-xl bg-paper/80 p-3.5">
-          <Bar label={t(lang, "theirRate")} value={w.bars.their} max={Math.max(w.bars.their, w.bars.bank)} tone="their" />
-          <Bar label={t(lang, "bankRate")} value={w.bars.bank} max={Math.max(w.bars.their, w.bars.bank)} tone="bank" />
+      className="mt-4 overflow-hidden rounded-[22px] shadow-edge-rust motion-safe:animate-card-in">
+      <div className="bg-sindoor p-5 text-paper">
+        <p className="label m-0 !text-paper/80">{t(lang, "heardLabel")}</p>
+        {w.heard && (
+          <p className="m-0 mt-1.5 font-serif text-[20px] italic leading-[1.2] text-paper/90 motion-safe:animate-heard-in">“{w.heard}.”</p>
+        )}
+        <div className="mt-2 flex flex-wrap items-end gap-x-3 motion-safe:animate-figure-in">
+          <span className="poster text-[84px] leading-[0.9] tabular-nums">{figure}</span>
+          {unit && <span className="pb-2 font-serif text-[22px] italic leading-none">{unit}.</span>}
         </div>
-      )}
-      {w.lines?.length > 0 && (
-        <ul className="m-0 mt-4 grid list-none gap-1.5 border-t border-rule p-0 pt-3.5 text-[15px] text-ink">
-          {w.lines.map((l) => <li key={l}>{l}</li>)}
-        </ul>
-      )}
-      {w.say && (
-        <p className="m-0 mt-4 rounded-xl border border-haldi/60 bg-haldi/25 px-4 py-3 font-body text-[17px] font-semibold leading-snug text-ink lg:text-[19px]">{w.say}</p>
-      )}
-      {latency !== null && latency !== undefined && (
-        <p className="label m-0 mt-4 text-right normal-case tracking-[0.04em] tabular-nums">
-          {duration(latency)} {t(lang, "whisperIn")}
-        </p>
+      </div>
+      {hasDetail && (
+        <div className="bg-card p-5">
+          {w.bars && (
+            <div className="grid gap-2.5">
+              <Bar label={t(lang, "theirRate")} value={w.bars.their} max={Math.max(w.bars.their, w.bars.bank)} tone="their" />
+              <Bar label={t(lang, "bankRate")} value={w.bars.bank} max={Math.max(w.bars.their, w.bars.bank)} tone="bank" />
+            </div>
+          )}
+          {w.lines?.length > 0 && (
+            <ul className={cx("m-0 grid list-none gap-1.5 p-0 text-[15px] text-ink", w.bars && "mt-4 border-t border-dashed border-rule pt-3.5")}>
+              {w.lines.map((l) => <li key={l}>{l}</li>)}
+            </ul>
+          )}
+          {w.say && (
+            <div className="mt-4 flex gap-3 rounded-[14px] bg-[#FBEFD3] p-3.5 shadow-[0_3px_0_#E8D3A0]">
+              <span aria-hidden="true" className="grid h-7 w-7 flex-none place-items-center rounded-lg bg-haldi font-poster text-[17px] leading-none">!</span>
+              <p className="m-0 font-body text-[16px] font-semibold leading-snug text-ink">{w.say}</p>
+            </div>
+          )}
+          {latency !== null && latency !== undefined && (
+            <p className="label m-0 mt-3.5 text-right normal-case tracking-[0.04em] tabular-nums">
+              {duration(latency)} {t(lang, "whisperIn")}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );
@@ -358,7 +368,7 @@ export function MemoryCard({ whisper: w, lang, onTap, onPlay, openFp, onNewQr, s
   const asking = w.event === "payment_logged";
   return (
     <section aria-live="assertive"
-      className={cx("mt-5 rounded-2xl p-5 motion-safe:animate-card-in", asking ? "border border-haldi/70 bg-haldi/20 shadow-float" : "pinned")}>
+      className={cx("mt-4 rounded-[18px] p-5 motion-safe:animate-card-in", asking ? "border border-haldi/60 bg-[#FBEFD3] shadow-[0_3px_0_#E8D3A0]" : "pinned")}>
       <p className={cx("m-0", asking ? "poster text-xl" : "font-serif text-xl italic")}>{w.headline}</p>
     </section>
   );
