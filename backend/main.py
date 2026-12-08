@@ -1414,7 +1414,10 @@ class WebSocketTransport:
         return text if isinstance(text, str) else ""  # binary frame: a bad message
 
     async def send_json(self, message: dict) -> None:
-        await self.websocket.send_json(message)
+        try:
+            await self.websocket.send_json(message)
+        except (RuntimeError, OSError) as err:  # the page closed or reloaded mid-answer
+            raise WebSocketDisconnect() from err
 
 
 async def converse(transport: Transport, session: dict, *, screen: bool) -> None:

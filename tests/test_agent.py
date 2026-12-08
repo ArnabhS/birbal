@@ -2753,3 +2753,24 @@ def test_the_ai_can_cancel_the_readback(fresh_store, monkeypatch):
     end = collect(session, "rehne do yaar, baad mein dekhenge", fresh_store)[-1]
     card, = end["cards"]
     assert card["event"] == "receipt_cancelled" and "flow" not in session["memory"]
+
+
+def test_a_send_after_the_page_closed_ends_the_conversation_quietly():
+    # 8 Dec 2026: the page reloaded while an answer streamed; the next send raised in uvicorn.
+    import asyncio
+
+    from fastapi import WebSocketDisconnect
+
+    from backend.main import WebSocketTransport
+
+    class Closed:
+        client = None
+        headers = {}
+
+        async def send_json(self, message):
+            raise RuntimeError("Unexpected ASGI message 'websocket.send', after sending 'websocket.close'")
+
+    transport = WebSocketTransport.__new__(WebSocketTransport)
+    transport.websocket = Closed()
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(transport.send_json({"type": "ask_end"}))

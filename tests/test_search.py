@@ -1072,6 +1072,7 @@ def test_an_answer_that_never_comes_with_the_results_gets_a_calm_line_not_the_ru
 
     monkeypatch.setattr(agent, "MAX_ANSWER_SECONDS", 0.2)
     monkeypatch.setattr(agent, "MIN_PROVIDER_SECONDS", 0.2)
+    monkeypatch.setattr(agent, "FOLLOWUP_ANSWER_SECONDS", 0.3)
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", Stalls(script=[]))])
     end = followup(session(lang="hi"), fresh_store, [RESULT], "क्या ये deal मुझे लेना चाहिए?")[-1]
     assert not end.get("error")
@@ -1103,3 +1104,26 @@ def test_at_most_two_searches_run_at_once(fresh_store, with_search):
     searches = []
     out = tools_for(sess, fresh_store, HEARD, searches=searches)["web_search"].invoke({"query": "gold rate"})
     assert searches == [] and "already running" in out
+
+
+def test_the_answer_with_search_results_gets_time_for_a_calculate_round(fresh_store, with_search, monkeypatch):
+    # 8 Dec 2026: Gemini took 6.7 s to its first output, tried calculate, and the 10 s cap of
+    # a phrase's answer cut it off before the words.
+    class SlowTwoCalls(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            self.calls += 1
+            await asyncio.sleep(0.15)
+            if self.calls == 1:
+                yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                    {"name": "calculate", "args": json.dumps({"name": "x", "label": "x", "unit": "number",
+                                                              "expression": "7 * 2", "inputs": {}}),
+                     "id": "c1", "index": 0}]))
+                return
+            yield ChatGenerationChunk(message=AIMessageChunk(content="Bank se poochh lijiye."))
+
+    monkeypatch.setattr(agent, "MAX_ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(agent, "MIN_PROVIDER_SECONDS", 0.2)
+    monkeypatch.setattr(agent, "FOLLOWUP_ANSWER_SECONDS", 2.0)
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", SlowTwoCalls(script=[]))])
+    end = followup(session(lang="hi-Latn"), fresh_store, [RESULT], "sasta kahan milega?")[-1]
+    assert end["text"] == "Bank se poochh lijiye."

@@ -37,6 +37,9 @@ log = logging.getLogger("birbal.agent")
 MAX_ANSWER_SECONDS = 10.0  # hard cap on one streamed answer
 MIN_PROVIDER_SECONDS = 5.0  # a fallback provider gets at least this long, even past the cap
 MAX_SEARCHES = 2  # searches running in the background for one conversation at a time
+# The answer with a search's results: often two model calls (calculate on a web number,
+# then the words). The person was told to wait for it.
+FOLLOWUP_ANSWER_SECONDS = 20.0
 RECURSION_LIMIT = 8        # agent steps per phrase: at most a few model calls
 
 LANGUAGE_NAMES = {
@@ -2326,7 +2329,8 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None),
             events = agent.astream({"messages": messages}, stream_mode="messages",
                                    config={"recursion_limit": RECURSION_LIMIT}).__aiter__()
             # A fallback provider starts late: give it time of its own, not what is left.
-            deadline = max(started + MAX_ANSWER_SECONDS, time.perf_counter() + MIN_PROVIDER_SECONDS)
+            cap = FOLLOWUP_ANSWER_SECONDS if followup else MAX_ANSWER_SECONDS
+            deadline = max(started + cap, time.perf_counter() + MIN_PROVIDER_SECONDS)
             try:
                 while True:
                     wait = first_token_timeout if not got_output else max(0.1, deadline - time.perf_counter())
