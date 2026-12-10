@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: plain http to any address, so a phone can reach a laptop running
+     `docker compose up` on the same Wi-Fi (http://192.168.x.x:3000). Release builds use
+     the strict config in src/main. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

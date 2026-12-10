@@ -99,6 +99,10 @@ With Bluetooth earbuds connected, open **Details** (or tap the chip on the main 
 
 Every action is answered with a short tone. If your earbuds use different gestures, press **Learn double-tap** and **Learn triple-tap** in Details. Keep the screen on: Birbal holds it awake while earbud control is on. To work, Birbal plays a silent sound that it makes itself, so Android sends your earbud taps to the page. Nothing is recorded, and the mic opens only when you double-tap or press the ear button. Design notes: [docs/EARBUD_CONTROL.md](docs/EARBUD_CONTROL.md).
 
+## Android app (optional)
+
+`android/` holds a native Android app (Kotlin + Jetpack Compose) that talks to the same backend, with real earbud media buttons. It is separate from `docker compose up`; see [android/README.md](android/README.md).
+
 ## AI (optional)
 
 With an AI key in `.env`, an AI agent hears every phrase and decides what it needs: save the terms, work out a cost, keep the receipt and payments, answer a question, or stay quiet. Without a key, Birbal uses fast offline rules instead, and it falls back to them whenever the AI is unavailable.
