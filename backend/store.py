@@ -181,6 +181,12 @@ class Store:
             ).fetchone()
         return dict(row) if row else None
 
+    def deal_by_id(self, deal_id: int) -> dict | None:
+        """A deal whoever owns it: for public pages reached by a receipt's own token."""
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM deals WHERE id = ?", (deal_id,)).fetchone()
+        return dict(row) if row else None
+
     def set_recording(self, owner: str, deal_id: int, sha256: str, seconds: int) -> bool:
         """Keep the fingerprint of the deal's recording (the audio stays on the person's phone).
         Set once: False when the deal isn't this owner's or already has one, so it can't be swapped."""

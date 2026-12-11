@@ -293,6 +293,14 @@ def newer_unsigned(basis: dict | None, latest: dict | None) -> dict | None:
     return latest
 
 
+def recording_view(deal: dict | None) -> dict | None:
+    """The fingerprint of the deal's recording (the audio stays on the person's phone), or None."""
+    if not deal or not deal.get("recording_sha256"):
+        return None
+    return {"sha256": deal["recording_sha256"], "seconds": int(deal["recording_seconds"]),
+            "added_at": deal["recording_added_at"]}
+
+
 def deal_view(store: Store, deal: dict, today: date, base: str = "") -> dict:
     basis, receipt = agreed_receipt(store, deal["id"])
     payments = store.payments(deal["id"])
@@ -317,6 +325,7 @@ def deal_view(store: Store, deal: dict, today: date, base: str = "") -> dict:
         "paid": sum(p["amount"] for p in payments),
         "balance": round(bal["total"], 2) if bal else None,
         "on_time": {"made": made, "counted": counted},
+        "recording": recording_view(deal),
     }
 
 

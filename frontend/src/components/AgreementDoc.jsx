@@ -284,6 +284,15 @@ export function AgreementArticle({ data, innerRef, pdf = false }) {
                 </div>
               </section>
             )}
+            {data.recording && (
+              <section className="print:break-inside-avoid">
+                <Heading lang={lang} second={second} k="agrRecording" />
+                <p className="m-0 mt-4 break-all font-mono text-[13px] text-ink">{data.recording.sha256}</p>
+                <p className="m-0 mt-2 text-[14px] text-ink-soft">
+                  {t(lang, "agrRecordingNote").replace("{date}", formatDate(data.recording.added_at, lang)).replace("{minutes}", String(Math.max(1, Math.round(data.recording.seconds / 60))))}
+                </p>
+              </section>
+            )}
           </div>
 
           <footer className="border-t border-rule bg-paper/60 px-5 py-4 print:bg-transparent">

@@ -850,7 +850,7 @@ def agreement_figures(receipt: dict) -> dict:
     return figures
 
 
-def agreement_view(receipt: dict, base: str) -> dict:
+def agreement_view(receipt: dict, base: str, deal: dict | None = None) -> dict:
     """What the agreement page shows: exactly these fields. The other side's name is here
     (both sides hold this link), their number never is."""
     kind = receipt_kind(receipt)
@@ -874,6 +874,8 @@ def agreement_view(receipt: dict, base: str) -> dict:
         # Both languages when the other side's page read the terms in another one.
         "other_lang": other_lang if both else None,
         "other_readback": whispers.readback(receipt["terms"], other_lang) if both else None,
+        # Added from the borrower's phone after the fact; not part of what was signed.
+        "recording": memory.recording_view(deal),
     }
 
 
@@ -902,7 +904,8 @@ async def agreement_details(request: Request, share_token: str) -> JSONResponse:
         obs.event("agreement.view", status=404)
         return JSONResponse(NOT_FOUND, status_code=404, headers=PRIVATE_PAGE)
     obs.event("agreement.view", status=200, version=receipt["version"], state=receipt.get("status"))
-    view = agreement_view(receipt, signing.public_base(request.headers, str(request.base_url)))
+    deal = await asyncio.to_thread(get_store().deal_by_id, receipt["deal_id"])
+    view = agreement_view(receipt, signing.public_base(request.headers, str(request.base_url)), deal)
     return JSONResponse(view, headers=PRIVATE_PAGE)
 
 
@@ -957,7 +960,7 @@ def _check_message(key: str, status_code: int) -> HTMLResponse:
     return HTMLResponse(_check_html("hi-Latn", body), status_code=status_code, headers=headers)
 
 
-def check_page_html(receipt: dict) -> str | None:
+def check_page_html(receipt: dict, recording: bool = False) -> str | None:
     """Version, status and date: nothing else of the receipt. In its language, with English
     underneath. Every value is escaped."""
     status = receipt.get("status") or "legacy"
@@ -971,7 +974,8 @@ def check_page_html(receipt: dict) -> str | None:
     def lines(code: str) -> list[str]:
         words = check_page_lines(status, code)
         return [words["version"].format(version=version), words["status"],
-                words["unchanged"].format(date=whispers.format_date(made, code)), words["note"]]
+                words["unchanged"].format(date=whispers.format_date(made, code)), words["note"],
+                words["recording_yes" if recording else "recording_no"]]
 
     own = lines(lang)
     english = lines("en") if lang != "en" else None
@@ -984,7 +988,7 @@ def check_page_html(receipt: dict) -> str | None:
     body = (f'<p class="label">{html.escape(shown["title"])}</p>'
             f'<div class="card"><p class="label">{html.escape(own[0])}</p>{sub(0)}'
             f'<p class="status {CHECK_TONE[status]}">{html.escape(own[1])}</p>{sub(1)}'
-            f"<p>{html.escape(own[2])}</p>{sub(2)}</div>"
+            f"<p>{html.escape(own[2])}</p>{sub(2)}<p>{html.escape(own[4])}</p>{sub(4)}</div>"
             f'<p class="note">{html.escape(own[3])}</p>{sub(3)}')
     return _check_html(lang, body)
 
@@ -1000,7 +1004,8 @@ async def check_page(request: Request, fingerprint: str) -> HTMLResponse:
         obs.event("check.view", status=429)
         return _check_message("busy", 429)
     receipt = await asyncio.to_thread(get_store().receipt_by_fingerprint, fingerprint)
-    page = check_page_html(receipt) if receipt else None
+    deal = await asyncio.to_thread(get_store().deal_by_id, receipt["deal_id"]) if receipt else None
+    page = check_page_html(receipt, bool(deal and deal.get("recording_sha256"))) if receipt else None
     if page is None:
         obs.event("check.view", status=404)
         return _check_message("not_found", 404)

@@ -671,6 +671,8 @@ CHECK_PAGE: dict[str, dict[str, str]] = {
         "note": "Yeh page naam, raqam ya terms nahi dikhata.",
         "not_found": "Is fingerprint ki koi rasid nahi mili.",
         "busy": "Bahut baar dekha gaya. Ek minute baad phir kholiye.",
+        "recording_yes": "Recording ka fingerprint rakha gaya hai",
+        "recording_no": "Recording ka fingerprint nahi hai",
     },
     "hi": {
         "title": "रसीद की जाँच",
@@ -683,6 +685,8 @@ CHECK_PAGE: dict[str, dict[str, str]] = {
         "note": "यह पेज नाम, रकम या शर्तें नहीं दिखाता।",
         "not_found": "इस फ़िंगरप्रिंट की कोई रसीद नहीं मिली।",
         "busy": "बहुत बार देखा गया। एक मिनट बाद फिर खोलिए।",
+        "recording_yes": "रिकॉर्डिंग का फ़िंगरप्रिंट रखा गया है",
+        "recording_no": "रिकॉर्डिंग का फ़िंगरप्रिंट नहीं है",
     },
     "en": {
         "title": "Receipt check",
@@ -695,6 +699,8 @@ CHECK_PAGE: dict[str, dict[str, str]] = {
         "note": "This page shows no names, amounts or terms.",
         "not_found": "No receipt has this fingerprint.",
         "busy": "Opened too many times. Try again in a minute.",
+        "recording_yes": "Recording fingerprint on file",
+        "recording_no": "No recording fingerprint on file",
     },
     "bn": {
         "title": "রসিদ যাচাই",
@@ -707,6 +713,8 @@ CHECK_PAGE: dict[str, dict[str, str]] = {
         "note": "এই পাতায় নাম, টাকার অঙ্ক বা শর্ত দেখানো হয় না।",
         "not_found": "এই ফিঙ্গারপ্রিন্টের কোনো রসিদ পাওয়া যায়নি।",
         "busy": "অনেকবার খোলা হয়েছে। এক মিনিট পরে আবার খুলুন।",
+        "recording_yes": "রেকর্ডিংয়ের ফিঙ্গারপ্রিন্ট রাখা আছে",
+        "recording_no": "রেকর্ডিংয়ের কোনো ফিঙ্গারপ্রিন্ট নেই",
     },
 }
 

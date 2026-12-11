@@ -715,7 +715,7 @@ def test_check_page_refuses_bad_fingerprints(bad):
 
 
 AGREEMENT_FIELDS = {"version", "status", "kind", "lang", "readback", "terms", "figures", "signatures",
-                    "check_url", "created_at", "other_lang", "other_readback"}
+                    "check_url", "created_at", "other_lang", "other_readback", "recording"}
 
 
 def test_agreement_has_only_the_allowed_fields(fresh_store):
@@ -1318,3 +1318,38 @@ def test_screens_show_an_earlier_version_signed_by_both():
     assert "earlier_signed_both" in frontend_source("components", "Deals.jsx")
     assert "receipt_already_saved" in frontend_source("components", "Cards.jsx")
     assert "msg.readback" in frontend_source("App.jsx")
+
+
+# --- the deal's recording fingerprint on the agreement page, My deals and the check page --------
+
+REC = "f" * 64
+
+
+def test_agreement_shows_the_recording_fingerprint(fresh_store):
+    r = signed_receipt(fresh_store)
+    client = TestClient(app)
+    assert client.get(f"/api/agreement/{r['share_token']}").json()["recording"] is None
+    assert fresh_store.set_recording("owner-x", r["deal_id"], REC, 754)
+    rec = client.get(f"/api/agreement/{r['share_token']}").json()["recording"]
+    assert rec["sha256"] == REC and rec["seconds"] == 754 and rec["added_at"]
+
+
+def test_my_deals_show_the_recording_fingerprint(fresh_store):
+    r = signed_receipt(fresh_store, owner="owner-rec-deals")
+    fresh_store.set_recording("owner-rec-deals", r["deal_id"], REC, 60)
+    client = TestClient(app, cookies={main.OWNER_COOKIE: "owner-rec-deals"})
+    deals = client.get("/api/deals").json()["deals"]
+    mine = next(d for d in deals if d["id"] == r["deal_id"])
+    assert mine["recording"] == {"sha256": REC, "seconds": 60, "added_at": mine["recording"]["added_at"]}
+    assert all(d["recording"] is None for d in deals if d["id"] != r["deal_id"])
+
+
+def test_check_page_says_whether_a_recording_fingerprint_is_on_file(fresh_store):
+    r = signed_receipt(fresh_store)
+    client = TestClient(app)
+    page = client.get(f"/check/{r['terms_fingerprint']}").text
+    assert "Recording ka fingerprint nahi hai" in page and "No recording fingerprint on file" in page
+    fresh_store.set_recording("owner-x", r["deal_id"], REC, 60)
+    page = client.get(f"/check/{r['terms_fingerprint']}").text
+    assert "Recording ka fingerprint rakha gaya hai" in page and "Recording fingerprint on file" in page
+    assert REC not in page
