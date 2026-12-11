@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A shared recording's copy, only while Android's share menu needs it; cleared on the next start
+     and on New deal. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

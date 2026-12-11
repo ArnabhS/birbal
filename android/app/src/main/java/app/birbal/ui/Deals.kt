@@ -1,5 +1,7 @@
 package app.birbal.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.birbal.BirbalViewModel
 import app.birbal.inr
+import app.birbal.recording.RecordingText
 import org.json.JSONObject
 
 /** My deals: "your repayment record" and a passbook page per deal. Never called a credit score. */
@@ -138,6 +141,26 @@ private fun DealPage(deal: JSONObject, vm: BirbalViewModel) {
             PrimaryButton(s.t(ui, "askBalance"), enabled = !vm.callOn) { vm.askBalance(dealId) }
             if (receipt != null) QuietButton(s.t(ui, "playReceipt"), enabled = !vm.callOn) { vm.playReceipt(dealId) }
             if (receipt?.optString("status") == "borrower_only") QuietButton(s.t(ui, "newQr"), enabled = !vm.callOn) { vm.newSignQr(dealId) }
+        }
+        deal.optJSONObject("recording")?.optString("sha256")?.takeIf { it.length == 64 }?.let { sha ->
+            RecordingCheck(dealId, sha, vm)
+        }
+    }
+}
+
+/** "Check a recording": the picked file is hashed on this phone and compared with the deal's fingerprint. */
+@Composable
+private fun RecordingCheck(dealId: Int, sha: String, vm: BirbalViewModel) {
+    val ui = vm.ui
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.checkRecording(dealId, sha, uri)
+    }
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("${RecordingText.t(ui, "title").uppercase()} · SHA-256 ${sha.take(8)}…", style = Birbal.label)
+        QuietButton(RecordingText.t(ui, "check")) { pick.launch(arrayOf("audio/*", "application/octet-stream")) }
+        vm.recordingChecks[dealId]?.let { ok ->
+            Text(RecordingText.t(ui, if (ok) "matches" else "noMatch"),
+                style = Birbal.text.copy(fontSize = 14.sp, color = if (ok) Birbal.bank else Birbal.sindoor))
         }
     }
 }

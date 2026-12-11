@@ -73,10 +73,12 @@ fun BirbalApp(vm: BirbalViewModel) {
                 Screen.DEMO -> DemoScreen(vm)
             }
         }
+        if (vm.screen == Screen.LIVE) RecordSwitch(vm)
         if (vm.screen == Screen.LIVE && (app.birbal.hasTerms(vm.deal) || vm.lines.isNotEmpty() || vm.reply != null || vm.interim != null || vm.listening)) ListenDock(vm)
         Tabs(vm)
     }
     if (settings) SettingsSheet(vm) { settings = false }
+    DropRecordingDialog(vm)
 }
 
 @Composable

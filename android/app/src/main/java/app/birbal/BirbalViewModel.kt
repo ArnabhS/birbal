@@ -2,6 +2,17 @@ package app.birbal
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
@@ -23,6 +34,13 @@ import app.birbal.earbud.decide
 import app.birbal.earbud.settle
 import app.birbal.net.LiveSocket
 import app.birbal.net.Server
+import app.birbal.recording.MediaCodecAac
+import app.birbal.recording.Recorder
+import app.birbal.recording.Recording
+import app.birbal.recording.RecordingFlow
+import app.birbal.recording.RecordingText
+import app.birbal.recording.StopReason
+import app.birbal.recording.TeeMic
 import app.birbal.speech.AutoLanguage
 import app.birbal.speech.AudioRecordMic
 import app.birbal.speech.Listener
@@ -108,6 +126,21 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     var earbudKeys by mutableStateOf<Pair<MediaKey?, MediaKey?>>(null to null); private set
     var earbudMic by mutableStateOf(false); private set
 
+    // The deal's recording: in memory only, until the person saves or shares it.
+    /** The person's switch for this deal (off by default, never remembered). */
+    var recordOn by mutableStateOf(false); private set
+    var recordingLive by mutableStateOf(false); private set
+    var recordingSeconds by mutableStateOf(0); private set
+    /** The finished recording, shown on its card until deleted or a new deal starts. */
+    var recording by mutableStateOf<Recording?>(null); private set
+    /** Saved to the phone or shared: New deal won't ask before dropping it. */
+    var recordingKept by mutableStateOf(false); private set
+    /** The server's answer for its fingerprint: saved, waiting or refused; null while sending. */
+    var recordingStatus by mutableStateOf<String?>(null); private set
+    var confirmDropRecording by mutableStateOf(false); private set
+    /** "Check a recording" on My deals: deal id to whether the picked file matched. */
+    val recordingChecks = mutableStateMapOf<Int, Boolean>()
+
     /** The activity asks for the microphone, then calls back; set by MainActivity. */
     var requestMic: ((granted: () -> Unit) -> Unit)? = null
 
@@ -152,6 +185,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     private fun onSpeechFailed(reason: SpeechFailure) {
         if (reason == SpeechFailure.CLOUD_FAILED) {
             scribeFailed = true
+            endRecording(StopReason.SCRIBE_FAILED) // Android's recognizer takes the mic now
             if (listening) {
                 // Like the web: move to the next engine and keep listening.
                 engine = androidListener
@@ -162,6 +196,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         listening = false
+        endRecording(StopReason.STOPPED)
         updateService()
         earbudState = settle(earbudState)
         notice = strings.t(ui, if (reason == SpeechFailure.NO_PERMISSION) "micBlocked" else "noSpeech")
@@ -176,7 +211,12 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     private val scribe = ScribeListener(
         connector = OkHttpScribeConnector(server, viewModelScope, main),
-        mic = AudioRecordMic(main) { AudioRecordMic.sourceFor(earbudMic) },
+        mic = TeeMic(AudioRecordMic(main) { AudioRecordMic.sourceFor(earbudMic) }) { chunk ->
+            if (recorder.active) {
+                recorder.onChunk(chunk)
+                recordingSeconds = recorder.elapsedSeconds
+            }
+        },
         onInterim = ::onInterim,
         onFinal = { text, endedAt -> held.final(text, endedAt) },
         onLevel = { level = it },
@@ -186,6 +226,11 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         now = { SystemClock.elapsedRealtime() },
     )
 
+    private val encodeThread = Executors.newSingleThreadExecutor { r -> Thread(r, "birbal-recording") }
+    private val recorder = Recorder({ MediaCodecAac() }, encodeThread, { System.currentTimeMillis() },
+        onLimit = { main.post { endRecording(StopReason.LIMIT) } })
+    private val recordingFlow = RecordingFlow()
+
     /** The engine listening now (chosen when listening starts). */
     private var engine: SpeechEngine = androidListener
 
@@ -193,6 +238,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         ListeningService.onStopTapped = { stopListening() }
+        clearShared() // a shared copy from last time: Android gives no signal when the other app is done
         syncEarbuds()
         connect()
     }
@@ -285,9 +331,11 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
                 val rb = msg.optJSONObject("readback")
                 val fp = rb?.optJSONObject("receipt")?.optString("fingerprint")
                 if (rb != null && !fp.isNullOrEmpty() && fp != openFp) onResult(JSONObject().put("type", "result").put("confidence", "memory").put("whisper", rb))
+                recordingFlow.onReady().forEach(::send) // a fingerprint the server hadn't answered yet
             }
             type == "highlight" -> interim?.let { interim = it.copy(highlights = msg.optJSONArray("highlights").strings()) }
             type == "result" -> onResult(msg)
+            type == "recording" -> recordingFlow.onReply(msg.optString("status"))?.let { recordingStatus = it }
             type.startsWith("ask_") -> onAsk(msg)
         }
     }
@@ -490,6 +538,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             engine = if (scribeOn) scribe else androidListener
             val (primary, extras) = recognizerLocales()
             engine.start(primary, extras)
+            maybeStartRecording()
             updateService()
         }
     }
@@ -501,7 +550,8 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun updateService() {
         val app = getApplication<Application>()
-        if (listening && engine === scribe) ListeningService.show(app, strings.t(ui, "listeningHint"), strings.t(ui, "stop"))
+        val text = strings.t(ui, "listeningHint") + if (recordingLive) " · " + RecordingText.t(ui, "recordingNow") else ""
+        if (listening && engine === scribe) ListeningService.show(app, text, strings.t(ui, "stop"))
         else ListeningService.stop(app)
     }
 
@@ -521,11 +571,123 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     fun stopListening() {
         if (!listening) return
         held.flush()
+        endRecording(StopReason.STOPPED)
         engine.stop()
         listening = false
         updateService()
         interim = null
         earbudState = settle(earbudState)
+    }
+
+    // --- the deal's recording --------------------------------------------------------------------------
+
+    /** The person's switch: recording runs while listening runs, and only with Scribe (our own mic). */
+    fun toggleRecord() {
+        if (!scribeOn) return
+        recordOn = !recordOn
+        if (recordOn) maybeStartRecording() else endRecording(StopReason.STOPPED)
+        updateService()
+    }
+
+    private fun maybeStartRecording() {
+        if (!recordOn || !listening || engine !== scribe || recorder.active) return
+        if (recording != null && !recordingKept) {
+            notice = RecordingText.t(ui, "finishFirst")
+            recordOn = false
+            return
+        }
+        recording = null
+        recordingStatus = null
+        recordingSeconds = 0
+        recorder.start()
+        recordingLive = true
+        // Everyone in the conversation hears that it is being recorded (and the recording has it).
+        if (muted) notice = RecordingText.t(ui, "sayItYourself")
+        else viewModelScope.launch { speakInTurn(RecordingText.t(ui, "notice"), ui, null) }
+    }
+
+    /** Ends the recording; once every chunk is encoded, its card shows and its fingerprint goes to the deal. */
+    private fun endRecording(reason: StopReason) {
+        if (!recorder.active) return
+        recordingLive = false
+        recordOn = false
+        recorder.stop(reason) { r ->
+            main.post {
+                if (r == null) return@post
+                recording = r
+                recordingKept = false
+                recordingStatus = null
+                val msg = recordingFlow.onRecorded(r)
+                if (connected) send(msg) // otherwise it goes on the next "ready"
+            }
+        }
+        updateService()
+    }
+
+    private fun recordingName(r: Recording) =
+        "birbal-deal-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(r.startedAt)) + ".aac"
+
+    /** For the "create document" picker: the name the person sees first. */
+    fun recordingFileName(): String? = recording?.let(::recordingName)
+
+    /** The person picked where to save it on their phone. */
+    fun saveRecording(uri: Uri) {
+        val r = recording ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { app.contentResolver.openOutputStream(uri)!!.use { it.write(r.bytes) } }.isSuccess
+            }
+            if (ok && recording === r) recordingKept = true
+            notice = RecordingText.t(ui, if (ok) "saved" else "saveFailed")
+        }
+    }
+
+    /** A copy for Android's share menu, in the app's private cache (cleared on the next start and New deal). */
+    fun shareRecording(): Intent? {
+        val r = recording ?: return null
+        val app = getApplication<Application>()
+        return runCatching {
+            val dir = File(app.cacheDir, "share").apply { mkdirs() }
+            val file = File(dir, recordingName(r)).apply { writeBytes(r.bytes) }
+            val uri = FileProvider.getUriForFile(app, "app.birbal.share", file)
+            recordingKept = true
+            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
+        }.getOrNull()
+    }
+
+    fun deleteRecording() {
+        recording = null
+        recordingKept = false
+        recordingStatus = null
+        clearShared()
+    }
+
+    private fun clearShared() {
+        runCatching { File(getApplication<Application>().cacheDir, "share").deleteRecursively() }
+    }
+
+    /** "Check a recording": the picked file's SHA-256, worked out on the phone, against the deal's. */
+    fun checkRecording(dealId: Int, expected: String, uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val actual = withContext(Dispatchers.IO) {
+                runCatching {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    app.contentResolver.openInputStream(uri)!!.use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            digest.update(buf, 0, n)
+                        }
+                    }
+                    digest.digest().joinToString("") { "%02x".format(it) }
+                }.getOrNull()
+            }
+            recordingChecks[dealId] = actual == expected
+        }
     }
 
     fun changeLanguage(code: String) {
@@ -540,6 +702,30 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newDeal() {
         if (callOn) return
+        if (recordingLive || (recording != null && !recordingKept)) {
+            confirmDropRecording = true // the person decides: an unsaved recording would be lost
+            return
+        }
+        startNewDeal()
+    }
+
+    /** New deal, answered from the "Recording not saved" question: true deletes it and starts. */
+    fun answerDropRecording(drop: Boolean) {
+        confirmDropRecording = false
+        if (!drop) return
+        if (recordingLive) {
+            recordingLive = false
+            recorder.stop(StopReason.NEW_DEAL) { } // dropped: never saved, never fingerprinted
+            updateService()
+        }
+        startNewDeal()
+    }
+
+    private fun startNewDeal() {
+        recording = null
+        recordingKept = false
+        recordingStatus = null
+        clearShared()
         held.cancel()
         send(JSONObject().put("type", "reset"))
         clearScreen()
@@ -688,6 +874,8 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         stopDemo()
+        recorder.stop(StopReason.STOPPED) { }
+        encodeThread.shutdown()
         engine.stop()
         ListeningService.onStopTapped = null
         ListeningService.stop(getApplication())

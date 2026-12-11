@@ -55,6 +55,7 @@ fun LiveScreen(vm: BirbalViewModel, env: CardEnv, onReplyTop: (Float) -> Unit = 
     val ui = vm.ui
     val started = hasTerms(vm.deal) || vm.lines.isNotEmpty() || vm.reply != null || vm.interim != null
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        RecordingCard(vm)
         if (!started) {
             Welcome(vm)
         } else {
