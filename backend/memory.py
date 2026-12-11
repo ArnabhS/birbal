@@ -615,6 +615,9 @@ def _sign_by_tap(session: dict, store: Store, fingerprint: str | None,
                                      kind=flow["kind"], salt=flow["salt"], method=method)
     mem.pop("flow", None)
     mem["receipt_deal_id"] = mem["active_deal_id"] = deal_id
+    waiting = mem.pop("recording", None)  # the deal's recording ended before its receipt
+    if isinstance(waiting, dict):
+        store.set_recording(session["owner"], deal_id, waiting["sha256"], waiting["seconds"])
     display, spoken = whispers.memory_line("user_signed", lang)
     return _card("receipt_user_signed", lang, display, spoken,
                  receipt=receipt_view(receipt, lang, session.get("public_base") or ""))

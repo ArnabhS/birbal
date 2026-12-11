@@ -1043,7 +1043,7 @@ def ai_turn(session: dict, text: str) -> dict:
             "whisper": None, "timings": {}, "server_ms": 0}
 
 
-CALL_LOCKED = {"utterance", "receipt", "confirm", "sign_qr", "ask", "reset", "lang", "focus"}
+CALL_LOCKED = {"utterance", "receipt", "confirm", "sign_qr", "ask", "reset", "lang", "focus", "recording"}
 
 
 def handle_and_save(session: dict, msg: dict) -> dict | None:
@@ -1091,6 +1091,28 @@ def note_event(session: dict, text: str) -> None:
     _append_history(session, "user", f"{EVENT_MARK} {text}")
 
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def recording_fingerprint(session: dict, msg: dict) -> str:
+    """The fingerprint of the deal's recording: on the saved deal ("saved"), or held with the
+    session until the borrower's taps save it ("waiting"). Set once, never replaced ("refused")."""
+    sha, seconds = msg.get("sha256"), msg.get("seconds")
+    mem = session.setdefault("memory", {})
+    status = "refused"
+    if (isinstance(sha, str) and _SHA256.fullmatch(sha) and type(seconds) is int
+            and 1 <= seconds <= 3600):
+        deal_id = mem.get("receipt_deal_id")
+        if deal_id and get_store().deal(session["owner"], deal_id):
+            status = "saved" if get_store().set_recording(session["owner"], deal_id, sha, seconds) else "refused"
+        elif not mem.get("recording"):
+            mem["recording"] = {"sha256": sha, "seconds": seconds}
+            status = "waiting"
+    obs.event("recording.in", s=obs.safe_id(session.get("id")), status=status,
+              fp=sha[:8] if isinstance(sha, str) and _SHA256.fullmatch(sha) else "?")
+    return status
+
+
 def handle_message(session: dict, msg: dict) -> dict | None:
     """One client message -> one reply (or None). Kept free of I/O for testing.
 
@@ -1104,6 +1126,9 @@ def handle_message(session: dict, msg: dict) -> dict | None:
                   {"type": "sign_qr", "deal_id": 3}        a new QR for the other side to sign
                   {"type": "focus", "deal_id": 3}          payments/balance refer to this deal
                   {"type": "reset"}                        start a new deal
+                  {"type": "recording", "sha256": "<64 hex>", "seconds": 600}
+                                                       the fingerprint of the deal's recording (the
+                                                       Android app; the audio stays on the phone)
     """
     kind = msg.get("type")
     if kind in ("hello", "lang"):
@@ -1155,6 +1180,8 @@ def handle_message(session: dict, msg: dict) -> dict | None:
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal", {})), "confidence": "memory",
                 "whisper": card, "timings": {}, "server_ms": 0}
+    if kind == "recording":
+        return {"type": "recording", "id": msg.get("id"), "status": recording_fingerprint(session, msg)}
     if kind == "sign_qr":  # "Naya QR": a fresh link for the receipt waiting for the other side
         try:
             deal_id = int(msg["deal_id"]) if "deal_id" in msg else None
@@ -1486,6 +1513,11 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
         fp = clean_fingerprint(raw_msg.get("fingerprint"))
         if fp:
             msg["fingerprint"] = fp  # the read-back's fingerprint a triple tap carries
+        if isinstance(raw_msg.get("sha256"), str):  # a recording's fingerprint, checked later
+            msg["sha256"] = raw_msg["sha256"][:65]
+        seconds = raw_msg.get("seconds")
+        if type(seconds) is int:
+            msg["seconds"] = seconds
         if "text" in raw_msg:  # bounded once, before anything compares or merges it
             # An "[event ...]" in heard words is cut out here, once, before any consumer
             # (rules, AI, history, logs) sees the phrase: only the app writes events.
@@ -1612,7 +1644,7 @@ async def converse(transport: Transport, session: dict, *, screen: bool) -> None
                     lang == "auto" or _LANG_CODE.match(lang)) else "?")
             elif kind != "interim":
                 obs.event("control.in", s=s, u=obs.safe_id(msg.get("id")),
-                          type=obs.one_of(kind, {"receipt", "confirm", "sign_qr", "ask", "focus", "reset"}),
+                          type=obs.one_of(kind, {"receipt", "confirm", "sign_qr", "ask", "focus", "reset", "recording"}),
                           intent=obs.one_of(msg.get("intent"), {"get_balance", "play_receipt"}),
                           who=obs.one_of(msg.get("who"), {"user"}))
             # The live path is fast, plain Python; run it off the event loop anyway.

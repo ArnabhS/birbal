@@ -200,3 +200,95 @@ def test_converse_with_a_fake_transport_answers_a_phrase():
     assert fake.sent[0]["type"] == "ready"
     results = [m for m in fake.sent if m.get("type") == "result" and m.get("id") == 1]
     assert results and results[0]["whisper"]
+
+
+# --- the deal's recording fingerprint ------------------------------------------------------------
+
+FP = "d" * 64
+
+
+def record(ws, sha=FP, seconds=600, msg_id=9):
+    ws.send_json({"type": "recording", "id": msg_id, "sha256": sha, "seconds": seconds})
+    return ws.receive_json()
+
+
+def sign_receipt(ws):
+    """Terms, "deal pakki", then the borrower's three taps: the deal is saved."""
+    say(ws, "Bees hazaar, do rupaye sainkda mahina, das mahine")
+    fp = say(ws, "deal pakki", 2)["whisper"]["receipt"]["fingerprint"]
+    ws.send_json({"type": "confirm", "id": 3, "who": "user", "method": "triple_tap", "fingerprint": fp})
+    card = ws.receive_json()["whisper"]
+    assert card["event"] == "receipt_user_signed"
+    return card["receipt"]["deal_id"]
+
+
+def test_recording_before_receipt_waits_then_lands_on_the_deal(fresh_store):
+    owner = "owner-recording-waits"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        reply = record(ws)
+        assert reply == {"type": "recording", "id": 9, "status": "waiting"}
+        deal_id = sign_receipt(ws)
+    row = fresh_store.deal(owner, deal_id)
+    assert (row["recording_sha256"], row["recording_seconds"]) == (FP, 600)
+    assert "recording" not in fresh_store.load_live(owner, timedelta(hours=6))["memory"]
+
+
+def test_recording_after_receipt_saved_directly(fresh_store):
+    owner = "owner-recording-after"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        deal_id = sign_receipt(ws)
+        assert record(ws)["status"] == "saved"
+    assert fresh_store.deal(owner, deal_id)["recording_sha256"] == FP
+
+
+def test_second_recording_refused(fresh_store):
+    owner = "owner-recording-twice"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        deal_id = sign_receipt(ws)
+        assert record(ws)["status"] == "saved"
+        assert record(ws, sha="e" * 64)["status"] == "refused"
+    assert fresh_store.deal(owner, deal_id)["recording_sha256"] == FP
+
+
+def test_second_waiting_recording_refused(fresh_store):
+    client = TestClient(app, cookies={main.OWNER_COOKIE: "owner-recording-wait-twice"})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        assert record(ws)["status"] == "waiting"
+        assert record(ws, sha="e" * 64)["status"] == "refused"
+
+
+def test_bad_recording_refused(fresh_store):
+    owner = "owner-recording-bad"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        for sha, seconds in (("xyz", 60), ("D" * 64, 60), ("d" * 63, 60), (FP, 0), (FP, 3601),
+                             (FP, "10"), (FP, True), (None, 60), (FP, 1.5)):
+            assert record(ws, sha=sha, seconds=seconds)["status"] == "refused", (sha, seconds)
+    assert "recording" not in (fresh_store.load_live(owner, timedelta(hours=6)) or {}).get("memory", {})
+
+
+def test_reset_drops_waiting_recording(fresh_store):
+    owner = "owner-recording-reset"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        assert record(ws)["status"] == "waiting"
+        ws.send_json({"type": "reset"})
+        assert ws.receive_json()["type"] == "reset"
+        assert record(ws, sha="e" * 64)["status"] == "waiting"  # the new deal's own
+
+
+def test_recording_locked_during_call(monkeypatch):
+    monkeypatch.setattr(main.phone.calls, "live", lambda owner: True)
+    client = TestClient(app, cookies={main.OWNER_COOKIE: "owner-recording-call"})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        assert record(ws)["confidence"] == "call_on"
