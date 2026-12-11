@@ -53,6 +53,7 @@ import app.birbal.speech.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,7 +61,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class Screen { LIVE, DEALS, DEMO }
+enum class Screen { LIVE, DEALS }
 
 /** A line of the conversation: what was said, or what Birbal said. */
 data class Line(val id: Int, val kind: Kind, val text: String, val highlights: Set<String> = emptySet(), val speaker: String = "") {
@@ -116,6 +117,12 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     var notice by mutableStateOf<String?>(null); private set
     var samples by mutableStateOf<List<JSONObject>>(emptyList()); private set
     var playing by mutableStateOf(false); private set
+    /** A playing demo holds before its next line while paused. */
+    var demoPaused by mutableStateOf(false); private set
+    /** The demo panel (the Demo tab) is open. */
+    var demoOpen by mutableStateOf(false)
+    /** The first-run walk-through was finished or skipped, on this phone. */
+    var onboarded by mutableStateOf(prefs.getBoolean("onboarded", false)); private set
     var deals by mutableStateOf<JSONObject?>(null); private set
     var callOn by mutableStateOf(false); private set
     var voiceFailed by mutableStateOf(false); private set
@@ -143,6 +150,15 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The activity asks for the microphone, then calls back; set by MainActivity. */
     var requestMic: ((granted: () -> Unit) -> Unit)? = null
+    /** The walk-through's "Mic chalu karein": asks for the permission only, and says whether it was given. */
+    var requestMicPermission: (((Boolean) -> Unit) -> Unit)? = null
+
+    fun askMicPermission(answer: (Boolean) -> Unit) = requestMicPermission?.invoke(answer) ?: answer(false)
+
+    fun finishOnboarding() {
+        onboarded = true
+        prefs.edit().putBoolean("onboarded", true).apply()
+    }
 
     // --- internals ------------------------------------------------------------------------------
 
@@ -247,11 +263,20 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Get the owner cookie first (any page or API sets it), then open the conversation. */
+    private var connectJob: Job? = null
+
     private fun connect() {
-        viewModelScope.launch {
-            config = runCatching { server.getJson("/api/config") }.getOrNull()
+        // A new address cancels the old one's loading, so its late answer can't overwrite the new one's.
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
+            // runCatching also catches the cancellation, so check after each call before writing.
+            val cfg = runCatching { server.getJson("/api/config") }.getOrNull()
+            ensureActive()
+            config = cfg
             socket.connect()
-            samples = runCatching { server.getArray("/api/samples") }.getOrNull()?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
+            val list = runCatching { server.getArray("/api/samples") }.getOrNull()?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
+            ensureActive()
+            samples = list
             loadDeals()
         }
     }
@@ -789,6 +814,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val turns = sample.optJSONArray("turns") ?: JSONArray()
                 for (index in 0 until turns.length()) {
+                    while (demoPaused) delay(120)
                     val turn = turns.getJSONObject(index)
                     if (turn.optString("action") == "triple_tap") {
                         // The borrower taps three times: wait for the read-back, a pause so the button is seen, then the taps.
@@ -805,12 +831,14 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
                     val text = turn.optString("text")
                     if (!muted) speakDemoLine(sample.optString("id"), index, text, locale, genders[turn.optString("speaker")] ?: "female")
                     else delay((1200 + text.length * 45L).coerceAtMost(6000))
+                    while (demoPaused) delay(120)
                     submitUtterance(text, SystemClock.elapsedRealtime(), turn.optString("speaker"), demo = true,
                         demoAi = sample.optBoolean("needs_ai")).await()
                     delay(350)
                 }
             } finally {
                 playing = false
+                demoPaused = false
             }
         }
     }
@@ -831,6 +859,12 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         demoJob?.cancel()
         demoJob = null
         playing = false
+        demoPaused = false
+    }
+
+    /** Pause lets the line being spoken finish, then holds the demo until play. */
+    fun toggleDemoPause() {
+        if (playing) demoPaused = !demoPaused
     }
 
     // --- earbuds ------------------------------------------------------------------------------------------

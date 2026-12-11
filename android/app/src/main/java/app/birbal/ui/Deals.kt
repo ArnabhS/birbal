@@ -34,7 +34,10 @@ fun DealsScreen(vm: BirbalViewModel, env: CardEnv) {
     val s = vm.strings
     val ui = vm.ui
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(s.t(ui, "myDeals").uppercase(), style = TextStyle(fontFamily = Birbal.poster, fontSize = 38.sp, color = Birbal.ink), modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.padding(top = 16.dp)) {
+            Text(s.t(ui, "myDeals").uppercase(), style = Birbal.poster(38), modifier = Modifier.alignByBaseline())
+            Box(Modifier.alignBy { it.measuredHeight }.padding(start = 3.dp).size(8.dp).background(Birbal.sindoor))
+        }
         // A reply asked for from this screen (balance, receipt playback) shows here.
         vm.reply?.let { if (vm.screen == app.birbal.Screen.DEALS) ReplyCard(it, env) }
         val data = vm.deals
@@ -56,9 +59,9 @@ private fun RecordPanel(record: JSONObject, deals: List<JSONObject>, vm: BirbalV
     val owed = if (deals.isNotEmpty() && deals.all { it.has("balance") && !it.isNull("balance") }) deals.sumOf { it.optDouble("balance") } else null
     val onTime = if (record.isNull("on_time_rate")) "—" else "${record.optInt("on_time_rate")}%"
     Column {
-        Row(Modifier.fillMaxWidth().clip22().background(Birbal.ink).padding(20.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.fillMaxWidth().edge(22.dp, Birbal.edgeInk, 4.dp).clip22().background(Birbal.ink).padding(20.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(s.t(ui, if (owed == null) "record" else "left").uppercase(), style = Birbal.label.copy(color = Birbal.paper.copy(alpha = 0.7f)))
+                Text(s.t(ui, if (owed == null) "record" else "left").uppercase(), style = Birbal.label.copy(color = Birbal.tabIdle))
                 Text(inr(owed ?: record.optDouble("total_repaid")), style = TextStyle(fontFamily = Birbal.poster, fontSize = 36.sp, color = Birbal.paper))
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -104,7 +107,7 @@ private fun DealPage(deal: JSONObject, vm: BirbalViewModel) {
         val status = mapOf("signed_both" to ("signedBoth" to Birbal.bank), "borrower_only" to ("borrowerOnly" to Birbal.inkSoft),
             "lender_refused" to ("lenderRefused" to Birbal.sindoor))[receipt?.optString("status")]
         status?.let { (key, colour) ->
-            Text(s.t(ui, key), style = Birbal.text.copy(fontSize = 13.sp, color = colour),
+            Text(s.t(ui, key), style = Birbal.strong.copy(fontSize = 13.sp, color = colour),
                 modifier = Modifier.padding(top = 8.dp).background(colour.copy(alpha = 0.1f), CircleShape).padding(horizontal = 12.dp, vertical = 4.dp))
         }
         if (receipt?.optBoolean("earlier_signed_both") == true) Text(s.t(ui, "earlierSignedBoth"), style = Birbal.said.copy(fontSize = 18.sp, color = Birbal.bank))
@@ -127,7 +130,7 @@ private fun DealPage(deal: JSONObject, vm: BirbalViewModel) {
                     val confirmed = p.optBoolean("confirmed_by_lender")
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(Modifier.size(22.dp).then(if (confirmed) Modifier.background(Birbal.ink, CircleShape) else Modifier.border(2.dp, Birbal.rule, CircleShape)),
-                            contentAlignment = Alignment.Center) { if (confirmed) Text("✓", style = Birbal.text.copy(color = Birbal.paper, fontSize = 12.sp)) }
+                            contentAlignment = Alignment.Center) { if (confirmed) androidx.compose.material3.Icon(Icons.check, null, tint = Birbal.paper, modifier = Modifier.size(12.dp)) }
                         Column(Modifier.weight(1f)) {
                             Text(p.optString("date_text"), style = Birbal.text.copy(fontSize = 14.sp))
                             Text("${s.t(ui, if (confirmed) "lenderStamp" else "byYou")} · ${inr(shown)}", style = Birbal.text.copy(fontSize = 12.sp, color = Birbal.inkSoft))

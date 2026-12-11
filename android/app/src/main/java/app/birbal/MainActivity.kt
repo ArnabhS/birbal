@@ -40,6 +40,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The walk-through asks for the mic on its own, and needs the answer either way. */
+    private var micAnswer: ((Boolean) -> Unit)? = null
+    private val askMicOnly = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val answer = micAnswer
+        micAnswer = null
+        if (granted) askNotificationsOnce()
+        answer?.invoke(granted)
+    }
+
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -56,6 +65,13 @@ class MainActivity : ComponentActivity() {
             else {
                 afterMic = granted
                 askMic.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        vm.requestMicPermission = { answer ->
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) answer(true)
+            else {
+                micAnswer = answer
+                askMicOnly.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
         // Debug builds: `adb shell am start -n app.birbal/.MainActivity --es server http://10.0.2.2:3100`

@@ -32,6 +32,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -85,22 +93,28 @@ fun ReplyCard(card: Card, env: CardEnv, latencyMs: Long? = null) {
     }
 }
 
-/** A line of the conversation, money words underlined in haldi as the server marked them. */
+/** A line of the conversation, money words marked in haldi as the server marked them; Birbal's own lines in a haldi bubble. */
 @Composable
 fun TranscriptLine(line: Line, interim: Boolean = false) {
+    if (line.kind == Line.Kind.BIRBAL) {
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(fontFamily = Birbal.mono, fontStyle = FontStyle.Normal, fontSize = 11.sp, letterSpacing = 2.sp, color = Birbal.ledger)) { append("BIRBAL  ") }
+            append(line.text)
+        }, style = Birbal.said.copy(fontSize = 18.sp, lineHeight = 23.sp),
+            modifier = Modifier.fillMaxWidth().background(Birbal.haldi.copy(alpha = 0.15f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
+        return
+    }
     val marks = line.highlights
     val text = buildAnnotatedString {
-        if (line.speaker.isNotEmpty()) withStyle(SpanStyle(fontFamily = Birbal.mono, fontSize = 11.sp, color = Birbal.inkSoft)) { append(line.speaker.uppercase() + "  ") }
+        if (line.speaker.isNotEmpty()) withStyle(SpanStyle(fontFamily = Birbal.mono, fontSize = 11.sp, letterSpacing = 2.sp, color = Birbal.inkSoft)) { append(line.speaker.uppercase() + "  ") }
         Regex("\\s+|\\S+").findAll(line.text).forEach { m ->
             val part = m.value
             val n = normWord(part)
             val hit = part.isNotBlank() && n.isNotEmpty() && (n in marks || (n.contains('%') && n.replace("%", "") in marks))
-            if (hit) withStyle(SpanStyle(background = Birbal.haldi.copy(alpha = 0.45f))) { append(part) } else append(part)
+            if (hit) withStyle(SpanStyle(background = Birbal.haldi.copy(alpha = 0.35f))) { append(part) } else append(part)
         }
     }
-    val style = if (line.kind == Line.Kind.BIRBAL) Birbal.text.copy(fontWeight = FontWeight.SemiBold)
-    else Birbal.said.copy(color = if (interim) Birbal.inkSoft else Birbal.ink)
-    Text(text, style = style)
+    Text(text, style = Birbal.text.copy(lineHeight = 24.sp, color = if (interim) Birbal.inkSoft else Birbal.ink))
 }
 
 private fun splitFigure(headline: String): Pair<String, String> {
@@ -112,14 +126,14 @@ private fun splitFigure(headline: String): Pair<String, String> {
 @Composable
 fun WhisperCard(w: JSONObject, env: CardEnv, latencyMs: Long?) {
     val (figure, unit) = splitFigure(w.optString("headline"))
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Birbal.card)) {
+    Column(Modifier.fillMaxWidth().edge(22.dp, Birbal.ledger, 4.dp).clip(RoundedCornerShape(22.dp)).background(Birbal.card)) {
         Column(Modifier.fillMaxWidth().background(Birbal.sindoor).padding(20.dp)) {
             Text(env.t("heardLabel").uppercase(), style = Birbal.label.copy(color = Birbal.paper.copy(alpha = 0.8f)))
             w.optString("heard").takeIf { it.isNotEmpty() }?.let {
                 Text("“$it.”", style = Birbal.said.copy(color = Birbal.paper.copy(alpha = 0.9f)), modifier = Modifier.padding(top = 6.dp))
             }
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 8.dp)) {
-                Text(figure, style = TextStyle(fontFamily = Birbal.poster, fontSize = 72.sp, lineHeight = 70.sp, color = Birbal.paper))
+                Text(figure, style = TextStyle(fontFamily = Birbal.poster, fontSize = 84.sp, lineHeight = 80.sp, color = Birbal.paper))
                 if (unit.isNotEmpty()) Text(" $unit.", style = Birbal.said.copy(color = Birbal.paper, fontSize = 22.sp), modifier = Modifier.padding(bottom = 10.dp))
             }
         }
@@ -164,7 +178,7 @@ fun QuestionCard(w: JSONObject, env: CardEnv) {
     val parts = headline.split(Regex(":\\s*"), limit = 2)
     val cue = if (parts.size == 2) parts[0] else env.t("askLabel")
     val question = if (parts.size == 2) parts[1] else headline
-    Column(Modifier.fillMaxWidth().pinned(shadow = Color(0xFFE8D3A0)).background(Birbal.haldiSoft, RoundedCornerShape(18.dp)).padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().haldiCard().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(20.dp).background(Birbal.haldi, CircleShape), contentAlignment = Alignment.Center) {
                 Text("?", style = TextStyle(fontFamily = Birbal.poster, fontSize = 12.sp, color = Birbal.ink))
@@ -275,8 +289,9 @@ private fun Figure(label: String, value: String, colour: Color, modifier: Modifi
 
 @Composable
 private fun Stamp(label: String, colour: Color = Birbal.bank) {
-    Text(label.uppercase(), style = Birbal.label.copy(color = colour, fontSize = 12.sp),
-        modifier = Modifier.border(2.dp, colour.copy(alpha = 0.4f), RoundedCornerShape(6.dp)).background(colour.copy(alpha = 0.08f)).padding(horizontal = 10.dp, vertical = 4.dp))
+    Text("✓ $label", style = Birbal.strong.copy(fontSize = 13.sp, color = colour),
+        modifier = Modifier.clip(CircleShape).background(colour.copy(alpha = 0.1f)).border(1.dp, colour.copy(alpha = 0.3f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp))
 }
 
 /** A read-back waiting for the three taps, or a saved receipt with its signing state and links. */
@@ -285,9 +300,16 @@ private fun Stamp(label: String, colour: Color = Birbal.bank) {
 fun ReceiptCard(r: JSONObject, env: CardEnv, saved: Boolean = false, note: String? = null, sign: Pair<String, Long>? = null) {
     val uri = LocalUriHandler.current
     Column(Modifier.fillMaxWidth().pinned()) {
-        Row(Modifier.fillMaxWidth().background(Birbal.paper.copy(alpha = 0.7f)).padding(horizontal = 20.dp, vertical = 12.dp),
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(Birbal.paper.copy(alpha = 0.7f))
+            .drawBehind { drawLine(Birbal.rule, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1f) }
+            .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(env.t("receipt").uppercase(), style = TextStyle(fontFamily = Birbal.poster, fontSize = 24.sp, color = Birbal.ink))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(32.dp).background(Birbal.ink, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.receipt, null, tint = Birbal.paper, modifier = Modifier.size(16.dp))
+                }
+                Text(env.t("receipt").uppercase(), style = TextStyle(fontFamily = Birbal.poster, fontSize = 24.sp, color = Birbal.ink))
+            }
             if (saved) Text(r.optString("date_text"), style = Birbal.label.copy(color = Birbal.ink))
         }
         Column(Modifier.padding(20.dp)) {
@@ -353,7 +375,7 @@ private fun qrBitmap(text: String): Bitmap {
     return bmp
 }
 
-/** Three taps within 1.5 s of each other on one button: the borrower's final yes. */
+/** Three taps within 1.5 s of each other on one button: the borrower's final yes. Three dots fill in. */
 @Composable
 fun TripleTap(label: String, aria: String, countWord: String, enabled: Boolean, onConfirm: () -> Unit) {
     var count by remember { mutableIntStateOf(0) }
@@ -364,37 +386,27 @@ fun TripleTap(label: String, aria: String, countWord: String, enabled: Boolean, 
             count = 0
         }
     }
-    Button(
-        onClick = {
-            val now = System.currentTimeMillis()
-            count = if (now - last <= 1500) count + 1 else 1
-            last = now
-            if (count >= 3) {
-                count = 0
-                onConfirm()
+    Column(
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).clip(RoundedCornerShape(28.dp)).background(Birbal.ink)
+            .clickable(enabled = enabled, role = Role.Button) {
+                val now = System.currentTimeMillis()
+                count = if (now - last <= 1500) count + 1 else 1
+                last = now
+                if (count >= 3) {
+                    count = 0
+                    onConfirm()
+                }
             }
-        },
-        enabled = enabled,
-        colors = ButtonDefaults.buttonColors(containerColor = Birbal.bank, contentColor = Birbal.paper),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().height(64.dp).semantics { contentDescription = aria },
+            .semantics { contentDescription = aria; stateDescription = if (count > 0) "$count / 3 $countWord" else "" }
+            .heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(if (count > 0) "$label  ·  $count/3 $countWord" else label, style = Birbal.text.copy(color = Birbal.paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp))
-    }
-}
-
-@Composable
-fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(onClick, modifier.height(48.dp), enabled = enabled, shape = RoundedCornerShape(24.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Birbal.ink, contentColor = Birbal.paper)) {
-        Text(text, style = Birbal.text.copy(color = Birbal.paper, fontWeight = FontWeight.SemiBold, fontSize = 15.sp))
-    }
-}
-
-@Composable
-fun QuietButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick, modifier.height(48.dp), enabled = enabled, shape = RoundedCornerShape(24.dp)) {
-        Text(text, style = Birbal.text.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp))
+        Text(label, style = Birbal.strong.copy(fontSize = 16.sp, color = Birbal.paper, textAlign = TextAlign.Center))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(3) { i ->
+                Box(Modifier.size(12.dp).border(2.dp, Birbal.haldi, CircleShape).background(if (i < count) Birbal.haldi else Color.Transparent, CircleShape))
+            }
+        }
     }
 }
 

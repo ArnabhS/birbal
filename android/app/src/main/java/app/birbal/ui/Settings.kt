@@ -23,6 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,10 +61,13 @@ fun SettingsSheet(vm: BirbalViewModel, onClose: () -> Unit) {
     val s = vm.strings
     val ui = vm.ui
     LaunchedEffect(Unit) { vm.refreshConfig() }
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = Birbal.paper) {
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = Birbal.card, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(s.t(ui, "detailsTitle").uppercase(), style = TextStyle(fontFamily = Birbal.poster, fontSize = 26.sp, color = Birbal.ink))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(s.t(ui, "detailsTitle").uppercase(), style = Birbal.poster(26), modifier = Modifier.weight(1f))
+                QuietButton(s.t(ui, "close"), onClick = onClose)
+            }
 
             // --- the server ---
             var address by remember { mutableStateOf(vm.server.base) }
@@ -145,8 +151,9 @@ private fun MediaKey.label() = name.lowercase().replace('_', ' ')
 
 @Composable
 private fun Detail(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label.uppercase(), style = Birbal.label)
-        Text(value, style = Birbal.text.copy(fontSize = 14.sp), modifier = Modifier.padding(start = 12.dp))
+    Row(Modifier.fillMaxWidth().drawBehind { drawLine(Birbal.rule.copy(alpha = 0.7f), Offset(0f, size.height), Offset(size.width, size.height), 1f) }
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label.uppercase(), style = Birbal.label, modifier = Modifier.width(120.dp))
+        Text(value, style = Birbal.strong, modifier = Modifier.padding(start = 8.dp).weight(1f))
     }
 }

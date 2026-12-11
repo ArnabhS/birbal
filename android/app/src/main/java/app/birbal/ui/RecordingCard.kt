@@ -35,35 +35,6 @@ import java.util.Locale
 
 private fun clock(seconds: Int) = "%d:%02d".format(seconds / 60, seconds % 60)
 
-/** "Record this deal": off by default, only with Scribe; a red mark and the time while it records. */
-@Composable
-fun RecordSwitch(vm: BirbalViewModel) {
-    val ui = vm.ui
-    val available = vm.scribeOn
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Birbal.card, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (vm.recordingLive) Box(Modifier.size(10.dp).background(Birbal.sindoor, CircleShape))
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (vm.recordingLive) "${RecordingText.t(ui, "recordingNow")} · ${clock(vm.recordingSeconds)}" else RecordingText.t(ui, "switch"),
-                style = Birbal.text.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (vm.recordingLive) Birbal.sindoor else Birbal.ink),
-            )
-            if (!available) Text(RecordingText.t(ui, "needsScribe"), style = Birbal.text.copy(fontSize = 13.sp, color = Birbal.inkSoft))
-        }
-        Switch(
-            checked = vm.recordOn || vm.recordingLive,
-            onCheckedChange = { vm.toggleRecord() },
-            enabled = available && !vm.callOn,
-            colors = SwitchDefaults.colors(checkedTrackColor = Birbal.sindoor),
-            modifier = Modifier.semantics { contentDescription = RecordingText.t(ui, "switch") },
-        )
-    }
-}
-
 /** The finished recording: on this phone only, until the person saves, shares or deletes it. */
 @Composable
 fun RecordingCard(vm: BirbalViewModel) {
