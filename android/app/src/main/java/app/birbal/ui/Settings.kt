@@ -78,7 +78,7 @@ fun SettingsSheet(vm: BirbalViewModel, onClose: () -> Unit) {
             val config = vm.config
             val provider = config?.optJSONObject("llm")?.text("provider").orEmpty()
             val cloudVoice = config?.optJSONObject("voice")?.optBoolean("elevenlabs") == true && !vm.voiceFailed
-            Detail(s.t(ui, "speechLabel"), Txt.speechAndroid)
+            Detail(s.t(ui, "speechLabel"), if (vm.scribeOn) s.t(ui, "speechScribeShort") else Txt.speechAndroid)
             Detail(s.t(ui, "voiceLabel"), if (cloudVoice) s.t(ui, "voiceElevenShort") else Txt.voicePhone)
             Detail(s.t(ui, "aiLabel"), provider.ifEmpty { s.t(ui, "aiOffShort") }.replaceFirstChar { it.uppercase() })
             Detail(s.t(ui, "searchLabel"), s.t(ui, if (config?.optJSONObject("search")?.optBoolean("enabled") == true) "searchOn" else "searchOff"))
@@ -96,6 +96,8 @@ fun SettingsSheet(vm: BirbalViewModel, onClose: () -> Unit) {
             }
             Text(Txt.earbudNote, style = Birbal.text.copy(fontSize = 13.sp, color = Birbal.inkSoft))
             Detail(s.t(ui, "earbudLastKey"), vm.earbudLastKey?.label() ?: s.t(ui, "earbudNoKey"))
+            // Where that key came from: to tell real earbud taps from keys another app sent.
+            vm.earbudLastSource?.let { Text(it, style = Birbal.label.copy(fontSize = 10.sp, letterSpacing = 0.sp)) }
             Detail(s.t(ui, "earbudMapping"), "${vm.earbudKeys.first?.label() ?: "—"} / ${vm.earbudKeys.second?.label() ?: "—"}")
             if (vm.earbudArmed) {
                 var learnNote by remember { mutableStateOf<String?>(null) }

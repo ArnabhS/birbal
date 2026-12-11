@@ -23,8 +23,16 @@ bundled JDK: `/Applications/Android Studio.app/Contents/jbr/Contents/Home`). Uni
 
 - **Live coach, My deals, Demo**: the same three screens as the web app, the same cards (whisper, question,
   calculation, the AI's streamed answer, the receipt with three taps and the lender's QR, balance, mismatch).
-- **Speech**: Android's own speech recognition, in the language picked (Auto listens as Hindi, like the web's
-  browser speech). Phrases go through the same debouncer as the web (`PhraseDebouncer`, a port of `debounce.js`).
+- **Speech**: the same engines as the web, in the same order. **ElevenLabs Scribe** when the server has an
+  ElevenLabs key with Speech to Text access: the app gets a single-use token from the server's `/api/scribe-token`
+  and streams the microphone (16 kHz, only while someone is talking) straight to ElevenLabs. Scribe detects the
+  language itself, so Auto really is automatic. If Scribe fails (no access, out of credits, unreachable), the app
+  moves to **Android's own speech recognition** and keeps listening. Android's recognizer listens in the language
+  picked. In Auto it starts in the phone's own language (a Bengali phone listens in Bengali, an English one in
+  Hinglish), then follows the language Birbal last heard. Google's online recognizer hears one language per
+  phrase, so without Scribe, Auto can't switch from Hindi to Bengali mid-deal by itself: pick Bengali for a
+  Bengali deal. Phrases go through the same debouncer as the web (`PhraseDebouncer`, a port of `debounce.js`);
+  Scribe's phrase detection is `PhraseDetector`, a port of `mic.js`.
 - **Voice**: the ElevenLabs voice from the server's `/api/tts` when the server has that key, else the phone's voice.
 - **Earbuds** (settings → Earbuds): Android media buttons through a media session. Double tap (next track) starts or
   stops listening; triple tap (previous track) confirms an open receipt read-back, with the web's rules
@@ -35,7 +43,8 @@ bundled JDK: `/Applications/Android Studio.app/Contents/jbr/Contents/Home`). Uni
 
 ## Privacy
 
-Android's speech recognition (usually Google's) turns what it hears into text; Birbal never saves audio. The text
+With an ElevenLabs key on the server, speech goes to ElevenLabs Scribe to be turned into text; otherwise
+Android's speech recognition (usually Google's) does it. Either way Birbal never saves audio. The text
 goes to the Birbal server the app is connected to, and from there to the AI when the server has an AI key. The
 server's owner cookie is kept by the app (per server address), so My deals shows only this phone's deals. Earbud
 control plays a silent sound made in memory so Android sends the taps to Birbal; it records nothing.

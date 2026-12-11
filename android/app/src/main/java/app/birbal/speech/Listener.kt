@@ -23,13 +23,13 @@ class Listener(
     private val onFinal: (text: String, endedAt: Long) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onStarted: () -> Unit,
-    private val onFatal: (Reason) -> Unit,
-) {
-    enum class Reason { NO_SERVICE, NO_PERMISSION, KEEPS_FAILING }
+    private val onFatal: (SpeechFailure) -> Unit,
+) : SpeechEngine {
 
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var locale = "hi-IN"
+    private var extras: List<String> = emptyList() // other languages Auto may hear
     private var active = false
     private var paused = false
     private var failures = 0
@@ -39,19 +39,20 @@ class Listener(
 
     fun available(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
-    fun start(locale: String) {
+    override fun start(locale: String, extras: List<String>) {
         if (!available()) {
-            onFatal(Reason.NO_SERVICE)
+            onFatal(SpeechFailure.NO_SERVICE)
             return
         }
         this.locale = locale
+        this.extras = extras
         active = true
         paused = false
         failures = 0
         listen()
     }
 
-    fun stop() {
+    override fun stop() {
         active = false
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy()
@@ -59,8 +60,7 @@ class Listener(
         onLevel(0f)
     }
 
-    /** Birbal is speaking: stop hearing until [resume]. */
-    fun pause() {
+    override fun pause() {
         if (!active || paused) return
         paused = true
         main.removeCallbacksAndMessages(null)
@@ -68,15 +68,16 @@ class Listener(
         onLevel(0f)
     }
 
-    fun resume() {
+    override fun resume() {
         if (!active || !paused) return
         paused = false
         listen()
     }
 
-    fun setLocale(locale: String) {
-        if (locale == this.locale) return
+    override fun setLocale(locale: String, extras: List<String>) {
+        if (locale == this.locale && extras == this.extras) return
         this.locale = locale
+        this.extras = extras
         if (active && !paused) {
             recognizer?.cancel()
             listen()
@@ -95,7 +96,14 @@ class Listener(
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             // A deal is spoken slowly, with pauses: give a phrase time to finish.
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            // An Int: Google's service reads it with getIntExtra and ignores a Long.
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200)
+        if (extras.isNotEmpty()) {
+            // Auto: the other languages it may hear, for recognizers that read this extra.
+            // Google's online one listens in `locale` only; its language detection works only
+            // offline, and has no Bengali pack (seen on the emulator, 10 Dec 2026).
+            intent.putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", extras.toTypedArray())
+        }
         r.startListening(intent)
     }
 
@@ -126,7 +134,7 @@ class Listener(
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     stop()
-                    onFatal(Reason.NO_PERMISSION)
+                    onFatal(SpeechFailure.NO_PERMISSION)
                 }
                 // Nothing said in a while, or nothing understood: just listen again.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> again()
@@ -135,7 +143,7 @@ class Listener(
                     failures++
                     if (failures >= 5) {
                         stop()
-                        onFatal(Reason.KEEPS_FAILING)
+                        onFatal(SpeechFailure.KEEPS_FAILING)
                     } else {
                         recognizer?.destroy()
                         recognizer = null

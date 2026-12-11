@@ -15,6 +15,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
 
 /**
@@ -43,6 +45,10 @@ class Earbuds(
     var lastKey: MediaKey? = null
         private set
 
+    /** Where the last key came from (diagnostic, see [KeySource]). */
+    var lastSource: KeySource? = null
+        private set
+
     var bindings: Map<MediaKey, Action> = loadBindings()
         private set
 
@@ -54,7 +60,9 @@ class Earbuds(
                 override fun onMediaButtonEvent(intent: Intent): Boolean {
                     val event = keyEvent(intent) ?: return false
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        keyFor(event.keyCode)?.let { main.post { deliver(it) } }
+                        val from = KeySource.of(event, sender())
+                        Log.i(TAG, from.logLine(event.keyCode))
+                        keyFor(event.keyCode)?.let { main.post { deliver(it, from) } }
                     }
                     return true
                 }
@@ -123,8 +131,13 @@ class Earbuds(
         main.postDelayed({ gen.release() }, 600)
     }
 
-    private fun deliver(key: MediaKey) {
+    /** The app that sent this key to our session (Android 9+), e.g. the Bluetooth stack or another app. */
+    private fun sender(): String? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { session?.currentControllerInfo?.packageName }.getOrNull() else null
+
+    private fun deliver(key: MediaKey, from: KeySource) {
         lastKey = key
+        lastSource = from
         val learn = learning
         if (learn != null) learn(key) else onKey(key)
         onChange()
@@ -210,3 +223,49 @@ class Earbuds(
         prefs.edit().putString("earbud.start", startKey()?.name).putString("earbud.confirm", confirmKey()?.name).apply()
     }
 }
+
+/**
+ * Where a media key came from. Diagnostic for now: any app on the phone can send media keys
+ * without a permission, so before the earbuds' triple tap may sign a receipt we need to know
+ * whether real earbud taps can be told apart from keys another app sent. Never audio.
+ */
+data class KeySource(
+    val sender: String?,      // the app that dispatched it to our session (Android 9+)
+    val deviceId: Int,        // -1 (KeyCharacterMap.VIRTUAL_KEYBOARD) for keys made in software
+    val deviceName: String?,  // shown on screen only, never logged (it can hold a person's name)
+    val virtual: Boolean?,
+    val external: Boolean?,
+    val source: Int,
+    val flags: Int,
+) {
+    /** For the settings screen. */
+    fun summary(): String = listOfNotNull(
+        sender?.let { "from $it" },
+        "device $deviceId" + (deviceName?.let { " ($it)" } ?: ""),
+        virtual?.let { if (it) "virtual" else "hardware" },
+        external?.let { if (it) "external" else "built-in" },
+        "source 0x${source.toString(16)}",
+        "flags 0x${flags.toString(16)}",
+    ).joinToString(" · ")
+
+    /** For logcat: no device name. */
+    fun logLine(keyCode: Int): String =
+        "media key $keyCode sender=$sender device=$deviceId virtual=$virtual external=$external source=0x${source.toString(16)} flags=0x${flags.toString(16)}"
+
+    companion object {
+        fun of(event: KeyEvent, sender: String?): KeySource {
+            val device = InputDevice.getDevice(event.deviceId)
+            return KeySource(
+                sender = sender,
+                deviceId = event.deviceId,
+                deviceName = device?.name,
+                virtual = device?.isVirtual,
+                external = if (device != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) device.isExternal else null,
+                source = event.source,
+                flags = event.flags,
+            )
+        }
+    }
+}
+
+private const val TAG = "BirbalEarbud"

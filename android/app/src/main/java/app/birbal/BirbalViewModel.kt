@@ -3,6 +3,7 @@ package app.birbal
 import android.app.Application
 import android.content.Context
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -22,8 +23,14 @@ import app.birbal.earbud.decide
 import app.birbal.earbud.settle
 import app.birbal.net.LiveSocket
 import app.birbal.net.Server
+import app.birbal.speech.AutoLanguage
+import app.birbal.speech.AudioRecordMic
 import app.birbal.speech.Listener
+import app.birbal.speech.OkHttpScribeConnector
 import app.birbal.speech.PhraseDebouncer
+import app.birbal.speech.ScribeListener
+import app.birbal.speech.SpeechEngine
+import app.birbal.speech.SpeechFailure
 import app.birbal.speech.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -67,7 +74,10 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     var lang by mutableStateOf(prefs.getString("lang", null) ?: "auto"); private set
     var heardLang by mutableStateOf<String?>(null); private set
-    val ui: String get() = if (lang == "auto") heardLang ?: "hi-Latn" else lang
+    /** The phone's own language: where Auto starts until a phrase is heard. */
+    private val deviceLang = AutoLanguage.deviceLanguage(
+        LocaleList.getDefault().let { list -> (0 until list.size()).map { list[it].toLanguageTag() } }, strings.languages)
+    val ui: String get() = if (lang == "auto") heardLang ?: deviceLang else lang
     var config by mutableStateOf<JSONObject?>(null); private set
     var connected by mutableStateOf(false); private set
     var listening by mutableStateOf(false); private set
@@ -94,6 +104,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     var earbudArmed by mutableStateOf(false); private set
     var earbudLearning by mutableStateOf(false); private set
     var earbudLastKey by mutableStateOf<MediaKey?>(null); private set
+    var earbudLastSource by mutableStateOf<String?>(null); private set
     var earbudKeys by mutableStateOf<Pair<MediaKey?, MediaKey?>>(null to null); private set
     var earbudMic by mutableStateOf(false); private set
 
@@ -132,16 +143,49 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         now = { SystemClock.elapsedRealtime() },
     )
 
-    private val listener = Listener(app,
+    /** Scribe failed this session (no Speech to Text access, out of credits): Android's recognizer from now on. */
+    var scribeFailed by mutableStateOf(false); private set
+
+    /** ElevenLabs Scribe when the server has that key (it detects the language), else Android's own recognizer. */
+    val scribeOn: Boolean get() = config?.optJSONObject("speech")?.optBoolean("elevenlabs") == true && !scribeFailed
+
+    private fun onSpeechFailed(reason: SpeechFailure) {
+        if (reason == SpeechFailure.CLOUD_FAILED) {
+            scribeFailed = true
+            if (listening) {
+                // Like the web: move to the next engine and keep listening.
+                engine = androidListener
+                val (primary, extras) = recognizerLocales()
+                androidListener.start(primary, extras)
+            }
+            return
+        }
+        listening = false
+        earbudState = settle(earbudState)
+        notice = strings.t(ui, if (reason == SpeechFailure.NO_PERMISSION) "micBlocked" else "noSpeech")
+    }
+
+    private val androidListener = Listener(app,
         onInterim = ::onInterim,
         onFinal = { text, endedAt -> held.final(text, endedAt) },
         onLevel = { level = it },
         onStarted = { earbudState = settle(earbudState) },
-        onFatal = { reason ->
-            listening = false
-            earbudState = settle(earbudState)
-            notice = strings.t(ui, if (reason == Listener.Reason.NO_PERMISSION) "micBlocked" else "noSpeech")
-        })
+        onFatal = ::onSpeechFailed)
+
+    private val scribe = ScribeListener(
+        connector = OkHttpScribeConnector(server, viewModelScope, main),
+        mic = AudioRecordMic(main) { AudioRecordMic.sourceFor(earbudMic) },
+        onInterim = ::onInterim,
+        onFinal = { text, endedAt -> held.final(text, endedAt) },
+        onLevel = { level = it },
+        onStarted = { earbudState = settle(earbudState) },
+        onFatal = ::onSpeechFailed,
+        timers = { ms, block -> val r = Runnable(block); main.postDelayed(r, ms); { main.removeCallbacks(r) } },
+        now = { SystemClock.elapsedRealtime() },
+    )
+
+    /** The engine listening now (chosen when listening starts). */
+    private var engine: SpeechEngine = androidListener
 
     private val earbuds = Earbuds(app, prefs, onKey = ::onEarbudKey, onChange = ::syncEarbuds)
 
@@ -270,7 +314,10 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         val asking = msg.optString("confidence") == "ask"
         if (!asking) pending.remove(id)
         working = false
-        msg.optString("lang").takeIf { it.isNotEmpty() && lang == "auto" }?.let { heardLang = it }
+        msg.optString("lang").takeIf { it.isNotEmpty() && lang == "auto" && it != heardLang }?.let {
+            heardLang = it
+            listenFor() // Auto: listen next for the language just heard first
+        }
         msg.optJSONObject("deal")?.let { deal = it }
         msg.optString("transcript").takeIf { it.isNotEmpty() }?.let { said ->
             val who = when (p?.speaker) {
@@ -384,13 +431,13 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun speakInTurn(text: String, langCode: String, speakId: String?): Long? = speech.withLock {
         speakingCount++
         speaking = true
-        listener.pause() // don't transcribe our own whisper
+        engine.pause() // don't transcribe our own whisper
         try {
             speakNow(text, langCode, speakId)
         } finally {
             speakingCount--
             if (speakingCount <= 0) speaking = false
-            listener.resume()
+            engine.resume()
         }
     }
 
@@ -437,14 +484,24 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             stopDemo()
             notice = null
             listening = true
-            listener.start(strings.language(lang).locale)
+            engine = if (scribeOn) scribe else androidListener
+            val (primary, extras) = recognizerLocales()
+            engine.start(primary, extras)
         }
+    }
+
+    private fun recognizerLocales() =
+        AutoLanguage.recognizerLocales(lang, heardLang, deviceLang) { strings.language(it).locale }
+
+    private fun listenFor() {
+        val (primary, extras) = recognizerLocales()
+        engine.setLocale(primary, extras)
     }
 
     fun stopListening() {
         if (!listening) return
         held.flush()
-        listener.stop()
+        engine.stop()
         listening = false
         interim = null
         earbudState = settle(earbudState)
@@ -454,7 +511,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         lang = code
         prefs.edit().putString("lang", code).apply()
         if (code != "auto") heardLang = null
-        listener.setLocale(strings.language(code).locale)
+        listenFor()
         send(JSONObject().put("type", "lang").put("lang", code))
     }
 
@@ -575,6 +632,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         earbudArmed = earbuds.armed
         earbudLearning = earbuds.isLearning
         earbudLastKey = earbuds.lastKey
+        earbudLastSource = earbuds.lastSource?.summary()
         earbudKeys = earbuds.startKey() to earbuds.confirmKey()
     }
 
@@ -609,7 +667,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         stopDemo()
-        listener.stop()
+        engine.stop()
         earbuds.disarm()
         socket.close()
         voice.shutdown()
