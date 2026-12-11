@@ -47,7 +47,9 @@ private object Txt {
     const val earbudMicNote = "Earbuds switch to call mode for this: their sound gets thinner, and some send taps as call keys. The phone's own microphone usually hears the other person better."
     const val earbudMicNone = "No Bluetooth headset with a microphone is connected."
     const val earbudNote = "Double tap: start or stop listening. Triple tap: confirm a receipt that is being read back. Works while Birbal is open; the screen stays on while listening. Birbal plays a silent sound so Android sends the earbuds' taps here; it records nothing."
-    const val privacy = "Where speech goes: Android's speech recognition (usually Google's) turns what it hears into text. Birbal never saves audio. The text goes to the Birbal server above; with an AI key set there, it also goes to the AI."
+    const val recordingLabel = "Recording"
+    const val recordingValue = "On this phone only, when you switch it on"
+    const val privacy = "Where speech goes: ElevenLabs Scribe (when the server has its key) or Android's speech recognition (usually Google's) turns what it hears into text. The server never gets audio. A deal recording stays on this phone until you save, share or delete it; the server keeps only its fingerprint. The text goes to the Birbal server above; with an AI key set there, it also goes to the AI."
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +83,7 @@ fun SettingsSheet(vm: BirbalViewModel, onClose: () -> Unit) {
             Detail(s.t(ui, "speechLabel"), if (vm.scribeOn) s.t(ui, "speechScribeShort") else Txt.speechAndroid)
             Detail(s.t(ui, "voiceLabel"), if (cloudVoice) s.t(ui, "voiceElevenShort") else Txt.voicePhone)
             Detail(s.t(ui, "aiLabel"), provider.ifEmpty { s.t(ui, "aiOffShort") }.replaceFirstChar { it.uppercase() })
+            Detail(Txt.recordingLabel, Txt.recordingValue)
             Detail(s.t(ui, "searchLabel"), s.t(ui, if (config?.optJSONObject("search")?.optBoolean("enabled") == true) "searchOn" else "searchOff"))
             vm.latencyMs?.let { Detail(s.t(ui, "speedLabel"), duration(it)) }
             Text(s.t(ui, "keysHint"), style = Birbal.text.copy(fontSize = 13.sp, color = Birbal.inkSoft))

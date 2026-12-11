@@ -38,6 +38,15 @@ bundled JDK: `/Applications/Android Studio.app/Contents/jbr/Contents/Home`). Uni
   stops listening; triple tap (previous track) confirms an open receipt read-back, with the web's rules
   (`EarbudRules`, a port of `earbud_core.js`). Brands map taps differently, so both gestures can be learned.
   Optionally listen through the earbuds' own microphone (they switch to call mode for that).
+- **Record this deal** (the switch above the listen dock; needs Scribe): Birbal says it is recording, then keeps
+  the conversation in the phone's memory (AAC, 16 kHz mono, at most an hour). When listening stops, a card offers
+  **Save to phone** (Android's file picker), **Share** (WhatsApp and others; share as a document so the file stays
+  the same) and **Delete**. New deal asks before dropping an unsaved recording. Only the recording's SHA-256
+  and length go to the server, with the deal; My deals has **Check a recording**, which hashes a file you pick
+  and says whether it matches.
+- **Screen off**: while Scribe is listening, a foreground service (a "Sun raha hoon…" notification with a Stop
+  button) keeps the microphone on when the screen is off or Birbal is in the background. Android's own
+  recognizer can't run in the background, so without Scribe, leaving the app stops listening.
 - **Strings**: the web app's `i18n.js`, copied by `node android/scripts/sync_i18n.mjs` into `app/src/main/assets/i18n.json`.
   Run it after changing UI strings in the web app.
 
@@ -49,10 +58,19 @@ goes to the Birbal server the app is connected to, and from there to the AI when
 server's owner cookie is kept by the app (per server address), so My deals shows only this phone's deals. Earbud
 control plays a silent sound made in memory so Android sends the taps to Birbal; it records nothing.
 
+A deal recording is made only when you switch it on, and stays on the phone: it is held in memory until you
+save, share or delete it, and the server gets only its fingerprint (SHA-256) and length. Scribe still hears the
+same speech to turn it into text. A shared copy is written to the app's cache and removed on New deal and at the
+next start. The fingerprint shows a file is unchanged; it is not legal proof.
+
+**Permissions**: microphone (asked when you first listen), notifications (asked once after the microphone, for
+the listening notification), foreground service of type microphone (screen-off listening with Scribe), Bluetooth
+connect (earbud microphone), internet.
+
 ## Limits of this first version
 
-- Works while Birbal is open: the screen stays on while listening or with earbud control on. Android gives a
-  background app no microphone; a foreground service would lift that.
+- Without Scribe, works only while Birbal is open (the screen stays on while listening): Android's recognizer
+  doesn't run in the background. With Scribe, listening continues with the screen off.
 - Android's recogniser restarts between phrases; some phones beep each time.
 - Settings-only labels (server address, earbud microphone) are English for now.
 - Phone calls (Bolna / Twilio) are not started from the app; a call started from the web locks the app's screen the same way.
