@@ -26,7 +26,11 @@ CREATE TABLE IF NOT EXISTS deals (
     counterparty TEXT NOT NULL DEFAULT '',
     lang TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open'          -- open | closed
+    status TEXT NOT NULL DEFAULT 'open',         -- open | closed
+    -- The deal's recording stays on the person's phone; only its SHA-256 is kept, set once.
+    recording_sha256 TEXT NOT NULL DEFAULT '',
+    recording_seconds INTEGER NOT NULL DEFAULT 0,
+    recording_added_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS deals_owner ON deals(owner);
 CREATE TABLE IF NOT EXISTS receipts (
@@ -134,6 +138,11 @@ _RECEIPT_MIGRATIONS = (
     ("fp_salt", "TEXT NOT NULL DEFAULT ''"),
 )
 _SIGNATURE_MIGRATIONS = (("lang", "TEXT NOT NULL DEFAULT ''"),)
+_DEAL_MIGRATIONS = (
+    ("recording_sha256", "TEXT NOT NULL DEFAULT ''"),
+    ("recording_seconds", "INTEGER NOT NULL DEFAULT 0"),
+    ("recording_added_at", "TEXT NOT NULL DEFAULT ''"),
+)
 
 
 class Store:
@@ -146,7 +155,8 @@ class Store:
         self.lock = threading.Lock()
         with self.lock:
             for table, migrations in (("receipts", _RECEIPT_MIGRATIONS),
-                                      ("signatures", _SIGNATURE_MIGRATIONS)):
+                                      ("signatures", _SIGNATURE_MIGRATIONS),
+                                      ("deals", _DEAL_MIGRATIONS)):
                 have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
                 if have:  # an existing database: add what it lacks before the schema runs
                     for name, decl in migrations:
@@ -170,6 +180,17 @@ class Store:
                 "SELECT * FROM deals WHERE id = ? AND owner = ?", (deal_id, owner)
             ).fetchone()
         return dict(row) if row else None
+
+    def set_recording(self, owner: str, deal_id: int, sha256: str, seconds: int) -> bool:
+        """Keep the fingerprint of the deal's recording (the audio stays on the person's phone).
+        Set once: False when the deal isn't this owner's or already has one, so it can't be swapped."""
+        with self.lock, self.conn:
+            cur = self.conn.execute(
+                "UPDATE deals SET recording_sha256 = ?, recording_seconds = ?, recording_added_at = ?"
+                " WHERE id = ? AND owner = ? AND recording_sha256 = ''",
+                (sha256, int(seconds), now_iso(), deal_id, owner),
+            )
+            return cur.rowcount == 1
 
     def deals(self, owner: str) -> list[dict]:
         with self.lock:

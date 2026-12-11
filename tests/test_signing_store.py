@@ -208,3 +208,34 @@ def test_save_user_signed_records_keypad_method(fresh_store):
     assert fresh_store.signatures(r["id"])[0]["method"] == "keypad"
     with pytest.raises(ValueError):
         fresh_store.save_user_signed(deal, TERMS, "y", "hi-Latn", salt=store_mod.new_fp_salt(), method="voice")
+
+
+# --- the deal's recording fingerprint (the audio stays on the person's phone) -----------------
+
+def test_recording_fingerprint_set_once(fresh_store):
+    deal = fresh_store.create_deal("o1", "Ramesh", "hi-Latn")
+    fp = "a" * 64
+    assert fresh_store.set_recording("o1", deal, fp, 600) is True
+    assert fresh_store.set_recording("o1", deal, "b" * 64, 700) is False  # never replaced
+    row = fresh_store.deal("o1", deal)
+    assert (row["recording_sha256"], row["recording_seconds"]) == (fp, 600)
+    assert row["recording_added_at"]
+
+
+def test_recording_fingerprint_only_for_the_owner(fresh_store):
+    deal = fresh_store.create_deal("o1", "Ramesh", "hi-Latn")
+    assert fresh_store.set_recording("o2", deal, "a" * 64, 60) is False
+    assert fresh_store.deal("o1", deal)["recording_sha256"] == ""
+
+
+def test_old_database_gets_recording_columns(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(OLD_SCHEMA)
+    conn.execute("INSERT INTO deals (owner, lang, created_at) VALUES ('o', 'en', 't')")
+    conn.commit()
+    conn.close()
+    s = store_mod.Store(path)
+    row = s.deal("o", 1)
+    assert (row["recording_sha256"], row["recording_seconds"], row["recording_added_at"]) == ("", 0, "")
+    assert s.set_recording("o", 1, "c" * 64, 5) is True
