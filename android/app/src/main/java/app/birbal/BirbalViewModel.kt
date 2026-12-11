@@ -228,7 +228,10 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     private val encodeThread = Executors.newSingleThreadExecutor { r -> Thread(r, "birbal-recording") }
     private val recorder = Recorder({ MediaCodecAac() }, encodeThread, { System.currentTimeMillis() },
-        onLimit = { main.post { endRecording(StopReason.LIMIT) } })
+        onLimit = { main.post { endRecording(StopReason.LIMIT) } },
+        onFailed = { main.post { endRecording(StopReason.ENCODER_FAILED) } })
+    /** Listening stopped and the last chunks are still being encoded: New deal must ask first. */
+    private var recordingFinishing = false
     private val recordingFlow = RecordingFlow()
 
     /** The engine listening now (chosen when listening starts). */
@@ -335,7 +338,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             }
             type == "highlight" -> interim?.let { interim = it.copy(highlights = msg.optJSONArray("highlights").strings()) }
             type == "result" -> onResult(msg)
-            type == "recording" -> recordingFlow.onReply(msg.optString("status"))?.let { recordingStatus = it }
+            type == "recording" -> recordingFlow.onReply(msg.optString("id"), msg.optString("status"))?.let { recordingStatus = it }
             type.startsWith("ask_") -> onAsk(msg)
         }
     }
@@ -611,13 +614,20 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         if (!recorder.active) return
         recordingLive = false
         recordOn = false
+        recordingFinishing = true
+        val dealAtStop = recordingFlow.deal
         recorder.stop(reason) { r ->
             main.post {
-                if (r == null) return@post
+                recordingFinishing = false
+                if (r == null) {
+                    if (reason == StopReason.ENCODER_FAILED) notice = RecordingText.t(ui, "reasonEncoder")
+                    return@post
+                }
+                // Null when New deal dropped it while it was finishing: it belongs to that deal.
+                val msg = recordingFlow.onRecorded(r, dealAtStop) ?: return@post
                 recording = r
                 recordingKept = false
                 recordingStatus = null
-                val msg = recordingFlow.onRecorded(r)
                 if (connected) send(msg) // otherwise it goes on the next "ready"
             }
         }
@@ -651,7 +661,6 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             val dir = File(app.cacheDir, "share").apply { mkdirs() }
             val file = File(dir, recordingName(r)).apply { writeBytes(r.bytes) }
             val uri = FileProvider.getUriForFile(app, "app.birbal.share", file)
-            recordingKept = true
             Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/aac").putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
         }.getOrNull()
@@ -702,7 +711,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newDeal() {
         if (callOn) return
-        if (recordingLive || (recording != null && !recordingKept)) {
+        if (recordingLive || recordingFinishing || (recording != null && !recordingKept)) {
             confirmDropRecording = true // the person decides: an unsaved recording would be lost
             return
         }
@@ -725,8 +734,11 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         recording = null
         recordingKept = false
         recordingStatus = null
+        recordOn = false // each deal is recorded only when the person switches it on for that deal
         clearShared()
         held.cancel()
+        // Unanswered fingerprints go before the reset, so they land on the deal they were recorded in.
+        recordingFlow.onNewDeal().forEach(::send)
         send(JSONObject().put("type", "reset"))
         clearScreen()
     }

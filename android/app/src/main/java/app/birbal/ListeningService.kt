@@ -27,24 +27,17 @@ class ListeningService : Service() {
             onStopTapped?.invoke()
             return START_NOT_STICKY
         }
-        val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Birbal"
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, ListeningService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        NotificationManagerCompat.from(this).createNotificationChannel(
-            NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW).setName("Listening").build())
-        val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(text)
-            .setContentIntent(open)
-            .addAction(0, intent?.getStringExtra(EXTRA_STOP) ?: "Stop", stop)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
+        val notification = notification(this, intent?.getStringExtra(EXTRA_TEXT) ?: "Birbal",
+            intent?.getStringExtra(EXTRA_STOP) ?: "Stop")
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        val ok = runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) }.isSuccess
+        if (!ok) stopSelf() else running = true
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
     }
 
     companion object {
@@ -57,9 +50,35 @@ class ListeningService : Service() {
         /** Set by the view model: the notification's Stop ends listening. */
         var onStopTapped: (() -> Unit)? = null
 
-        /** Starts the service, or updates its notification when it is running. False if Android refused. */
+        /** The service is in the foreground now (main thread only). */
+        private var running = false
+
+        private fun notification(context: Context, text: String, stopLabel: String): android.app.Notification {
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+            val stop = PendingIntent.getService(context, 1, Intent(context, ListeningService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE)
+            NotificationManagerCompat.from(context).createNotificationChannel(
+                NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW).setName("Listening").build())
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle(text)
+                .setContentIntent(open)
+                .addAction(0, stopLabel, stop)
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+        }
+
+        /**
+         * Starts the service (only from the person's tap, with the app in front), or, when it is
+         * already running, just updates its notification: starting it again from the background
+         * (the hour cap with the screen off) is something Android may refuse. False if refused.
+         */
+        @android.annotation.SuppressLint("MissingPermission") // without the permission it just doesn't show
         fun show(context: Context, text: String, stopLabel: String): Boolean = runCatching {
-            ContextCompat.startForegroundService(context, Intent(context, ListeningService::class.java)
+            if (running) NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification(context, text, stopLabel))
+            else ContextCompat.startForegroundService(context, Intent(context, ListeningService::class.java)
                 .putExtra(EXTRA_TEXT, text).putExtra(EXTRA_STOP, stopLabel))
         }.isSuccess
 

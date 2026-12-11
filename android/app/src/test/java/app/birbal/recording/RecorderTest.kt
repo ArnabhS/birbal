@@ -24,6 +24,15 @@ class RecorderTest {
         fun runAll() { while (queue.isNotEmpty()) queue.removeFirst().run() }
     }
 
+    /** Encodes the first chunk, then throws, like a codec that stopped. */
+    private class BreakingEncoder : AudioEncoder {
+        var released = false
+        private var n = 0
+        override fun encode(pcm: ShortArray): ByteArray { if (++n == 2) error("codec stopped"); return byteArrayOf(1) }
+        override fun finish() = byteArrayOf(99)
+        override fun release() { released = true }
+    }
+
     private val worker = ManualExecutor()
     private var encoder = FakeEncoder()
     private var limits = 0
@@ -103,5 +112,37 @@ class RecorderTest {
 
     @Test fun sha256_of_abc() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha256Hex("abc".toByteArray()))
+    }
+
+    // --- an encoder that fails (no AAC encoder on the phone, or it breaks mid-way) ---
+
+    @Test fun encoder_that_cannot_start_reports_once_and_gives_no_recording() {
+        var failed = 0
+        val r = Recorder({ throw IllegalStateException("no encoder") }, worker, { 1000L }, {}, onFailed = { failed++ })
+        r.start()
+        r.onChunk(chunk(1)); r.onChunk(chunk(2))
+        worker.runAll() // must not throw on the worker thread: that would kill the app
+        assertEquals(1, failed)
+        var out: Recording? = null
+        var called = false
+        r.stop(StopReason.STOPPED) { out = it; called = true }
+        worker.runAll()
+        assertTrue(called)
+        assertNull(out)
+    }
+
+    @Test fun encoder_that_breaks_mid_way_reports_once_and_gives_no_recording() {
+        var failed = 0
+        val broken = BreakingEncoder()
+        val r = Recorder({ broken }, worker, { 1000L }, {}, onFailed = { failed++ })
+        r.start()
+        r.onChunk(chunk(1)); r.onChunk(chunk(2)); r.onChunk(chunk(3))
+        worker.runAll()
+        assertEquals(1, failed)
+        assertTrue(broken.released)
+        var out: Recording? = null
+        r.stop(StopReason.STOPPED) { out = it }
+        worker.runAll()
+        assertNull(out) // a file with a gap would still hash cleanly, so none is offered
     }
 }
