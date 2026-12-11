@@ -564,7 +564,7 @@ def test_usd_flow_end_to_end(fresh_store, with_search, monkeypatch):
                                 "expression": "usd * usd_to_inr",
                                 "inputs": {"usd": 1000000, "usd_to_inr": 84.21}, "sources": SRC},
                   call_id="call_2"),
-        AIMessage(content="never reached"),
+        AIMessage(content="That is {in_rupees} today."),
     ])
     monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
     first, answer = search_turns(session(), HEARD, fresh_store)
@@ -573,7 +573,46 @@ def test_usd_flow_end_to_end(fresh_store, with_search, monkeypatch):
     card, = end["cards"]
     assert card["figure"] == "₹8,42,10,000" and card["source"]["site"] == "example-fx.com"
     assert card["source"]["quote"] == QUOTE
-    assert end["text"] == ""
+    # After a search the card is a step, not the answer: the words still come, and only
+    # they are spoken (the card stays on screen with its source).
+    assert "8,42,10,000" in end["text"] and card["speak"] == ""
+
+
+def test_after_a_search_a_calculation_does_not_end_the_answer(fresh_store, with_search, monkeypatch):
+    # Seen live (10 Dec 2026): "should I take this deal?" searched, then the answer ran
+    # calculate and stopped at its card, so all the person heard was "interest calc: ...".
+    fake_search(monkeypatch, lambda q: [RESULT])
+    model = ScriptedModel(script=[
+        tool_call("web_search", {"query": "personal loan interest rate today"}),
+        tool_call("calculate", {"name": "interest", "label": "Interest", "unit": "rupees",
+                                "expression": "principal * 11 / 100", "inputs": {"principal": 30000}},
+                  call_id="call_2"),
+        AIMessage(content="Your rate is near what banks ask. The decision is yours."),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    sess = session(deal={"principal": 30000, "rate_value": 11, "rate_basis": "percent", "rate_period": "year"})
+    _, answer = search_turns(sess, "30000 at 11% a year, should I take this deal?", fresh_store)
+    end = answer[-1]
+    assert end["text"] == "Your rate is near what banks ask. The decision is yours."
+    assert [s["speak"] for s in answer if s["type"] == "ask_sentence"] == [
+        "Your rate is near what banks ask.", "The decision is yours."]
+    assert all(c.get("speak") == "" for c in end["cards"])
+
+
+def test_after_a_search_a_card_with_no_words_after_it_is_still_spoken(fresh_store, with_search, monkeypatch):
+    fake_search(monkeypatch, lambda q: [RESULT])
+    model = ScriptedModel(script=[
+        tool_call("web_search", {"query": "USD to INR exchange rate today"}),
+        tool_call("calculate", {"name": "in_rupees", "label": "In rupees", "unit": "rupees",
+                                "expression": "usd * usd_to_inr",
+                                "inputs": {"usd": 1000000, "usd_to_inr": 84.21}, "sources": SRC},
+                  call_id="call_2"),
+        AIMessage(content=""),
+    ])
+    monkeypatch.setattr(llm, "chat_models", lambda: [("groq", model)])
+    end = search_turns(session(), HEARD, fresh_store)[1][-1]
+    card, = end["cards"]
+    assert end["text"] == "" and card["speak"]
 
 
 def test_an_unused_snippet_number_is_stripped_from_the_answer(fresh_store, with_search, monkeypatch):

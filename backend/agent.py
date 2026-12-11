@@ -2349,10 +2349,11 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None),
                             start_search(session, text, query, log_id)
                         searches.clear()
                         # The model already spoke, or a card is on screen: anything it
-                        # writes after this tool would repeat it.
-                        muted = muted or bool(out.display.strip()) or bool(cards)
-                        if cards or "web_search" in tools_used:  # skip the model call that would follow
-                            break
+                        # writes after this tool would repeat it. After a search the card is
+                        # a step (a rate worked out), not the answer: the words still come.
+                        muted = muted or bool(out.display.strip()) or (bool(cards) and followup is None)
+                        if (cards and followup is None) or "web_search" in tools_used:
+                            break  # skip the model call that would follow
                     if meta.get("langgraph_node") != "agent" or not isinstance(chunk, AIMessageChunk):
                         continue
                     if not told_search and any(c.get("name") == "web_search" for c in chunk.tool_call_chunks or []):
@@ -2403,6 +2404,11 @@ async def stream_answer(session: dict, text: str, store, log_id=("-", None),
             caution_if_refused(session, text, cards)
         delta, sentences = out.finish()
         answer = out.display.strip() if _has_letter(out.display) else ""
+        if followup is not None and answer:
+            # The answer says it in words: the cards stay on screen, with their sources,
+            # but only the answer is spoken, once.
+            for key, card in cards.items():
+                cards[key] = {**card, "speak": ""}
         if followup is not None and not cards and not answer:
             # The person was told to wait for the search: they hear that no answer came, never
             # the rules' reading of their question (a "nahi" in it taken as a no to a read-back).
