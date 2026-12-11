@@ -23,10 +23,25 @@ class MainActivity : ComponentActivity() {
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val next = afterMic
         afterMic = null
-        if (granted) next?.invoke() else vm.micDenied()
+        if (granted) {
+            askNotificationsOnce()
+            next?.invoke()
+        } else vm.micDenied()
+    }
+
+    /** The listening notification (screen-off listening) needs this on Android 13+. Asked once, after
+     *  the mic, at a press on listen; without it listening still works and the notification is hidden. */
+    private fun askNotificationsOnce() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !prefs.getBoolean("askedNotifications", false) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedNotifications", true).apply()
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +49,10 @@ class MainActivity : ComponentActivity() {
         // Listening starts only from the user's press (or their earbuds' double tap once they
         // turned earbud control on); the permission is asked at that moment, never before.
         vm.requestMic = { granted ->
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) granted()
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                askNotificationsOnce()
+                granted()
+            }
             else {
                 afterMic = granted
                 askMic.launch(Manifest.permission.RECORD_AUDIO)
@@ -66,7 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // In the background Android gives the app no microphone: stop cleanly rather than fail.
-        if (!isChangingConfigurations) vm.stopListening()
+        // With Scribe, listening carries on through ListeningService; Android's recognizer stops cleanly.
+        if (!isChangingConfigurations) vm.onBackground()
     }
 }

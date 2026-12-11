@@ -157,10 +157,12 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
                 engine = androidListener
                 val (primary, extras) = recognizerLocales()
                 androidListener.start(primary, extras)
+                updateService()
             }
             return
         }
         listening = false
+        updateService()
         earbudState = settle(earbudState)
         notice = strings.t(ui, if (reason == SpeechFailure.NO_PERMISSION) "micBlocked" else "noSpeech")
     }
@@ -190,6 +192,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     private val earbuds = Earbuds(app, prefs, onKey = ::onEarbudKey, onChange = ::syncEarbuds)
 
     init {
+        ListeningService.onStopTapped = { stopListening() }
         syncEarbuds()
         connect()
     }
@@ -487,7 +490,24 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
             engine = if (scribeOn) scribe else androidListener
             val (primary, extras) = recognizerLocales()
             engine.start(primary, extras)
+            updateService()
         }
+    }
+
+    /**
+     * With Scribe the app's own mic does the listening, so a microphone service with a notification
+     * keeps it (and the recording) going with the screen off. Android's recognizer belongs to
+     * Google's service, which this can't keep alive: that path still stops in the background.
+     */
+    private fun updateService() {
+        val app = getApplication<Application>()
+        if (listening && engine === scribe) ListeningService.show(app, strings.t(ui, "listeningHint"), strings.t(ui, "stop"))
+        else ListeningService.stop(app)
+    }
+
+    /** The app left the screen: Scribe keeps listening through the service; Android's recognizer can't. */
+    fun onBackground() {
+        if (engine !== scribe) stopListening()
     }
 
     private fun recognizerLocales() =
@@ -503,6 +523,7 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
         held.flush()
         engine.stop()
         listening = false
+        updateService()
         interim = null
         earbudState = settle(earbudState)
     }
@@ -668,6 +689,8 @@ class BirbalViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         stopDemo()
         engine.stop()
+        ListeningService.onStopTapped = null
+        ListeningService.stop(getApplication())
         earbuds.disarm()
         socket.close()
         voice.shutdown()

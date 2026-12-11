@@ -1,5 +1,6 @@
 package app.birbal.speech
 
+import app.birbal.BuildConfig
 import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -46,7 +47,7 @@ class OkHttpScribeConnector(
             val token = body.optString("token")
             val wsUrl = body.optString("ws_url")
             val model = body.optString("model")
-            if (code != 200 || token.isEmpty() || !wsUrl.startsWith("wss://") || model.isEmpty()) {
+            if (code != 200 || token.isEmpty() || !secureOrLocalDebug(wsUrl) || model.isEmpty()) {
                 main.post { onError("token $code") }
                 return@launch
             }
@@ -56,6 +57,11 @@ class OkHttpScribeConnector(
             open(url, onOpen, onMessage, onClosed, onError)
         }
     }
+
+    /** ElevenLabs is always wss://. Debug builds also take a plain ws:// on this machine, so a fake
+     *  Scribe server can stand in for ElevenLabs on the emulator (no real key, no credits). */
+    private fun secureOrLocalDebug(url: String) = url.startsWith("wss://") ||
+        (BuildConfig.DEBUG && Regex("^ws://(localhost|127\\.0\\.0\\.1|10\\.0\\.2\\.2)(:\\d+)?/").containsMatchIn(url))
 
     private fun open(
         url: String,
