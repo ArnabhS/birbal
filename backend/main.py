@@ -1057,6 +1057,8 @@ def handle_and_save(session: dict, msg: dict) -> dict | None:
     never changes the deal (the call owns it): it gets a calm notice and nothing is saved."""
     if (msg.get("type") in CALL_LOCKED and session.get("channel") != "phone"
             and phone.calls.live(session["owner"])):
+        if msg.get("type") == "recording":  # answered as a recording, so the app stops resending it
+            return {"type": "recording", "id": msg.get("id"), "status": "refused"}
         return {"type": "result", "id": msg.get("id"), "transcript": "", "highlights": [],
                 "deal": public_deal(session.get("deal") or {}), "confidence": "call_on",
                 "whisper": whispers.compose_notice("call_on", session["lang"]), "timings": {}, "server_ms": 0}
@@ -1101,15 +1103,20 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 def recording_fingerprint(session: dict, msg: dict) -> str:
     """The fingerprint of the deal's recording: on the saved deal ("saved"), or held with the
-    session until the borrower's taps save it ("waiting"). Set once, never replaced ("refused")."""
+    session until the borrower's taps save it ("waiting"). Set once, never replaced ("refused");
+    the same hash sent again (its answer was lost) gets the same answer."""
     sha, seconds = msg.get("sha256"), msg.get("seconds")
     mem = session.setdefault("memory", {})
     status = "refused"
     if (isinstance(sha, str) and _SHA256.fullmatch(sha) and type(seconds) is int
             and 1 <= seconds <= 3600):
         deal_id = mem.get("receipt_deal_id")
-        if deal_id and get_store().deal(session["owner"], deal_id):
-            status = "saved" if get_store().set_recording(session["owner"], deal_id, sha, seconds) else "refused"
+        deal = get_store().deal(session["owner"], deal_id) if deal_id else None
+        if deal:
+            same = deal.get("recording_sha256") == sha
+            status = "saved" if same or get_store().set_recording(session["owner"], deal_id, sha, seconds) else "refused"
+        elif (mem.get("recording") or {}).get("sha256") == sha:
+            status = "waiting"
         elif not mem.get("recording"):
             mem["recording"] = {"sha256": sha, "seconds": seconds}
             status = "waiting"

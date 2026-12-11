@@ -291,4 +291,19 @@ def test_recording_locked_during_call(monkeypatch):
     client = TestClient(app, cookies={main.OWNER_COOKIE: "owner-recording-call"})
     with client.websocket_connect("/ws") as ws:
         hello(ws)
-        assert record(ws)["confidence"] == "call_on"
+        # A recording message gets a recording answer, so the app stops resending it after the call.
+        assert record(ws) == {"type": "recording", "id": 9, "status": "refused"}
+
+
+def test_resent_fingerprint_answers_as_before(fresh_store):
+    """The app resends when an answer was lost: the same hash gets the same answer, not "refused"."""
+    owner = "owner-recording-resend"
+    client = TestClient(app, cookies={main.OWNER_COOKIE: owner})
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        assert record(ws)["status"] == "waiting"
+        assert record(ws)["status"] == "waiting"
+        deal_id = sign_receipt(ws)
+        assert record(ws)["status"] == "saved"
+        assert record(ws, seconds=601)["status"] == "saved"  # same file: its hash decides
+    assert fresh_store.deal(owner, deal_id)["recording_seconds"] == 600
